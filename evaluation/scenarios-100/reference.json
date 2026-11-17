@@ -1,0 +1,59 @@
+{
+  "observed_at_utc": "2026-11-17",
+  "sources": {
+    "app.js": {
+      "url": "https://yeogi-it-neighborhood.kmnam001.chatgpt.site/app.js",
+      "sha256": "7c717bb0ba938843e0d6b12c15ff1042d554eb24b122fdb51accce9ee0a7329a",
+      "bytes": 41631
+    },
+    "data.js": {
+      "url": "https://yeogi-it-neighborhood.kmnam001.chatgpt.site/data.js",
+      "sha256": "c2b8a5f8894a59a4dc6afa01c6a3e622b60318477086a8af8d97c4a7cf959336",
+      "bytes": 15501
+    },
+    "styles.css": {
+      "url": "https://yeogi-it-neighborhood.kmnam001.chatgpt.site/styles.css",
+      "sha256": "f30651f3f32b3e022b519b2fd74ab7297dcc6d3c86d31de0901715d62e9967ca",
+      "bytes": 31192
+    }
+  },
+  "data_kind": "synthetic",
+  "reference_day": "2026-11-16",
+  "items_count": 16,
+  "oracle_method": "data.js의 원시 입력 레코드를 읽어 기대 ID·날짜·금액을 명시했다. filterItems·isOpen·status 등 시제품 계산 함수를 정답 계산에 호출하지 않았다. 동작 명세는 업무지시서와 시제품의 명시적 제한을 따른다. 사람 정답 검토는 미완료다.",
+  "review_status": "AI checked; human pending",
+  "facts": {
+    "edu-pottery": {
+      "cost": 0,
+      "district": "안성1동",
+      "deadline": "2026-11-20",
+      "start": "2026-11-25"
+    },
+    "edu-digital": {
+      "cost": 0,
+      "district": "공도읍",
+      "deadline": "2026-11-24",
+      "start": "2026-11-30"
+    },
+    "edu-photo": {
+      "cost": 15000,
+      "district": "대덕면",
+      "deadline": "2026-11-23",
+      "start": "2026-11-28"
+    },
+    "sup-house": {
+      "deadline": "2026-11-19"
+    },
+    "sup-closed": {
+      "deadline": "2026-11-12"
+    },
+    "evt-cancel": {
+      "cancelled": true
+    },
+    "life-unknown": {
+      "uncertain": true,
+      "start": null,
+      "place": "장소 확인 필요"
+    }
+  }
+}
