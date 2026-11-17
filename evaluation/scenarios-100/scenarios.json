@@ -4677,6 +4677,15 @@
       ],
       "expected": [
         {
+          "action": "first_ids",
+          "values": [
+            "sup-youth",
+            "sup-house",
+            "sup-business",
+            "sup-closed"
+          ]
+        },
+        {
           "action": "count",
           "selector": ".results-grid article",
           "value": 16

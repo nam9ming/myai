@@ -1414,7 +1414,7 @@
 2. `{"action":"first_ids","values":["sup-youth","sup-house","sup-business","sup-closed"]}`
 3. `{"action":"count","selector":".results-grid article","value":16}`
 
-기대 결과: {"action":"count","selector":".results-grid article","value":16}
+기대 결과: {"action":"first_ids","values":["sup-youth","sup-house","sup-business","sup-closed"]} / {"action":"count","selector":".results-grid article","value":16}
 
 ## S083 — 10대 설정을 이유로 다른 공지 접근을 차단하지 않는다
 

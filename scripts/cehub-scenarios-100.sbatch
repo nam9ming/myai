@@ -20,7 +20,7 @@ MYAI_SCENARIO_OUTPUT="$MYAI_ROOT/evaluation/private/scenarios-100/run-$SLURM_JOB
 # 결과 경로는 실제 저장소 아래에 두고, 도구는 동결된 복사본을 실행한다.
 export MYAI_SCENARIO_REPO="$MYAI_ROOT"
 set +e
-node "$MYAI_SCENARIO_SOURCE/evaluation/scenarios-100/run.cjs" "$MYAI_SCENARIO_OUTPUT" "${MYAI_SCENARIO_IDS:-}"
+node "$MYAI_SCENARIO_SOURCE/evaluation/scenarios-100/run.cjs" "$MYAI_SCENARIO_OUTPUT" "${1:-}"
 MYAI_SCENARIO_EXIT=$?
 set -e
 python "$MYAI_SCENARIO_SOURCE/evaluation/scenarios-100/manage.py" --results "$MYAI_SCENARIO_OUTPUT/run.json"

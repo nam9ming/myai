@@ -36,8 +36,7 @@ CEHUB에는 `.runtime/browser-tools/node_modules/playwright`와 `.runtime/browse
 
 ```bash
 # 커밋한 현재 검증 도구·입력을 사용한다. 새 작업 번호마다 결과가 분리된다.
-MYAI_SCENARIO_IDS=S001,S011,S021,S033,S086 \
-  /usr/local/bin/cehub-slurm sbatch --export=ALL scripts/cehub-scenarios-100.sbatch
+/usr/local/bin/cehub-slurm sbatch scripts/cehub-scenarios-100.sbatch S001,S011,S021,S033,S086
 
 /usr/local/bin/cehub-slurm sbatch scripts/cehub-scenarios-100.sbatch
 /usr/local/bin/cehub-slurm squeue -u "$USER"
