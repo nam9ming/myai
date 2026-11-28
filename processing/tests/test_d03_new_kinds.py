@@ -63,6 +63,8 @@ def _capture(private: Path, kind: str, robots_error: bool = False) -> None:
             reference_tables.capture_reference("library-hours", "run", private / reference_tables.REFERENCE_SECTION)
 
 
+# 목록에만 있는 문구(접수현황·신청기간) 때문에 상세와 목록 원본을 짝으로 등록하는 종류
+PAIRED = ("program", "youth")
 # 수집 종류: (수집 구역, 고를 원본 키, 원본 파일, 등록 방식)
 KINDS = {
     "course": (edu_course_batch.COURSE_SECTION, "5086", "detail-5086.html", "official-web-edu-course"),
@@ -86,7 +88,7 @@ def _expected(private: Path, kind: str, key: str) -> dict:
     receipt = json.loads((directory / "batch.json").read_bytes())
     if key.startswith("listing-"):
         entry = next(page for page in receipt["pages"] if key.removeprefix("listing-") in page["web_ids"])
-        method = "official-web-library-program-listing"
+        method = {"program": "official-web-library-program-listing", "youth": "official-web-youth-policy-listing"}[kind]
     else:
         entry = next(item for item in receipt["items"] if item["web_id"] == key)
     return {"raw_asset_path": f"{section}/run/{entry['file']}", "raw_sha256": entry["sha256"],
@@ -120,7 +122,7 @@ class NewKindD03Test(unittest.TestCase):
 
     def keys(self, kind):
         key = KINDS[kind][1]
-        return [key, f"listing-{key}"] if kind == "program" else [key]
+        return [key, f"listing-{key}"] if kind in PAIRED else [key]
 
     def test_prepare_links_revalidated_raw_url_and_time(self):
         for kind in KINDS:
@@ -142,7 +144,7 @@ class NewKindD03Test(unittest.TestCase):
             with self.subTest(kind=kind):
                 keys = self.keys(kind)
                 other = "gosi" if kind != "gosi" else "youth"
-                bad = [bad_keys[kind]] + ([f"listing-{bad_keys[kind]}"] if kind == "program" else [])
+                bad = [bad_keys[kind]] + ([f"listing-{bad_keys[kind]}"] if kind in PAIRED else [])
                 for review in (self.review(kind, bad, urls={k: "https://www.anseong.go.kr/" for k in bad}),
                                self.review(kind, ["portal"], urls={"portal": "https://www.anseong.go.kr/"}),
                                self.review(kind, keys, urls={keys[0]: _expected(self.private, kind, keys[0])[
@@ -161,14 +163,25 @@ class NewKindD03Test(unittest.TestCase):
                 os.chmod(raw, 0o600)
                 self.assertFalse((self.private / "collection-d03").exists())
 
-    def test_library_program_requires_detail_with_its_listing(self):
-        for keys in (["9"], ["listing-9"], ["9", "listing-7"], ["listing-9", "listing-7", "9"]):
-            with self.subTest(keys=keys), self.assertRaisesRegex(ValueError, "함께|파싱"):
-                prepare(self.review("program", keys), f"pair-{self.count}", self.private)
-        # 같은 목록 페이지를 두 행사의 접수현황 원본으로 함께 등록할 수 있다.
-        prepare(self.review("program", ["9", "listing-9", "7", "listing-7"]), "pair-ok", self.private)
-        documents = self.prepared("pair-ok")
-        self.assertEqual(documents[1]["raw_sha256"], documents[3]["raw_sha256"])
+    def test_listing_only_text_requires_detail_with_its_listing(self):
+        for kind, other in (("program", "7"), ("youth", "8")):
+            with self.subTest(kind=kind):
+                for keys in (["9"], ["listing-9"], ["9", f"listing-{other}"], ["listing-9", f"listing-{other}", "9"]):
+                    with self.subTest(keys=keys), self.assertRaisesRegex(ValueError, "함께|파싱"):
+                        prepare(self.review(kind, keys), f"pair-{self.count}", self.private)
+                # 같은 목록 페이지를 두 상세의 목록 원본으로 함께 등록할 수 있다.
+                prepare(self.review(kind, ["9", "listing-9", other, f"listing-{other}"]), f"pair-{kind}", self.private)
+                documents = self.prepared(f"pair-{kind}")
+                self.assertEqual(documents[1]["raw_sha256"], documents[3]["raw_sha256"])
+        # 청년정책 목록 원본이 바뀌면 신청기간 근거를 확인할 수 없어 거부한다.
+        listing = self.private / youth_batch.YOUTH_SECTION / "run" / "list-1.html"
+        original = listing.read_bytes()
+        listing.write_bytes(original + b" ")
+        try:
+            with self.assertRaises(ValueError):
+                prepare(self.review("youth", ["9", "listing-9"]), f"pair-{self.count}", self.private)
+        finally:
+            listing.write_bytes(original)
 
     def test_sports_robots_unavailable_record_is_accepted(self):
         private = self.private / "unavailable"

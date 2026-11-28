@@ -238,18 +238,21 @@ def _arthall(private_root: Path, name: str, _keys: set[str]) -> dict[str, dict]:
                   "collected_at": rows[key]["fetched_at"]} for key in records}
 
 
-def _library_programs(private_root: Path, name: str, keys: set[str]) -> dict[str, dict]:
-    """접수현황 문구는 목록에만 있어 행사마다 상세(`<번호>`)와 목록(`listing-<번호>`)을 함께 등록하게 한다."""
-    ids = {key.removeprefix("listing-") for key in keys}
-    if keys != ids | {f"listing-{key}" for key in ids}:
-        raise ValueError("도서관 행사는 상세와 그 접수현황 목록 원본(listing-<번호>)을 함께 선택해 주세요.")
-    found = {}
-    for key, asset in library_program_batch.read_program_assets(private_root, name, ids).items():
-        found[key] = asset
-        found[f"listing-{key}"] = {"raw_asset_path": asset["listing_raw_asset_path"],
-                                   "raw_sha256": asset["listing_raw_sha256"], "official_url": asset["listing_url"],
-                                   "collected_at": asset["listing_collected_at"], "collection_method": LISTING_METHOD}
-    return found
+def _with_listing(read, missing: str, listing_method: str):
+    """목록에만 있는 문구(행사 접수현황·청년정책 신청기간)의 근거가 남도록 상세(`<번호>`)와 그 목록(`listing-<번호>`)을
+    함께 등록하게 한다. 한쪽만 고르면 거부한다."""
+    def assets(private_root: Path, name: str, keys: set[str]) -> dict[str, dict]:
+        ids = {key.removeprefix("listing-") for key in keys}
+        if keys != ids | {f"listing-{key}" for key in ids}:
+            raise ValueError(missing)
+        found = {}
+        for key, asset in read(private_root, name, ids).items():
+            found[key] = asset
+            found[f"listing-{key}"] = {"raw_asset_path": asset["listing_raw_asset_path"],
+                                       "raw_sha256": asset["listing_raw_sha256"], "official_url": asset["listing_url"],
+                                       "collected_at": asset["listing_collected_at"], "collection_method": listing_method}
+        return found
+    return assets
 
 
 def _reference_page(private_root: Path, name: str, _keys: set[str]) -> dict[str, dict]:
@@ -262,12 +265,17 @@ def _reference_page(private_root: Path, name: str, _keys: set[str]) -> dict[str,
 
 
 LISTING_METHOD = "official-web-library-program-listing"
+YOUTH_LISTING_METHOD = "official-web-youth-policy-listing"
 # 수집기의 읽기 함수가 원본 해시와 현재 파서 결과를 먼저 대조한다. 함수가 돌려준 기록의 원본·주소·수신 시각만 쓴다.
 _READ_ARCHIVES = {
     "course": ("official-web-edu-course", edu_course_batch.read_course_batch),
-    "program": (library_program_batch.COLLECTION_METHOD, _library_programs),
+    "program": (library_program_batch.COLLECTION_METHOD, _with_listing(
+        library_program_batch.read_program_assets, "도서관 행사는 상세와 그 접수현황 목록 원본(listing-<번호>)을 함께 선택해 주세요.",
+        LISTING_METHOD)),
     "gosi": ("official-web-gosi", lambda root, name, _keys: gosi_batch.read_gosi_batch(root, name)),
-    "youth": ("official-web-youth-policy", lambda root, name, _keys: youth_batch.read_youth_batch(root, name)),
+    "youth": ("official-web-youth-policy", _with_listing(
+        lambda root, name, _ids: youth_batch.read_youth_batch(root, name),
+        "청년정책은 상세와 그 신청기간 목록 원본(listing-<번호>)을 함께 선택해 주세요.", YOUTH_LISTING_METHOD)),
     "arthall": ("official-web-arthall", _arthall),
     # robots.txt 기록(unavailable 포함)의 허용 판단은 read_sports_batch가 다시 낸다.
     "sports": ("official-web-sports-notice", lambda root, name, _keys: sports_batch.read_sports_batch(root, name)),
