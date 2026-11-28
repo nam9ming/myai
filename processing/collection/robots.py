@@ -46,15 +46,14 @@ def _record_line(line: str) -> bool:
 
 
 def robots_text(raw: bytes) -> bool:
-    """UTF-8이고 robots 기록 줄(user-agent·allow·disallow·crawl-delay)이 하나라도 있으면 원문이다.
+    """robots 기록 줄(user-agent·allow·disallow·crawl-delay)이 하나라도 있으면 원문이다.
 
     HTML 화면처럼 기록 줄이 없으면 원문이 아니다. 기록 줄과 HTML 줄이 섞이면 원문으로 보고 엄격한 파서가 멈추게 한다
     (`<`로 시작한다는 이유로 뒤의 Disallow를 버리지 않는다).
     """
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return False
+    # UTF-8로 읽히지 않는 바이트(CP949 주석 등)가 있어도 함께 적힌 규칙을 버리지 않는다. 대체 문자로 읽어 기록 줄을 찾고,
+    # 원문이면 엄격한 UTF-8 해석이 멈춘다.
+    text = raw.decode("utf-8-sig", errors="replace")
     # 줄 전체가 규칙 꼴이 아니어도 키가 맞으면 원문으로 보고 엄격한 파서에 맡긴다.
     return any(_record_line(line) for line in _lines(text))
 

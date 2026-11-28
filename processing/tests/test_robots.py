@@ -92,7 +92,7 @@ class RobotsPolicyTest(unittest.TestCase):
                 self.assertEqual((rules, os.listdir(path)), (None, []))
 
     def test_bodies_that_are_not_robots_text_proceed_without_rules(self):
-        for body in (BLOCKED, "규칙".encode("cp949") + b"\nUser-agent: *\nDisallow: /\n",
+        for body in (BLOCKED, "점검 중".encode("cp949") + b"\n",
                      b"Error: Request Blocked\n", b"", b"# comment only\n"):
             with self.subTest(body=body), served(200, body):
                 entry, rules, _, path = self.run_policy(real_fetch)
@@ -127,6 +127,9 @@ class RobotsPolicyTest(unittest.TestCase):
                             (b"# x\n<!doctype html>\nDisallow: /\n", unruled),
                             # `<`로 시작해도 뒤에 기록 줄이 있으면 원문으로 보고 멈춘다.
                             (b"<!-- x -->\nUser-agent: *\nDisallow: /\n", unruled),
+                            # UTF-8이 아닌 주석이 있어도 함께 적힌 규칙은 원문이라 멈춘다.
+                            ("# 안내\nUser-agent: *\nDisallow: /\n".encode("cp949"), "robots.txt를 UTF-8로 읽을 수 없습니다."),
+                            ("규칙".encode("cp949") + b"\nUser-agent: *\nDisallow: /\n", "robots.txt를 UTF-8로 읽을 수 없습니다."),
                             ("\ufeff \n\t<p>User-agent: *\nDisallow: /".encode(), unruled),
                             (b"<html><body>\nUser-agent: *\nDisallow: /\n</body></html>", unruled),
                             (b"User-agent: *\nCrawl-delay: soon\n",
