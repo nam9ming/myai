@@ -277,8 +277,7 @@ class BoardNoticeTest(unittest.TestCase):
                  ' max-width:800px; overflow:hidden">글꼴</p>'
                  '<p style="overflow-wrap: break-word; text-wrap: pretty; margin-inline: 0px; margin-block: 0.75rem;'
                  ' white-space-collapse: collapse">붙여 넣은 서식</p>'
-                 '<p style="text-size-adjust: none; print-color-adjust: exact; line-height: inherit;'
-                 ' position: relative; word-spacing: -0.5em">축제 서식</p>'
+                 '<p style="text-size-adjust: none; line-height: inherit">축제 서식</p>'
                  '<p>&lt;!-- 예시 문구</p><!-- 메모 -- ><p>숨은 내용</p> --><p>끝</p>') + (
             '<svg><title>마이크 권한이 필요합니다.</title></svg>')
         self.assertEqual(parse_board_notice(shown, board="city", notice_id="203043")["fields"]["description"],
@@ -325,9 +324,10 @@ class BoardNoticeTest(unittest.TestCase):
             '<p style="overflow-wrap: anywhere">숨김</p>', '<p style="margin-block: 60rem">숨김</p>',
             '<p style="margin-inline: -200px">숨김</p>',
             '<p style="word-spacing:-0.99em">숨김</p>', '<p style="word-spacing:-2px">숨김</p>',
-            '<p style="word-spacing:-0.6em">숨김</p>', '<p style="position:absolute">숨김</p>',
-            '<p style="position:relative; left:-9999px">숨김</p>', '<p style="text-size-adjust:10%">숨김</p>',
-            '<p style="print-color-adjust:economy">숨김</p>', '<p style="line-height:initial">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
+            '<p style="text-size-adjust:10%">숨김</p>', '<p style="line-height:initial">숨김</p>',
+            # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
+            '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
+            '<p style="word-spacing:-0.5em">숨김</p>', '<p style="print-color-adjust:exact">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
         ]
         for body in bodies:
             with self.subTest(body=body), self.assertRaisesRegex(ValueError, "^시청 공지 본문 영역에 .*숨김"):
