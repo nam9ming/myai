@@ -259,6 +259,8 @@ def _reference_page(private_root: Path, name: str, _keys: set[str]) -> dict[str,
     """기준표 수집 하나는 페이지 하나라 원본 키는 수집 기록의 기준표 이름(`library-hours`)이다."""
     section = reference_tables.REFERENCE_SECTION
     _, receipt = reference_tables.read_reference_capture(private_root / section, name)
+    if receipt["page"] != "library-hours":  # 수거요일은 여러 쪽 원본이라 아직 연결하지 않았다.
+        raise ValueError("생활쓰레기 수거요일 기준표는 아직 D03에 연결하지 않았습니다.")
     return {receipt["page"]: {"raw_asset_path": (Path(section) / name / "page.html").as_posix(),
                               "raw_sha256": receipt["raw"]["sha256"], "official_url": receipt["source_url"],
                               "collected_at": receipt["fetched_at"]}}

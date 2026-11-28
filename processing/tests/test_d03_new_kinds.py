@@ -13,9 +13,11 @@ from processing.collection import (
     arthall_batch, edu_course_batch, gosi_batch, library_program_batch, reference_tables, sports_batch, youth_batch,
 )
 from processing.collection.d03 import prepare
+from processing.collection.d03_sources import capture_assets
 from processing.collection.official_web import SourceHTTPError
 from processing.tests import (
-    test_arthall, test_edu_courses, test_gosi_notices, test_library_programs, test_reference_tables, test_sports_notices,
+    test_arthall, test_edu_courses, test_gosi_notices, test_library_programs, test_reference_garbage, test_reference_tables,
+    test_sports_notices,
     test_youth_policy,
 )
 
@@ -182,6 +184,16 @@ class NewKindD03Test(unittest.TestCase):
                 prepare(self.review("youth", ["9", "listing-9"]), f"pair-{self.count}", self.private)
         finally:
             listing.write_bytes(original)
+
+    def test_garbage_schedule_capture_is_not_a_reference_input(self):
+        # 수거요일은 여러 쪽 원본이라 아직 연결하지 않았다. 형식 오류(KeyError)가 아니라 거부로 끝나야 한다.
+        garbage = test_reference_garbage
+        with (patch.object(reference_tables, "sleep"),
+              patch.object(reference_tables, "fetch_garbage_robots", return_value=garbage.MAINTENANCE),
+              patch.object(reference_tables, "fetch_garbage_page", side_effect=lambda number: garbage.page(number).encode())):
+            reference_tables.capture_reference("garbage-schedule", "garbage", self.private / reference_tables.REFERENCE_SECTION)
+        with self.assertRaisesRegex(ValueError, "수거요일"):
+            capture_assets(self.private, "reference", "garbage", {"garbage-schedule"})
 
     def test_sports_robots_unavailable_record_is_accepted(self):
         private = self.private / "unavailable"
