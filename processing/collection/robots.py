@@ -19,13 +19,13 @@ NO_RULES = {"rules": [], "delay": 0.0}
 USER_AGENT = "yeogi-it/official-source-capture"  # official_web._fetch가 보내는 값과 같다.
 _PRODUCT = USER_AGENT.split("/")[0]  # RFC 9309 그룹은 제품 토큰으로 고른다.
 _ROBOTS_LINE = re.compile(r"([A-Za-z-]+)[ \t]*:((?:[ \t]|\S)*)")
-_RECORD_KEYS = ("user-agent", "allow", "disallow", "crawl-delay")
+# 판별은 파서보다 넓게 본다. 줄 앞이나 SP·HTAB 밖 공백(VT·FF·NBSP 등)·BOM 뒤의 키도 원문으로 보고 엄격한 파서가 멈추게 한다.
+_RECORD = re.compile(r"(?:^|[^\S \t]|\ufeff)[\s\ufeff]*(?:user-agent|allow|disallow|crawl-delay)\s*:", re.I)
 # 다섯 자리를 넘으면 sleep 한도를 넘을 수 있다.
 _CRAWL_DELAY = re.compile(r"[0-9]{1,5}(?:\.[0-9]+)?")
-# official_web._fetch가 본문 없이 내는 오류 문구의 뒷부분이다(앞은 출처 이름). 모르는 문구는 멈춘다.
-_FETCH_ERRORS = ("응답의 인코딩을 지원하지 않습니다.", "응답의 전송 형식을 확인할 수 없습니다.", "응답의 길이가 유효하지 않습니다.",
-                 "응답이 허용 크기를 초과했습니다.", "응답이 전송 중 중단되었습니다.", "응답의 대기 시간을 초과했습니다.",
-                 "응답을 받지 못했습니다.")
+# official_web._fetch가 연결이 끊기거나 시간이 지나 원문을 받지 못했을 때 내는 문구의 뒷부분이다(앞은 출처 이름).
+# HTTP 200의 크기 초과·인코딩·전송 형식·길이 오류는 서버가 원문을 돌려준 것이라 모르는 문구와 같이 멈춘다.
+_FETCH_ERRORS = ("응답이 전송 중 중단되었습니다.", "응답의 대기 시간을 초과했습니다.", "응답을 받지 못했습니다.")
 
 
 def _lines(text: str) -> list[str]:
@@ -42,7 +42,7 @@ def robots_text(raw: bytes) -> bool:
     if re.match(r"[\s\ufeff]*<", text) or re.search("<html|<!doctype", text, re.I):
         return False
     # 줄 전체가 규칙 꼴이 아니어도 키가 맞으면 원문으로 보고 엄격한 파서에 맡긴다.
-    return any((match := _ROBOTS_LINE.match(line)) and match[1].lower() in _RECORD_KEYS for line in _lines(text))
+    return any(_RECORD.search(line) for line in _lines(text))
 
 
 def robots_rules(raw: bytes) -> dict:
@@ -172,7 +172,8 @@ def verify_rules(directory: int, entry: object, *, url: str, source: str, check_
         state, rules, expected = "unavailable", NO_RULES, str(SourceHTTPError(code, source))
         keys = {"source_url", "status", "error", "http_status"}
     else:
-        if not isinstance(error, str):
+        # HTTP 오류는 fetch_rules가 http_status와 함께 남긴다. 그 꼴이나 빈 문구인 fetch_failed는 받지 않는다.
+        if not isinstance(error, str) or not error or re.search(r"HTTP 응답 오류\(\d+\)\.$", error):
             raise mismatch
         known = error in [f"{source} {suffix}" for suffix in _FETCH_ERRORS]
         state, rules, expected = ("unavailable", NO_RULES, error) if known else ("fetch_failed", None, error)

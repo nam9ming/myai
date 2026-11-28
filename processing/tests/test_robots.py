@@ -61,14 +61,27 @@ class RobotsPolicyTest(unittest.TestCase):
         for fault, suffix in (
             ({"side_effect": TimeoutError}, "응답의 대기 시간을 초과했습니다."),
             ({"side_effect": OSError}, "응답을 받지 못했습니다."),
-            ({"headers": {"Content-Encoding": "gzip"}}, "응답의 인코딩을 지원하지 않습니다."),
-            ({"headers": {"Content-Length": str(MAX_BYTES + 1)}}, "응답이 허용 크기를 초과했습니다."),
             ({"headers": {"Content-Length": "99"}, "body": b"User-agent: *\n"}, "응답이 전송 중 중단되었습니다."),
         ):
             with self.subTest(suffix=suffix), served(**fault):
                 entry, rules, _, _ = self.run_policy(real_fetch)
                 self.assertEqual(entry, {"source_url": OPTIONS["url"], "status": "unavailable", "error": f"{SOURCE} {suffix}"})
                 self.assertEqual(rules, NO_RULES)
+
+    def test_returned_but_unreadable_responses_stop(self):
+        # HTTP 200으로 원문을 돌려줬으나 읽지 못한 응답은 원문을 안 돌려준 상황이 아니라 멈춘다.
+        denied = b"User-agent: *\nDisallow: /\n"
+        for response, suffix in (
+            ({"headers": {"Content-Length": str(MAX_BYTES + 1)}}, "응답이 허용 크기를 초과했습니다."),
+            ({"body": denied + b"#" * MAX_BYTES}, "응답이 허용 크기를 초과했습니다."),
+            ({"headers": {"Content-Encoding": "gzip"}}, "응답의 인코딩을 지원하지 않습니다."),
+            ({"headers": {"Transfer-Encoding": "gzip"}}, "응답의 전송 형식을 확인할 수 없습니다."),
+            ({"headers": {"Content-Length": "x"}}, "응답의 길이가 유효하지 않습니다."),
+        ):
+            with self.subTest(suffix=suffix), served(200, **{"body": denied, **response}):
+                entry, rules, _, path = self.run_policy(real_fetch)
+                self.assertEqual(entry, {"source_url": OPTIONS["url"], "status": "fetch_failed", "error": f"{SOURCE} {suffix}"})
+                self.assertEqual((rules, os.listdir(path)), (None, []))
 
     def test_bodies_that_are_not_robots_text_proceed_without_rules(self):
         for body in (BLOCKED, "규칙".encode("cp949") + b"\nUser-agent: *\nDisallow: /\n",
@@ -93,6 +106,12 @@ class RobotsPolicyTest(unittest.TestCase):
                             (b"Disallow: /\n", "robots.txt에 User-agent 줄이 없어 허용 여부를 확정할 수 없습니다."),
                             ("User-agent: *\nDisallow: /index\u3000\n".encode(), unruled),
                             ("Disallow: /index\u3000\n".encode(), unruled),  # 키만 맞아도 원문으로 보고 멈춘다.
+                            # SP·HTAB 밖의 공백·BOM·줄바꿈 옆 키도 원문이다.
+                            (b"\x0bUser-agent: *\n\x0bDisallow: /\n", unruled),
+                            ("\u00a0User-agent: *\n\u00a0Disallow: /\n".encode(), unruled),
+                            ("# x\n\ufeffUser-agent: *\n\ufeffDisallow: /\n".encode(), unruled),
+                            (b"User-agent\x0c: *\nDisallow\x0c: /\n", unruled),
+                            (b"Blocked\x0cUser-agent: *\x0cDisallow: /\n", unruled),
                             (b"User-agent: *\nCrawl-delay: soon\n",
                              "robots.txt의 Crawl-delay를 읽을 수 없어 요청 간격을 확정할 수 없습니다.")):
             with self.subTest(body=body):
@@ -113,7 +132,9 @@ class RobotsPolicyTest(unittest.TestCase):
                   {"http_status": True}, {"http_status": 200, "error": f"{SOURCE} HTTP 응답 오류(200)."},
                   {"error": "x"}, {"file": "robots.txt"}, {"sha256": "0" * 64}, {"source_url": "https://evil.example/robots.txt"}),
                  (dropped, {"status": "fetch_failed"}, {"error": "x"}, {"error": None}, {"http_status": 504}),
-                 (stopped, {"status": "unavailable"}, {"status": "unavailable", "error": f"{SOURCE} HTTP 응답 오류(400)."})]
+                 (stopped, {"status": "unavailable"}, {"status": "unavailable", "error": f"{SOURCE} HTTP 응답 오류(400)."},
+                  # http_status를 지운 HTTP 오류나 빈 문구는 fetch_rules가 남길 수 없다.
+                  {"error": f"{SOURCE} HTTP 응답 오류(400)."}, {"error": ""})]
         for entry, *changes in cases:
             for change in changes:
                 with self.subTest(entry=entry, change=change), self.assertRaises(ValueError):
