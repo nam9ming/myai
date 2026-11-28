@@ -307,20 +307,21 @@ python3.13 -B -m processing.collection.arthall_batch verify --name arthall-2026-
 
 ### 직영 공공체육시설 예약 누리집 공지 수집
 
-예약 일정·우선 대상·중단 안내는 체육시설 예약 누리집 [공지 목록](https://reservation.anseong.go.kr/index.do?menu_id=0008)에서 받는다. robots.txt는 2026-11-27~29 이 User-Agent(`yeogi-it/official-source-capture`)에 HTTP 400 `Request Blocked`를 돌려줬고 같은 User-Agent의 목록·상세는 HTTP 200이었다. RFC 9309 2.3.1.3은 429 밖의 4xx를 "unavailable"(규칙 없음)로 보므로 **2026-11-29 사용자 결정으로 이때는 규칙 없이 수집한다.**
+예약 일정·우선 대상·중단 안내는 체육시설 예약 누리집 [공지 목록](https://reservation.anseong.go.kr/index.do?menu_id=0008)에서 받는다. robots.txt는 2026-11-27~29 이 User-Agent(`yeogi-it/official-source-capture`)에 HTTP 400 `Request Blocked`를 돌려줬고 같은 User-Agent의 목록·상세는 HTTP 200이었다. **2026-11-29 사용자 결정으로 robots.txt 원문을 돌려주지 않는 모든 상황에서는 규칙 없이 수집한다.** 이 판단·기록·재검증은 공통 모듈 `processing/collection/robots.py`(`fetch_rules`·`verify_rules`)가 한다.
 
 ```sh
 python3.13 -B -m processing.collection.sports_batch --name sports-20261129 --max-items 20
 python3.13 -B -m processing.collection.sports_batch --name sports-20261129 --verify
 ```
 
-- robots.txt가 HTTP 200·UTF-8이면 허용하는 목록 1쪽과 상세만 받는다. RFC 9309(가장 긴 일치, `*`·`$`, 그룹 병합, 제품 토큰 `yeogi-it`, 비예약 글자 인코딩만 풀기)대로 읽고, `*`·`$` 밖을 모두 푼 주소가 막혀도 막힌 것으로 본다. 규칙 아닌 줄·값, SP·HTAB 아닌 공백, 토큰 뒤 글자, `Disalow` 같은 오타, 못 읽는 `Crawl-delay`는 판단 불가로 멈춘다. 429 밖의 4xx는 `unavailable`(원본 없이 `http_status`·오류 문구 기록)로 전부 허용한다. 429·5xx·연결 오류(`fetch_failed`), HTTP 200 차단 화면·못 읽는 규칙(`parse_failed`), 목록 비허용(`disallowed`)은 멈춘다(`robots_not_allowed`, 종료 2). `Crawl-delay`가 1.5초보다 길면 그 간격을 쓴다.
+- 원문을 못 받으면 규칙 없이 1.5초 간격으로 진행한다. HTTP 200 밖 상태(3xx·4xx·429·5xx, 리디렉션은 따르지 않는다)와 연결 오류·시간 초과·전송 중 중단은 원본 없이 `unavailable`(`error`, HTTP면 `http_status`)로 남긴다. HTTP 200이어도 robots 기록 줄(주석 밖 어디든 `user-agent`·`allow`·`disallow`·`crawl-delay` 키와 `:`. Google 공개 파서처럼 콜론 없는 두 낱말(`Disallow /`), 전각 콜론, 제로폭 문자, `Disalow` 같은 오타, 키 뒤 글자(`Disallowed:`)도 키로 본다. NUL을 지우고 읽어 UTF-16·UTF-32 본문도 찾고, 헤더 없이 온 gzip 본문은 원문으로 본다. 잘못 보더라도 엄격한 파서가 멈추는 쪽으로만 틀린다)이 없으면 본문을 `robots.txt`로 보관하고 `not_robots`로 남긴다. UTF-8로 읽히지 않는 바이트(CP949 주석 등)는 대체 문자로 보고 기록 줄을 찾으며, 기록 줄이 있으면 원문이라 엄격한 UTF-8 해석에서 멈춘다. HTTP 200의 크기 초과·인코딩·전송 형식·길이 오류는 서버가 원문을 돌려준 것이라 `official_web._fetch`의 알려진 문구가 아닌 요청 오류와 같이 `fetch_failed`로 멈춘다.
+- 원문(HTTP 200에 robots 기록 줄이 있는 본문)이면 허용하는 목록 1쪽과 상세만 받는다. RFC 9309(가장 긴 일치, `*`·`$`, 그룹 병합, 제품 토큰 `yeogi-it`, 비예약 글자 인코딩만 풀기)대로 읽고, `*`·`$` 밖을 모두 푼 주소가 막혀도 막힌 것으로 본다. 규칙 아닌 줄·값, SP·HTAB 아닌 공백, 토큰 뒤 글자, `Disalow` 같은 오타, 못 읽는 `Crawl-delay`는 판단 불가(`parse_failed`)로, 목록 비허용은 `disallowed`로 멈춘다(`robots_not_allowed`, 종료 2). `Crawl-delay`가 1.5초보다 길면 그 간격을 쓴다.
 - 호스트 고정, 리디렉션 미추종, 1.5초 간격, 크기 한도 robots.txt 512 KiB·목록 2 MiB·상세 8 MiB, 상세 `--max-items` 1~80건(기본 20). 상세 HTTP 400(이 수집기만)·401·403·429·503이면 남은 상세는 `not_attempted`다.
 - `complete`는 목록 1쪽(`first_page_only`)에서 고른 상세를 다 파싱했다는 뜻뿐이다. 목록 `href`가 `/index.do?menu_id=0008&cp=/board/view.do&pageIndex=1&seq=…&board_id=notice&searchCondition=&searchKeyword=`와 글자까지 같을 때만 읽고 상세도 이 주소 그대로 요청한다.
 - 마크업은 2026-11-29 실제 원본(`data/private/sports-probe-20261129`의 목록 1쪽·상세 `seq=96·100·106·110·111`)으로 정했다. 링크는 `form#gnBoardVOL > ul.bbsList > li > a.subject`, 상세는 `input[name=seq]` 하나가 요청과 같고 제목은 유일한 `h3.bbsTitle`, 본문은 `td.conts` 안의 유일한 `div.conts`다. 허용 목록(`_BODY`·`_STYLE`·`_ANCESTORS` 등)은 이 원본의 태그·속성·스타일 값만 받고 색·글꼴(`font`의 `face`·`color` 포함)만 그 형태로 넓혔다. 공지 자리(`li`)의 다른 링크도 거부한다.
 - 실제 메뉴·하단에는 어긋난 중첩(닫지 않은 `li`, 범위 밖 `</li>`, `</nav>`가 닫는 숨긴 `li`, `</br>`, 상세의 겹친 댓글 `form`)이 있다. 영역 밖은 HTML5 복구 가운데 이것만 따라 조상을 정하고, 서식 요소를 다시 열거나 표·select에서 요소를 옮기거나 `p`를 닫는 등 다른 복구가 일어날 표기는 거부한다. 영역 안은 어긋난 중첩, `</br>`, 표·`pre`·링크, 강제 줄바꿈 문자와 U+001C~U+001F를 거부한다.
 
-`data/private/collection-sports-notices/<name>/`에 `robots.txt`·`list-1.html`·`detail-<seq>.html`·`parsed-<seq>.json`(`sports-notice-parser-v8`, 묶음 `citizen-sports-notice-batch-v2`·기록 `citizen-sports-notice-v2`)을 쓰고 마지막에 `batch.json`을 쓴다. 종료 코드는 0 완료, 2 robots 미허용·한도·일부 실패, 1 입력·보관·재검증 오류다. `--verify`는 요청 없이 모든 원본 해시와 다시 낸 상태·건수·번호·파싱 결과(파서 버전 먼저)·중단 상태를 대조한다. `not_attempted`는 중단 뒤나 robots가 막은 주소만, 원본 없는 robots 기록은 주소·키·(unavailable이면) 4xx `http_status`와 오류 문구가 맞을 때만 받는다. **D03 연결은 후속이다.**
+`data/private/collection-sports-notices/<name>/`에 `robots.txt`·`list-1.html`·`detail-<seq>.html`·`parsed-<seq>.json`(`sports-notice-parser-v8`, 묶음 `citizen-sports-notice-batch-v3`·기록 `citizen-sports-notice-v2`)을 쓰고 마지막에 `batch.json`을 쓴다. 종료 코드는 0 완료, 2 robots 미허용·한도·일부 실패, 1 입력·보관·재검증 오류다. `--verify`는 요청 없이 모든 원본 해시와 다시 낸 상태·건수·번호·파싱 결과(파서 버전 먼저)·중단 상태를 대조한다. `not_attempted`는 중단 뒤나 robots가 막은 주소만, robots 기록은 보관 원본이 있으면 그 해시와 원본에서 다시 낸 상태·키·판단 불가 문구가, 없으면 주소·키와 `http_status`의 오류 문구 또는 알려진 요청 오류 문구가 맞을 때만 받는다(`fetch_failed`의 빈 문구나 HTTP 오류 문구는 거부한다). v2 묶음은 규격 오류로 거부한다. **D03 연결은 후속이다.**
 
 파싱 결과는 표시 문구 그대로다: `title`, 문단·블록·`br` 경계로 나눈 `body_lines`(화면 한 줄이 나뉠 수 있다), 본문 `images`(`src`), `KEYWORD_GROUPS` 검색어가 든 줄 `keyword_lines`(무관한 줄 포함), `review_flags`(`inline_image`, `image_only`, 소스 줄바꿈을 합친 `source_newline_joined`). 날짜·비용·자격은 해석하지 않는다. 예약(접수) 일정과 이용 기간을 합치지 않고 비용이 없으면 무료가 아니라 미상이다. 예약·이용 일정이 한 줄이거나 세부가 이미지뿐이면 사람이 본다.
 
@@ -332,9 +333,9 @@ python3.13 -B -m processing.collection.sports_batch --name sports-20261129 --ver
 | 110 | 안성시 직영 공공체육시설예약시스템 점검 안내 | 9 | 0 | 0·0·2 |
 | 111 | 공공체육시설 이용 제한 안내 | 0 | 1(`image_only`) | 0·0·1(제목) |
 
-목록 1쪽은 이 5건이다. 위 결과는 3.13.5·3.14.6에서 같고, robots 400과 이 원본을 넣은 `capture`·`--verify`도 요청 없이 두 버전에서 `complete`였다.
+목록 1쪽은 이 5건이다. 위 결과는 3.13.5·3.14.6에서 같고, robots 400과 이 원본을 넣은 `capture`·`--verify`도 요청 없이 두 버전에서 `complete`였다. v3 전환 뒤 실제 묶음 `sports-20261129`(v2)는 `--verify`에서 `체육시설 공지 수집 기록의 규격·이름·상태가 맞지 않습니다.`로 거부된다. 임시 사본의 규격 이름만 v3로 바꾸면 5건 모두 재검증을 통과했다. 요청 없이 이 원본과 robots HTTP 400, 또는 실제 400 차단 화면 본문을 HTTP 200으로 넣은 `capture`·`--verify`도 두 버전에서 `complete`(`unavailable`·`not_robots`, 파싱 결과는 실제 묶음과 같음)였다.
 
-확인하지 않은 것: 새 원본으로 한 실제 `capture`, 목록 2쪽 이후·고정 글 표시, 이 5건 밖 본문 표기(링크·표·목록·다른 스타일 값은 지금 거부한다), 이미지 안 글자(OCR은 별도), 공공누리 표시, 스타일시트 선택자·글꼴 숨김, 허용 값끼리의 조합(같은 글자·배경색 등), `img` 크기, 실제 브라우저 DOM과의 기계 대조(복구는 HTML 명세 규칙으로 맞췄다).
+확인하지 않은 것: v3 규격으로 한 실제 `capture`, 목록 2쪽 이후·고정 글 표시, 이 5건 밖 본문 표기(링크·표·목록·다른 스타일 값은 지금 거부한다), 이미지 안 글자(OCR은 별도), 공공누리 표시, 스타일시트 선택자·글꼴 숨김, 허용 값끼리의 조합(같은 글자·배경색 등), `img` 크기, 실제 브라우저 DOM과의 기계 대조(복구는 HTML 명세 규칙으로 맞췄다).
 
 ### 지자체복지서비스 OpenAPI 목록·상세 수집
 

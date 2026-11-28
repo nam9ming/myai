@@ -1,17 +1,16 @@
 """안성시 직영 공공체육시설 예약 누리집 공지의 robots.txt·목록·상세를 요청하고 읽는다. 마크업은 2026-11-29 실제 원본 기준이다(README)."""
 
 import re
-import string
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from .html_tokens import PinnedHTMLParser
 from .official_web import _fetch
+from .robots import MAX_BYTES
 
 HOST = "reservation.anseong.go.kr"
 ORIGIN = f"https://{HOST}"
-USER_AGENT = "yeogi-it/official-source-capture"  # official_web._fetch가 보내는 값과 같다.
 ROBOTS_URL = ORIGIN + "/robots.txt"
-ROBOTS_MAX_BYTES = 512 * 1024
+ROBOTS_SOURCE = "체육시설 robots.txt"
 _LISTING_PATH = "/index.do?menu_id=0008"
 LISTING_URL = ORIGIN + _LISTING_PATH
 PARSER_VERSION = "sports-notice-parser-v8"
@@ -19,10 +18,6 @@ PARSER_VERSION = "sports-notice-parser-v8"
 _DETAIL_PATH = ("/index.do?menu_id=0008&cp=/board/view.do&pageIndex=1&seq={}"
                 "&board_id=notice&searchCondition=&searchKeyword=")
 _SEQ = re.compile(r"[1-9][0-9]{0,17}")
-_ROBOTS_LINE = re.compile(r"([A-Za-z-]+)[ \t]*:((?:[ \t]|\S)*)")
-_PRODUCT = USER_AGENT.split("/")[0]  # RFC 9309 그룹은 제품 토큰으로 고른다.
-# 다섯 자리를 넘으면 sleep 한도를 넘을 수 있다.
-_CRAWL_DELAY = re.compile(r"[0-9]{1,5}(?:\.[0-9]+)?")
 _VOID_TAGS = frozenset("area base br col embed hr img input link meta source track wbr".split())
 # 읽는 영역과 그 안·조상은 2026-11-29 실제 원본(목록 1쪽·상세 5건)에서 본 표기만 받는다(README).
 _BODY = {"br": "", "div": "class data-hjsonver data-jsonlen id style", "font": "color face", "h1": "style",
@@ -84,7 +79,7 @@ def detail_url(seq: str) -> str:
 
 
 def fetch_robots() -> bytes:
-    return _fetch("GET", "/robots.txt", None, ROBOTS_MAX_BYTES, host=HOST, source="체육시설 robots.txt")
+    return _fetch("GET", "/robots.txt", None, MAX_BYTES, host=HOST, source=ROBOTS_SOURCE)
 
 
 def fetch_listing(*, limit: int) -> bytes:
@@ -93,84 +88,6 @@ def fetch_listing(*, limit: int) -> bytes:
 
 def fetch_detail(seq: str, *, limit: int) -> bytes:
     return _fetch("GET", _detail_path(seq), None, limit, host=HOST, source="체육시설 공지 상세")
-
-
-def robots_rules(raw: bytes) -> dict:
-    """RFC 9309대로 적용할 규칙과 Crawl-delay를 읽는다. robotparser는 3.13·3.14마다 결과가 달라 쓰지 않는다."""
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise ValueError("체육시설 robots.txt를 UTF-8로 읽을 수 없습니다.") from None
-    # RFC 9309의 줄 끝은 CR·LF, 공백은 SP·HTAB뿐이다.
-    lines = [line.split("#", 1)[0].strip(" \t") for line in re.split(r"\r\n?|\n", text)]
-    groups: list[tuple[set[str], list[tuple[str, str]]]] = []
-    for line in filter(None, lines):
-        match = _ROBOTS_LINE.fullmatch(line)
-        if match is None:
-            raise ValueError("체육시설 robots.txt에 규칙이 아닌 줄이 있어 허용 여부를 확정할 수 없습니다.")
-        key, value = match[1].lower(), match[2].strip()
-        if key == "user-agent":
-            # `yeogi-it, x`·`* all`은 허용 쪽으로 잘못 판정된다.
-            token = re.match(r"\*|[A-Za-z_-]*", value)[0].lower()
-            if token in ("*", _PRODUCT) and value.split("/", 1)[0].strip().lower() != token:
-                raise ValueError("체육시설 robots.txt의 User-agent 값을 확정할 수 없습니다.")
-            # Allow·Disallow 뒤에 나온 user-agent 줄만 새 그룹을 연다. Crawl-delay는 RFC 9309의 규칙이 아니다.
-            if not groups or any(k != "crawl-delay" for k, _ in groups[-1][1]):
-                groups.append((set(), []))
-            groups[-1][0].add(value.split("/", 1)[0].strip().lower())
-        elif key in ("allow", "disallow", "crawl-delay") and groups:
-            groups[-1][1].append((key, value))
-        elif groups and re.match(r"allow|dis|diasl", key):
-            # 오타(`Disalow` 등)를 건너뛰면 막힌 주소를 허용한다.
-            raise ValueError("체육시설 robots.txt에 확정할 수 없는 Allow·Disallow 줄이 있습니다.")
-    if any(lines) and not groups:
-        raise ValueError("체육시설 robots.txt에 User-agent 줄이 없어 허용 여부를 확정할 수 없습니다.")
-    # 이름이 맞는 그룹이 없을 때만 `*` 그룹을 따르고, 맞는 그룹이 여럿이면 규칙을 합친다.
-    chosen = [rules for agents, rules in groups if _PRODUCT in agents] or [
-        rules for agents, rules in groups if "*" in agents]
-    rules = [rule for group in chosen for rule in group]
-    if any(key != "crawl-delay" and value and value[0] not in "/*" for key, value in rules):
-        raise ValueError("체육시설 robots.txt의 Allow·Disallow 값이 경로 형식이 아닙니다.")
-    delays = [value for key, value in rules if key == "crawl-delay"]
-    if any(_CRAWL_DELAY.fullmatch(value) is None for value in delays):
-        raise ValueError("체육시설 robots.txt의 Crawl-delay를 읽을 수 없어 요청 간격을 확정할 수 없습니다.")
-    return {"rules": [(key == "allow", value) for key, value in rules if key != "crawl-delay" and value],
-            "delay": max(map(float, delays), default=0.0)}
-
-
-def _matches(pattern: str, path: str) -> bool:
-    """`*`는 아무 글자열, 끝의 `$`는 주소 끝이다. 정규식 역추적 없이 조각을 왼쪽부터 찾는다."""
-    anchored = pattern.endswith("$")
-    first, *rest = (pattern[:-1] if anchored else pattern).split("*")
-    if not path.startswith(first):
-        return False
-    position = len(first)
-    for index, part in enumerate(rest):
-        if anchored and index == len(rest) - 1:
-            return path.endswith(part) and len(path) - len(part) >= position
-        position = path.find(part, position)
-        if position < 0:
-            return False
-        position += len(part)
-    return not anchored or position == len(path)
-
-
-def _verdict(rules: list[tuple[bool, str]], path: str) -> bool:
-    return max(((len(pattern), allow) for allow, pattern in rules if _matches(pattern, path)), default=(0, True))[1]
-
-
-def _decode(value: str, plain) -> str:
-    """비ASCII는 인코딩하고 `plain` 글자만 풀며 남은 `%XX`는 대문자로 맞춘다."""
-    return re.sub("%[0-9A-Fa-f]{2}", lambda m: c if (c := chr(int(m[0][1:], 16))) in plain else m[0].upper(),
-                  quote(value, safe=string.punctuation))
-
-
-def allowed(rules: dict, url: str) -> bool:
-    """가장 긴 일치, 같은 길이면 Allow. RFC 9309대로 비예약 글자만 풀고(`%2A`·`%24`는 글자), `*`·`$` 밖을 다 풀어 막혀도 막힌다."""
-    parts = urlsplit(url)
-    path = parts.path + ("?" + parts.query if parts.query else "")
-    return all(_verdict([(allow, _decode(pattern, plain)) for allow, pattern in rules["rules"]], _decode(path, plain))
-               for plain in (string.ascii_letters + string.digits + "-._~", set(map(chr, range(128))) - set("*$")))
 
 
 def _allowed(rules: dict, tag: str, attrs) -> list | None:

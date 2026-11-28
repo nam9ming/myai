@@ -10,7 +10,8 @@ from unittest.mock import patch
 from processing.collection import sports_batch
 from processing.collection.official_web import SourceHTTPError
 from processing.collection.sports_batch import capture_sports_batch, read_sports_batch
-from processing.collection.sports_notices import LISTING_URL, allowed, detail_url, parse_detail, parse_listing, robots_rules
+from processing.collection.robots import allowed, robots_rules
+from processing.collection.sports_notices import LISTING_URL, detail_url, parse_detail, parse_listing
 
 # 합성 원본. 구조·표기는 2026-11-29 실제 원본(목록 1쪽·상세 5건)을 따른다. 메뉴의 닫히지 않은 li, 남는 `</li>`,
 # `</nav>`가 닫는 숨긴 li, `</br>`, 상세의 겹친 댓글 form도 실제와 같은 꼴이다.
@@ -269,7 +270,7 @@ class SportsBatchTest(unittest.TestCase):
         self.assertEqual(summary, {
             "batch_id": "run", "status": "complete", "discovery_status": "first_page_only", "selected": 2, "parsed": 2})
         self.assertEqual((receipt["schema_version"], receipt["board"], receipt["robots"]["status"]),
-                         ("citizen-sports-notice-batch-v2", "notice", "allowed"))
+                         ("citizen-sports-notice-batch-v3", "notice", "allowed"))
         self.assertEqual((directory / "robots.txt").read_bytes(), ROBOTS)
         page = receipt["pages"][0]
         self.assertEqual((page["sha256"], page["source_url"]), (hashlib.sha256(listing("111", "96")).hexdigest(),
@@ -283,6 +284,7 @@ class SportsBatchTest(unittest.TestCase):
         self.assertEqual(assets["96"]["raw_asset_path"], "collection-sports-notices/run/detail-96.html")
         self.assertEqual(assets["96"]["record"], parsed["record"])
         self.rejects("run", "batch.json", {**receipt, "items": [], "selected": 0, "parsed": 0})
+        self.rejects("run", "batch.json", {**receipt, "schema_version": "citizen-sports-notice-batch-v2"})
 
         changed = dict(parsed, record={**parsed["record"], "title": "바뀐 제목"})
         (directory / "parsed-96.json").write_text(json.dumps(changed, ensure_ascii=False), encoding="utf-8")
@@ -298,54 +300,57 @@ class SportsBatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "해시"):
             read_sports_batch(self.private, "run")
 
-    def test_unconfirmed_robots_stops_requests(self):
-        for name, side_effect, status in (
-            ("throttled", SourceHTTPError(429, "체육시설 robots.txt"), "fetch_failed"),
-            ("down", SourceHTTPError(503, "체육시설 robots.txt"), "fetch_failed"),
-            ("offline", ValueError("체육시설 robots.txt 응답을 받지 못했습니다."), "fetch_failed"),
-            ("html", [b"<html>Request Blocked</html>"], "parse_failed"),
-            ("denied", [b"User-agent: *\nDisallow: /index.do\n"], "disallowed"),
-        ):
+    def test_robots_rules_that_deny_or_are_unclear_stop_requests(self):
+        for name, body, status in (("denied", b"User-agent: *\nDisallow: /index.do\n", "disallowed"),
+                                   ("typo", b"User-agent: *\nDisalow: /index.do\n", "parse_failed")):
             with self.subTest(name=name):
-                self.robots.side_effect = side_effect
+                self.robots.return_value = body
                 summary, receipt, _ = self.capture(name)
                 self.assertEqual((summary["status"], summary["discovery_status"], summary["selected"]),
                                  ("partial", "robots_not_allowed", 0))
                 self.assertEqual((receipt["robots"]["status"], receipt["pages"]), (status, []))
                 self.assertEqual(read_sports_batch(self.private, name), {})
-                for change in ({"status": "complete"}, {"robots": {**receipt["robots"], "status": "allowed"}},
+                for change in ({"status": "complete"}, {"robots": {**receipt["robots"], "status": "not_robots"}},
                                {"robots": {**receipt["robots"], "status": "unavailable", "http_status": 429}}):
                     self.rejects(name, "batch.json", {**receipt, **change})
-                if status != "fetch_failed":
-                    self.rejects(name, "robots.txt")
-                else:  # 원본 없는 기록은 주소·키까지 맞아야 한다.
-                    for change in ({"source_url": "x"}, {"http_status": None}, {"sha256": "0" * 64}):
-                        self.rejects(name, "batch.json", {**receipt, "robots": {**receipt["robots"], **change}})
-        self.assertIn("HTTP 응답 오류(429)", json.loads((self.root / "throttled" / "batch.json").read_text())["robots"]["error"])
+                self.rejects(name, "robots.txt")
         self.listing.assert_not_called()
         self.detail.assert_not_called()
 
-    def test_robots_4xx_is_unavailable_and_allows_all(self):
+    def test_unreturned_robots_allows_all(self):
+        # 실제 robots.txt는 HTTP 400 차단 화면이었다. 원문이 없으면 상태와 무관하게 규칙 없이 받는다(사용자 결정 2026-11-29).
         self.listing.return_value = listing("111", "96")
-        for code in (400, 404):
-            with self.subTest(code=code):
-                self.robots.side_effect = SourceHTTPError(code, "체육시설 robots.txt")
-                summary, receipt, directory = self.capture(f"r{code}")
+        offline = ValueError("체육시설 robots.txt 응답을 받지 못했습니다.")
+        blocked = b'<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">\r\n<HTML><HEAD>\r\n<TITLE>400 Bad Request</TITLE>'
+        runs = [(f"r{code}", SourceHTTPError(code, "체육시설 robots.txt")) for code in (400, 404, 429, 503)]
+        for name, side_effect in (*runs, ("offline", offline), ("html", [blocked])):
+            with self.subTest(name=name):
+                self.robots.side_effect = side_effect
+                summary, receipt, directory = self.capture(name)
                 self.assertEqual((summary["status"], summary["parsed"]), ("complete", 2))
-                self.assertEqual(receipt["robots"], {
-                    "source_url": "https://reservation.anseong.go.kr/robots.txt", "status": "unavailable",
-                    "error": f"체육시설 robots.txt HTTP 응답 오류({code}).", "http_status": code})
-                self.assertFalse((directory / "robots.txt").exists())
-                self.assertEqual(list(read_sports_batch(self.private, f"r{code}")), ["111", "96"])
-        self.assertEqual([call.args for call in self.sleep.call_args_list], [(1.5,)] * 6)
+                self.assertEqual(list(read_sports_batch(self.private, name)), ["111", "96"])
+                self.assertEqual((directory / "robots.txt").exists(), name == "html")
+        self.assertEqual([call.args for call in self.sleep.call_args_list], [(1.5,)] * 18)
+        self.assertEqual(receipt["robots"]["status"], "not_robots")
+        self.rejects("html", "robots.txt")
+        self.rejects("html", "batch.json", {**receipt, "robots": {**receipt["robots"], "status": "allowed"}})
+        receipt = json.loads((self.root / "offline" / "batch.json").read_text())
+        self.assertEqual(receipt["robots"], {"source_url": "https://reservation.anseong.go.kr/robots.txt",
+                                             "status": "unavailable", "error": str(offline)})
+        self.rejects("offline", "batch.json", {**receipt, "robots": {**receipt["robots"], "status": "fetch_failed"}})
+        receipt = json.loads((self.root / "r404" / "batch.json").read_text())
+        self.assertEqual(receipt["robots"], {
+            "source_url": "https://reservation.anseong.go.kr/robots.txt", "status": "unavailable",
+            "error": "체육시설 robots.txt HTTP 응답 오류(404).", "http_status": 404})
         robots = receipt["robots"]
         for change in ({**robots, "http_status": 400}, {**robots, "http_status": "404"}, {**robots, "http_status": 404.0},
                        {**robots, "status": "fetch_failed"}, {**robots, "error": "x"}, {"source_url": robots["source_url"],
                        "status": "unavailable", "error": robots["error"]}, {**robots, "file": "robots.txt"},
-                       {**robots, "http_status": 429, "error": str(SourceHTTPError(429, "체육시설 robots.txt"))},
                        {**robots, "source_url": "https://evil.example/robots.txt"}, {**robots, "sha256": "0" * 64},
                        {**robots, "fetched_at": "x"}):
             self.rejects("r404", "batch.json", {**receipt, "robots": change})
+        self.rejects("r404", "batch.json", {**receipt, "pages": [], "items": [], "selected": 0, "parsed": 0,
+                                            "status": "partial", "discovery_status": "robots_not_allowed"})
 
     def test_detail_failures_robots_rules_and_limits(self):
         self.robots.return_value = b"User-agent: *\nDisallow: /*seq=2&\n"
@@ -395,7 +400,7 @@ class SportsBatchTest(unittest.TestCase):
 
     def test_cli_exit_codes(self):
         self.listing.return_value = listing("5")
-        self.robots.side_effect = [ROBOTS, SourceHTTPError(503, "체육시설 robots.txt")]
+        self.robots.side_effect = [ROBOTS, b"User-agent: *\nDisallow: /\n"]
         runs = ((["--name", "cli"], 0, {"batch_id": "cli", "status": "complete"}),
                 (["--name", "cli", "--verify"], 0, {"batch_id": "cli", "verified": ["5"]}),
                 (["--name", "none", "--verify"], 1, None), (["--name", "cli"], 1, None), (["--name", "blocked"], 2, None))
