@@ -14,23 +14,22 @@ from .capture import (
 )
 from .cli import CollectionArguments
 from .official_web import DETAIL_MAX_BYTES, SourceHTTPError
+from .robots import allowed, fetch_rules, verify_rules
 from .sports_notices import (
-    LISTING_URL, PARSER_VERSION, ROBOTS_MAX_BYTES, ROBOTS_URL, allowed, detail_url, fetch_detail, fetch_listing,
-    fetch_robots, parse_detail, parse_listing, robots_rules,
+    LISTING_URL, PARSER_VERSION, ROBOTS_SOURCE, ROBOTS_URL, detail_url, fetch_detail, fetch_listing, fetch_robots,
+    parse_detail, parse_listing,
 )
 from .web_batch import WebSource, _stop, capture_detail, check_limits
 
 SPORTS_SECTION = "collection-sports-notices"
 SPORTS_ROOT = CAPTURE_ROOT.with_name(SPORTS_SECTION)
-BATCH_SCHEMA = "citizen-sports-notice-batch-v2"
+BATCH_SCHEMA = "citizen-sports-notice-batch-v3"  # v3: robots 원문 없음·비원문은 규칙 없이 진행
 RECORD_SCHEMA = "citizen-sports-notice-v2"
 BOARD = "notice"
 _ROBOTS_BLOCKED = "robots.txt가 이 상세 주소를 허용하지 않습니다."
 # 이 호스트의 차단 화면은 HTTP 400이라 여기서만 멈춘다.
 _WAF_BLOCKED = str(SourceHTTPError(400, "체육시설 공지 상세"))
-# RFC 9309 2.3.1.3: 429 밖의 4xx는 robots.txt "unavailable"이라 규칙 없이 허용한다(사용자 결정 2026-11-29, 실제 400).
-_UNAVAILABLE = frozenset(range(400, 500)) - {429}
-_NO_RULES = {"rules": [], "delay": 0.0}
+_ROBOTS = {"url": ROBOTS_URL, "source": ROBOTS_SOURCE, "check_url": LISTING_URL}
 
 
 def _pause(delay: float = 0.0) -> None:
@@ -51,27 +50,6 @@ SOURCE = WebSource(
     parser_version=PARSER_VERSION,
     pause=_pause,
 )
-
-
-def _robots(directory: int) -> tuple[dict, dict | None]:
-    """robots.txt가 목록 주소를 허용하거나 unavailable일 때만 규칙을 돌려준다. 429·5xx·연결 오류는 멈춘다."""
-    entry = {"source_url": ROBOTS_URL}
-    try:
-        raw = fetch_robots()
-    except ValueError as error:
-        entry.update(status="fetch_failed", error=str(error))
-        if isinstance(error, SourceHTTPError) and error.status in _UNAVAILABLE:
-            entry.update(status="unavailable", http_status=error.status)
-            return entry, _NO_RULES
-        return entry, None
-    entry.update(save_web(directory, "robots.txt", raw))
-    try:
-        rules = robots_rules(raw)
-    except ValueError as error:
-        entry.update(status="parse_failed", error=str(error))
-        return entry, None
-    entry["status"] = "allowed" if allowed(rules, LISTING_URL) else "disallowed"
-    return entry, rules if entry["status"] == "allowed" else None
 
 
 def _listing(directory: int, max_items: int) -> tuple[list[dict], list[str], str, int | None]:
@@ -97,7 +75,7 @@ def capture_sports_batch(name: str, root: Path, *, max_items: int = 20) -> dict:
     """목록 1쪽과 그 상세만 받는다. 원본을 먼저 쓰고 `batch.json`을 마지막에 쓴다."""
     check_limits(name, 1, 1, max_items)
     with bundle_directory(root, name) as directory:
-        robots, rules = _robots(directory)
+        robots, rules = fetch_rules(directory, fetch_robots, **_ROBOTS)
         pages, ids, discovery, stop = [], [], "robots_not_allowed", None
         if rules is not None:
             _pause(rules["delay"])
@@ -164,23 +142,14 @@ def read_sports_batch(private_root: Path, name: str) -> dict[str, dict]:
                 or not all(isinstance(row, dict) for row in pages + items)
                 or type(limit) is not int or not 1 <= limit <= 80):
             raise ValueError("체육시설 공지 수집 기록의 규격·이름·상태가 맞지 않습니다.")
-        state, rules = _attempt(robots_rules, _raw(directory, robots, "robots.txt", ROBOTS_URL, ROBOTS_MAX_BYTES))
-        if state == "parsed":
-            state = "allowed" if allowed(rules, LISTING_URL) else "disallowed"
-        code = _halt(robots, "체육시설 robots.txt", _UNAVAILABLE) if state == "fetch_failed" else None
-        if code is not None:
-            state, rules = "unavailable", _NO_RULES
-        go = state in ("allowed", "unavailable")
+        rules = verify_rules(directory, robots, **_ROBOTS)
+        go = rules is not None
         listed, discovery, page = [], "robots_not_allowed", None
         if go and len(pages) == 1:
             page = _attempt(parse_listing, _raw(directory, pages[0], "list-1.html", LISTING_URL, LIST_MAX_BYTES))
             listed = page[1] or []
             discovery = "item_limit" if len(listed) > limit else "first_page_only" if listed else "failed"
-        keys = {"source_url", "status", "error"} | ({"http_status"} if code is not None else set())
-        if (robots.get("status") != state or len(pages) != go or robots.get("source_url") != ROBOTS_URL
-                or "file" not in robots and set(robots) != keys
-                or (type(robots.get("http_status")), robots.get("http_status")) != (type(code), code)
-                or (pages and (pages[0].get("status"), pages[0].get("web_ids")) != page)
+        if (len(pages) != go or (pages and (pages[0].get("status"), pages[0].get("web_ids")) != page)
                 or [row.get("web_id") for row in items] != listed[:limit]):
             raise ValueError("체육시설 공지 robots.txt·목록 기록이 원본과 다릅니다.")
         stop = _halt(pages[0], "체육시설 공지 목록", STOP_STATUSES) if page and page[0] == "fetch_failed" else None
