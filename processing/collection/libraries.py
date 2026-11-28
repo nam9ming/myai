@@ -72,8 +72,11 @@ _BODY_TAGS = frozenset('a abbr address article aside b bdi bdo big blockquote br
                        'hr i img input ins kbd label li main mark nav ol p pre q s samp script section small span '
                        'strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var wbr'.split())
 _BODY_ATTRS = frozenset('abbr action align alt bgcolor border cellpadding cellspacing cite class color colspan datetime '
-                        'dir face headers height href id lang method name onclick open rel reversed rowspan scope size '
-                        'span src start style summary target title type valign value width'.split())
+                        'dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
+                        'scope size span src start style summary target title type valign value width'.split())
+# 저절로 실행되는 onerror는 img의 이 값 하나만 받는다. 2026-11-29까지 저장한 게시판 페이지의 onerror 17건
+# (문화도시 안성 경로 8쪽)이 모두 img의 이 값이었다. 공백·대소문자가 다른 값과 다른 태그의 onerror는 거부한다.
+_IMG_ONERROR = "this.src='/common/img/error/error_img.png'"
 # 크기·여백 속성은 숫자만 받는다(0이나 큰 값은 그림·글자를 감추거나 밀어낸다). 실제 그림 크기는 500 이상이었다.
 _IMG_SIZE_ATTR = re.compile(r'[1-9]\d{1,3}|(?:[1-9]\d|100)%')
 _SIZE_ATTR = re.compile(r'[1-9]\d{1,2}|(?:[1-9]\d|100)%')
@@ -236,6 +239,7 @@ def _unsafe_body_tag(tag: str, attrs: dict, names: list[str]) -> bool:
             or (tag == 'details' and 'open' not in attrs)
             # 같은 name의 details는 하나만 열린다. 실제 본문의 name은 form·input에만 있었다.
             or ('name' in attrs and tag not in ('a', 'form', 'input'))
+            or ('onerror' in attrs and (tag != 'img' or attrs['onerror'] != _IMG_ONERROR))
             or (tag == 'script' and (names != ['src'] or not _BODY_SCRIPT.fullmatch(attrs['src'] or '')))
             or (tag == 'input' and (attrs.get('type') or '').lower() != 'hidden')
             or not _style_allowed(attrs.get('style') or ''))
@@ -585,6 +589,9 @@ def parse_library_notice(text: str, *, notice_id: str) -> dict:
 # v3: 본문 영역(div.bod_view 포함)은 허용 목록의 태그·속성·인라인 스타일만 받고, 문서 전체의 태그·주석·
 #     원문 텍스트 경계를 브라우저 규칙으로 고정해 해석이 갈리는 표기를 거부한다.
 # 읍면동·문화도시 안성 게시판은 v3 규칙에서 v1로 시작한다. 읍면동 한 곳만 올릴 때는 아래 펼침 뒤에 그 키를 다시 적는다.
+# 2026-11-29 본문 img의 onerror 한 값(_IMG_ONERROR) 허용은 거부하던 페이지만 새로 받으므로 올리지 않았다.
+#     전에 받던 페이지는 출력이 그대로이고(실제 232쪽 확인), D03은 parsed 행만 다시 파싱해 대조하므로
+#     parse_failed로 남은 원본은 버전과 무관하게 다시 수집해야 쓴다. 올리면 같은 출력의 기존 기록만 못 쓰게 된다.
 BOARD_PARSER_VERSIONS = MappingProxyType({
     'city': 'city-notice-parser-v3',
     'edu': 'edu-notice-parser-v3',

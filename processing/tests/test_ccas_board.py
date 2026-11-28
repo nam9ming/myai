@@ -19,9 +19,10 @@ from processing.tests.test_edu_board import ATTACH, ATTACHMENT, FILE_SN, _edu_ro
 MENU, PT_IDX = "0501000000", "1363"
 VIEW = f"/ccas/bbs/view.do?ptIdx={PT_IDX}&amp;mId={MENU}"
 LIST = f"/ccas/bbs/list.do?ptIdx={PT_IDX}&amp;mId={MENU}"
-# 실제 이미지형 본문(199589·202684)의 그림 표기. onerror 속성은 공유 본문 허용 목록 밖이다.
-POSTER = ('<p><img src="/common/imgView.do?attachId=' + "a" * 64 + "&amp;fileSn=" + "b" * 32
-          + '&amp;mode=origin" onerror="this.src=\'/common/img/error/error_img.png\'" alt="포스터"></p>')
+# 실제 이미지형 본문(199589·202684)의 그림 표기. 공유 본문 허용 목록은 img의 이 onerror 값 하나만 받는다.
+ONERROR = "this.src='/common/img/error/error_img.png'"
+IMG = '<img src="/common/imgView.do?attachId=' + "a" * 64 + "&amp;fileSn=" + "b" * 32 + '&amp;mode=origin"'
+POSTER = f'<p>{IMG} onerror="{ONERROR}" alt="포스터"></p>'
 
 
 def _row(notice_id, number="26"):
@@ -97,10 +98,25 @@ class CcasNoticeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "경로"):
             parse_board_media(_ccas_notice(attachment=ATTACHMENT, context="/ccas"), board="ccas", notice_id="202581")
 
-    def test_poster_image_with_onerror_fails_closed(self):
+    def test_poster_image_accepts_only_the_real_onerror_value(self):
+        page = _ccas_notice(body="<p>본문</p>" + POSTER)
+        self.assertEqual(parse_board_notice(page, board="ccas", notice_id="202581")["review_flags"], ["inline_image"])
+        self.assertEqual([item["label"] for item in parse_board_media(page, board="ccas", notice_id="202581")], ["포스터"])
+        rejected = [f'<p>{IMG} onerror="{value}"></p>' for value in (
+            "this.src='/common/img/error/other.png'", "this.style.display='none'", "", ONERROR + ";",
+            " " + ONERROR, ONERROR + " ", "this.src = '/common/img/error/error_img.png'",
+            "This.src='/common/img/error/error_img.png'", "this.src='/common/img/error/ERROR_IMG.png'",
+            ONERROR.upper())]
+        rejected += [f"<p>{IMG} onerror></p>", f'<p>{IMG} onerror="{ONERROR}" onerror="{ONERROR}"></p>']
+        rejected += [f'<{tag} onerror="{ONERROR}">본문</{tag.split()[0]}>' for tag in (
+            "p", "span", 'a href="/a"', "div", "table", 'script src="/dwr/engine.js"')]
+        rejected += [f'<input type="hidden" onerror="{ONERROR}">']
+        root = _ccas_notice().replace('<div class="bod_view">', f'<div class="bod_view" onerror="{ONERROR}">', 1)
         for parse in (parse_board_notice, parse_board_media):
-            with self.subTest(parse=parse.__name__), self.assertRaisesRegex(ValueError, "^문화도시 안성 공지 .*숨김·미확인"):
-                parse(_ccas_notice(body="<p>본문</p>" + POSTER), board="ccas", notice_id="202581")
+            for page in [_ccas_notice(body="<p>본문</p>" + body) for body in rejected] + [root]:
+                with self.subTest(parse=parse.__name__, page=page[-120:]), \
+                        self.assertRaisesRegex(ValueError, "^문화도시 안성 공지 .*숨김·미확인"):
+                    parse(page, board="ccas", notice_id="202581")
 
 
 class CcasPipelineTest(unittest.TestCase):
@@ -116,8 +132,10 @@ class CcasPipelineTest(unittest.TestCase):
                     side_effect=lambda _board, notice_id, limit: details[notice_id].encode())):
             return capture_board_batch("ccas", "ccas", self.private / BOARD_SECTION)
 
-    def test_poster_notice_stays_parse_failed_with_its_original(self):
-        summary = self.capture({"202684": _ccas_notice("202684", body=POSTER), "202581": _ccas_notice()})
+    def test_other_onerror_stays_parse_failed_with_its_original(self):
+        other = POSTER.replace("error_img.png", "other.png")
+        summary = self.capture({"202684": _ccas_notice("202684", body=other),
+                                "202581": _ccas_notice(body="<p>본문</p>" + POSTER)})
         self.assertEqual((summary["status"], summary["selected"], summary["parsed"]), ("partial", 2, 1))
         directory = self.private / BOARD_SECTION / "ccas"
         items = {item["web_id"]: item for item in json.loads((directory / "batch.json").read_bytes())["items"]}
