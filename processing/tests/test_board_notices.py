@@ -277,10 +277,11 @@ class BoardNoticeTest(unittest.TestCase):
                  ' max-width:800px; overflow:hidden">글꼴</p>'
                  '<p style="overflow-wrap: break-word; text-wrap: pretty; margin-inline: 0px; margin-block: 0.75rem;'
                  ' white-space-collapse: collapse">붙여 넣은 서식</p>'
+                 '<p style="text-size-adjust: none; line-height: inherit">축제 서식</p>'
                  '<p>&lt;!-- 예시 문구</p><!-- 메모 -- ><p>숨은 내용</p> --><p>끝</p>') + (
             '<svg><title>마이크 권한이 필요합니다.</title></svg>')
         self.assertEqual(parse_board_notice(shown, board="city", notice_id="203043")["fields"]["description"],
-                         "본문\n요약내용\n강조\n글꼴\n붙여 넣은 서식\n<!-- 예시 문구\n끝")
+                         "본문\n요약내용\n강조\n글꼴\n붙여 넣은 서식\n축제 서식\n<!-- 예시 문구\n끝")
 
     def test_comment_rules_do_not_depend_on_python_patch_version(self):
         """3.13.5와 3.14는 `--!>`·`-- >`·`<!-->`에서 주석을 닫는지가 달랐다. 결과가 같도록 종료 규칙을 고정한다."""
@@ -322,7 +323,11 @@ class BoardNoticeTest(unittest.TestCase):
             '<p style="text-wrap: nowrap">숨김</p>', '<p style="white-space-collapse: preserve">숨김</p>',
             '<p style="overflow-wrap: anywhere">숨김</p>', '<p style="margin-block: 60rem">숨김</p>',
             '<p style="margin-inline: -200px">숨김</p>',
-            '<p style="word-spacing:-0.99em">숨김</p>', '<p style="word-spacing:-2px">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
+            '<p style="word-spacing:-0.99em">숨김</p>', '<p style="word-spacing:-2px">숨김</p>',
+            '<p style="text-size-adjust:10%">숨김</p>', '<p style="line-height:initial">숨김</p>',
+            # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
+            '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
+            '<p style="word-spacing:-0.5em">숨김</p>', '<p style="print-color-adjust:exact">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
         ]
         for body in bodies:
             with self.subTest(body=body), self.assertRaisesRegex(ValueError, "^시청 공지 본문 영역에 .*숨김"):
