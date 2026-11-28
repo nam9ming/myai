@@ -1,7 +1,8 @@
 """한국도로공사 공사 및 도로 차단 계획 OpenAPI 응답과 안성 구간 선택 결과를 비공개로 보관한다.
 
-요청·출력 항목은 2026-11-28 제공처 상세 화면(data.ex.co.kr apiId 0613)의 항목표를 따른다. 키가 없어 실제 응답은
-받지 않았다. 항목표에 없는 목록 키·성공 코드는 넓혀 추정하지 않고 다르면 원본과 사유를 남기고 멈춘다.
+요청·출력 항목은 제공처 상세 화면(data.ex.co.kr apiId 0613)의 항목표(2026-11-29 openApiInfoDetail)를, 응답 구조는
+2026-11-29 첫 실제 응답(노선 0010 1페이지)을 따른다. 둘에 없는 구조·성공 코드는 넓혀 추정하지 않고 다르면 원본과 사유를
+남기고 멈춘다.
 """
 
 from datetime import UTC, datetime
@@ -33,15 +34,22 @@ SPEC_URL = "https://data.ex.co.kr/openapi/basicinfo/openApiInfoM?apiId=0613"
 SERVICE_KEY_ENV = "EX_OPENAPI_KEY"
 CLOSURE_SECTION = "collection-road-closures"
 CLOSURE_ROOT = CAPTURE_ROOT.with_name(CLOSURE_SECTION)
-SCHEMA = "citizen-road-closure-snapshot-v1"
-SELECTION_SCHEMA = "road-closure-anseong-v1"
-PARSER_VERSION = "ex-construction-parser-v7"
+SCHEMA = "citizen-road-closure-snapshot-v2"
+SELECTION_SCHEMA = "road-closure-anseong-v2"
+PARSER_VERSION = "ex-construction-parser-v8"
 RESPONSE_MAX_BYTES = 2 * 1024 * 1024
+# 요청값. 실제 응답은 100을 요청해도 numOfRows=99·99건이어서 돌려준 numOfRows를 페이지 크기로 쓴다.
 PAGE_SIZE = 100
 MAX_PAGES = 20
 # anseong.json을 쓰고 다시 읽는 공통 한도.
 SELECTION_MAX_BYTES = RESPONSE_MAX_BYTES * MAX_PAGES
+# 실제 응답은 최상위 `data` 객체 하나에 봉투 여섯 항목과 목록 `list`를 담았다.
 ENVELOPE = ("code", "message", "count", "numOfRows", "pageNo", "pageSize")
+LIST_KEY = "list"
+# 실제 응답 항목마다 봉투 이름 pageNo·numOfRows가 null로 왔다. 키가 있고 null일 때만 받고 항목 값에는 넣지 않는다.
+ITEM_NULLS = ("pageNo", "numOfRows")
+# 항목표 선택 요청변수 공사시작일자·공사종료일자. 형식은 항목표에 없어 같은 이름 출력 항목의 실제 값(YYYYMMDD)을 따른다.
+DATE_FILTERS = ("cnstnStrtDates", "cnstnEndDates")
 FIELDS = ("limtPlanDates", "limtPlanSeq", "hqdrNm", "mtnofKorNm", "cnstnStrtDates", "cnstnStrtTimes",
           "cnstnEndDates", "cnstnEndTimes", "routeCd", "useRotnm", "icNm", "endBlcPntVal", "strtBlcPntVal",
           "blcCtnt", "totCrgwCnt", "blcForm", "cnstnCtnt", "hveqUseYn")
@@ -49,11 +57,12 @@ FIELDS = ("limtPlanDates", "limtPlanSeq", "hqdrNm", "mtnofKorNm", "cnstnStrtDate
 SECTION_FIELDS = ("useRotnm", "icNm")
 OTHER_FIELDS = ("hqdrNm", "mtnofKorNm", "blcCtnt", "cnstnCtnt")
 RULE = "icNm이 자리표시가 아니고 useRotnm 또는 icNm에 '안성' 포함('안성면' 제외)"
-# 항목표에 없어 같은 포털 다른 API 관례를 따른다(미확인).
+# 실제 응답의 값. 항목표는 `code`(결과)의 값 목록을 적지 않아 다른 값은 성공으로 보지 않는다.
 SUCCESS_CODES = ("SUCCESS",)
 _ANSEONG = re.compile("안성(?!면)")
 _KEY = re.compile(r"[A-Za-z0-9_+/=-]{8,256}", re.ASCII)
 _ROUTE = re.compile(r"[0-9]{4}", re.ASCII)
+_DATE = re.compile(r"[0-9]{8}", re.ASCII)
 _ASCII_ESCAPE = re.compile(r"\\u00([0-7][0-9a-fA-F])")
 # 첫가끝·호환·반각 한글 자모(채움 문자 포함).
 _JAMO = re.compile("[\u1100-\u11ff\u3131-\u318e\uffa0-\uffdc]")
@@ -80,15 +89,29 @@ def route_code(value: str) -> str:
     return value
 
 
-def _arguments(route: str, page: int) -> dict:
+def date_filters(dates: object) -> dict:
+    """공사 일자 조건을 항목표 순서로 돌려준다. 서버가 같음·이후·기간 중 무엇으로 거르는지는 항목표에 없다."""
+    if not isinstance(dates, dict) or not set(dates) <= set(DATE_FILTERS):
+        raise ValueError(f"공사 일자 조건은 {'·'.join(DATE_FILTERS)}만 쓸 수 있습니다.")
+    for value in dates.values():
+        try:
+            if not isinstance(value, str) or _DATE.fullmatch(value) is None:
+                raise ValueError
+            datetime.strptime(value, "%Y%m%d")
+        except ValueError:
+            raise ValueError("공사 일자는 ASCII 숫자 8자리 YYYYMMDD 날짜여야 합니다(예: 20261130).") from None
+    return {name: dates[name] for name in DATE_FILTERS if name in dates}
+
+
+def _arguments(route: str, page: int, dates: dict) -> dict:
     if type(page) is not int or not 1 <= page <= MAX_PAGES:
         raise ValueError(f"페이지는 1~{MAX_PAGES}의 정수여야 합니다.")
-    return {"type": "json", "routeCd": route_code(route), "numOfRows": PAGE_SIZE, "pageNo": page}
+    return {"type": "json", "routeCd": route_code(route), **date_filters(dates), "numOfRows": PAGE_SIZE, "pageNo": page}
 
 
-def source_url(route: str, page: int) -> str:
+def source_url(route: str, page: int, dates: dict) -> str:
     """키를 뺀 요청 주소. 수집 기록에 쓴다."""
-    return f"https://{HOST}{PATH}?{urlencode(_arguments(route, page))}"
+    return f"https://{HOST}{PATH}?{urlencode(_arguments(route, page, dates))}"
 
 
 def reject_key_echo(raw: bytes, key: str) -> None:
@@ -110,8 +133,8 @@ def reject_key_echo(raw: bytes, key: str) -> None:
     raise ValueError(f"{_LABEL} 응답의 인코딩이 여러 겹이라 인증 키 포함 여부를 확인할 수 없습니다.")
 
 
-def fetch_page(route: str, page: int, key: str) -> bytes:
-    query = urlencode({"key": validate_key(key), **_arguments(route, page)})
+def fetch_page(route: str, page: int, key: str, dates: dict) -> bytes:
+    query = urlencode({"key": validate_key(key), **_arguments(route, page, dates)})
     raw = _fetch("GET", f"{PATH}?{query}", None, RESPONSE_MAX_BYTES, host=HOST, source=_LABEL)
     reject_key_echo(raw, key)
     return raw
@@ -130,34 +153,41 @@ def _count(value: object, name: str) -> int:
     raise ValueError(f"{_LABEL} 응답의 {name} 형식이 올바르지 않습니다.")
 
 
-def parse_page(raw: bytes, route: str, page: int) -> tuple[int, str, list[dict]]:
-    """전체 건수·목록 키·항목. 값은 원문 그대로, 없거나 공백뿐이면 null과 사유를 남긴다."""
-    _arguments(route, page)
+def parse_page(raw: bytes, route: str, page: int) -> tuple[int, int, list[dict]]:
+    """전체 건수·돌려준 페이지당 건수·항목. 값은 원문 그대로, 없거나 공백뿐이면 null과 사유를 남긴다."""
+    _arguments(route, page, {})
     try:
         document = decode(raw, "input", max_bytes=RESPONSE_MAX_BYTES)
     except ValueError:
         raise ValueError(f"{_LABEL} 응답을 UTF-8 JSON으로 읽을 수 없습니다.") from None
     if not isinstance(document, dict):
         raise ValueError(f"{_LABEL} 응답이 JSON 객체가 아닙니다.")
-    if document.get("code") not in SUCCESS_CODES:
+    envelope = document.get("data")
+    if set(document) != {"data"} or not isinstance(envelope, dict):
+        raise ValueError(f"{_LABEL} 응답 구조가 실제 응답(최상위 data 객체 하나)과 다릅니다.")
+    if envelope.get("code") not in SUCCESS_CODES:
         raise ValueError(f"{_LABEL} 결과 코드가 성공이 아닙니다"
-                                 f"({_label(document.get('code'))}: {_label(document.get('message'))}).")
-    # 목록 키 이름은 항목표에 없어 봉투 밖 키가 하나일 때만 목록으로 본다.
-    extra = set(document) - set(ENVELOPE)
-    if set(ENVELOPE) - set(document) or len(extra) != 1 or not isinstance(document[next(iter(extra))], list):
-        raise ValueError(f"{_LABEL} 응답 구조가 항목표와 다릅니다.")
-    list_key = extra.pop()
-    if _count(document["pageNo"], "페이지 번호") != page or _count(document["numOfRows"], "페이지당 건수") != PAGE_SIZE:
-        raise ValueError(f"{_LABEL} 응답의 페이지 또는 페이지당 건수가 요청과 다릅니다.")
-    total = _count(document["count"], "전체 건수")
-    _count(document["pageSize"], "전체 페이지 수")
-    rows = document[list_key]
-    if len(rows) != max(0, min(PAGE_SIZE, total - (page - 1) * PAGE_SIZE)):
+                                 f"({_label(envelope.get('code'))}: {_label(envelope.get('message'))}).")
+    if set(envelope) != {*ENVELOPE, LIST_KEY} or not isinstance(envelope[LIST_KEY], list):
+        raise ValueError(f"{_LABEL} 응답 구조가 항목표·실제 응답과 다릅니다.")
+    if not isinstance(envelope["message"], str):
+        raise ValueError(f"{_LABEL} 응답의 message 형식이 실제 응답(문자열)과 다릅니다.")
+    total = _count(envelope["count"], "전체 건수")
+    size = _count(envelope["numOfRows"], "페이지당 건수")
+    if _count(envelope["pageNo"], "페이지 번호") != page or not 1 <= size <= PAGE_SIZE:
+        raise ValueError(f"{_LABEL} 응답의 페이지 또는 페이지당 건수가 요청과 맞지 않습니다.")
+    # pageSize는 항목표의 '전체 페이지 수'다(실제 133006건·99건에 1344).
+    if _count(envelope["pageSize"], "전체 페이지 수") != -(-total // size):
+        raise ValueError(f"{_LABEL} 응답의 전체 페이지 수가 전체 건수·페이지당 건수와 맞지 않습니다.")
+    rows = envelope[LIST_KEY]
+    if len(rows) != max(0, min(size, total - (page - 1) * size)):
         raise ValueError(f"{_LABEL} 응답의 항목 수가 전체 건수·페이지와 맞지 않습니다.")
     items = []
     for row in rows:
         if not isinstance(row, dict) or any(not (value is None or type(value) in (str, int)) for value in row.values()):
             raise ValueError(f"{_LABEL} 응답 항목에 지원하지 않는 값 형식이 있습니다.")
+        if any(name not in row or row[name] is not None for name in ITEM_NULLS):
+            raise ValueError(f"{_LABEL} 응답 항목의 {'·'.join(ITEM_NULLS)}가 실제 응답과 달리 없거나 null이 아닙니다.")
         fields, unknown = {}, {}
         for name in FIELDS:
             value = row.get(name)
@@ -169,9 +199,9 @@ def parse_page(raw: bytes, route: str, page: int) -> tuple[int, str, list[dict]]
         # 형식이 달라도(예: 10과 0010) 고치지 않는다.
         if fields["routeCd"] != route:
             raise ValueError(f"{_LABEL} 응답 항목의 노선코드가 요청과 다릅니다.")
-        undocumented = {name: value for name, value in row.items() if name not in FIELDS}
+        undocumented = {name: value for name, value in row.items() if name not in FIELDS + ITEM_NULLS}
         items.append({"fields": fields, "unknown": unknown, "undocumented": undocumented})
-    return total, list_key, items
+    return total, size, items
 
 
 def _mentions(fields: dict, names: tuple[str, ...], pattern: str | re.Pattern) -> list[str]:
@@ -216,9 +246,9 @@ def select_items(page: int, items: list[dict], matched: list, review: list) -> N
             review.append({**place, "reason": "other_mention", "mentions": found, "record": item})
 
 
-def _selection(route: str, matched: list, review: list) -> tuple[bytes, dict]:
+def _selection(route: str, dates: dict, matched: list, review: list) -> tuple[bytes, dict]:
     document = {"schema_version": SELECTION_SCHEMA, "parser_version": PARSER_VERSION, "route_cd": route,
-                "rule": RULE, "rows": matched, "needs_review": review}
+                "filters": dates, "rule": RULE, "rows": matched, "needs_review": review}
     raw = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(raw) > SELECTION_MAX_BYTES:
         raise ValueError(f"안성 구간 선택 결과가 다시 읽기 한도 {SELECTION_MAX_BYTES}바이트를 넘어 저장하지 않습니다.")
@@ -226,60 +256,62 @@ def _selection(route: str, matched: list, review: list) -> tuple[bytes, dict]:
                  "rows": len(matched), "needs_review": len(review)}
 
 
-def _receipt_base(route: str) -> dict:
-    return {"schema_version": SCHEMA, "parser_version": PARSER_VERSION, "route_cd": route,
+def _receipt_base(route: str, dates: dict) -> dict:
+    return {"schema_version": SCHEMA, "parser_version": PARSER_VERSION, "route_cd": route, "filters": dates,
             "endpoint": f"https://{HOST}{PATH}", "catalog_url": CATALOG_URL, "spec_url": SPEC_URL,
             "page_size": PAGE_SIZE}
 
 
-def _read(raw: bytes, route: str, page: int, total: int | None, list_key: str | None,
-          seen: set[bytes], matched: list, review: list) -> tuple[int, str, int]:
-    found, key, items = parse_page(raw, route, page)
-    if (total is not None and found != total) or (list_key is not None and key != list_key):
-        raise ValueError(f"{_LABEL} 조회 중 전체 건수 또는 목록 키가 달라졌습니다.")
+def _read(raw: bytes, route: str, page: int, total: int | None, size: int | None,
+          seen: set[bytes], matched: list, review: list) -> tuple[int, int, int]:
+    found, rows_per_page, items = parse_page(raw, route, page)
+    # 마지막 페이지의 numOfRows가 페이지 크기인지 그 페이지 건수인지는 미확인이라 다르면 멈춘다.
+    if (total is not None and found != total) or (size is not None and rows_per_page != size):
+        raise ValueError(f"{_LABEL} 조회 중 전체 건수 또는 페이지당 건수가 달라졌습니다.")
     if found == 0:
         raise ValueError(f"{_LABEL}의 전체 건수가 0건이라 노선번호 오류와 차단 계획 없음을 구별할 수 없어 완료로 보지 않습니다.")
-    if found > MAX_PAGES * PAGE_SIZE:
-        raise ValueError(f"{_LABEL}의 전체 건수가 페이지 수집 한도를 초과했습니다.")
+    if found > MAX_PAGES * rows_per_page:
+        raise ValueError(f"{_LABEL}의 전체 페이지 수가 수집 한도 {MAX_PAGES}페이지를 넘습니다. 공사 일자 조건을 좁혀 주세요.")
     # pageNo 무시·정렬 흔들림이면 앞 페이지 행이 다시 온다. 한 응답 안 중복은 허용한다.
     fingerprints = row_fingerprints(items)
     if fingerprints & seen:
         raise ValueError(f"{_LABEL}가 앞 페이지의 행을 다시 보냈습니다. 빠진 행이 있을 수 있습니다.")
     seen |= fingerprints
     select_items(page, items, matched, review)
-    return found, key, len(items)
+    return found, rows_per_page, len(items)
 
 
-def collect_road_closures(route: str, name: str, root: Path, key: str) -> dict:
+def collect_road_closures(route: str, name: str, root: Path, key: str, dates: dict) -> dict:
     """응답 원본을 먼저 쓰고 `closures.json`을 마지막에 쓴다. 키는 요청에만 쓴다."""
     validate_name(name)
     route_code(route)
+    dates = date_filters(dates)
     validate_key(key)
     pages, matched, review, seen = [], [], [], set()
-    total = list_key = None
+    total = size = None
     rows = 0
     result = {"snapshot_id": name, "status": "failed", "pages": 0, "rows": 0}
     with bundle_directory(root, name) as directory:
-        receipt = {**_receipt_base(route), "responses": pages}
+        receipt = {**_receipt_base(route, dates), "responses": pages}
         try:
             for page in range(1, MAX_PAGES + 1):
                 if page > 1:
                     sleep(1.0)
-                raw = fetch_page(route, page, key)
+                raw = fetch_page(route, page, key, dates)
                 filename = f"page-{page}.json"
                 write_new(directory, filename, raw)
-                entry = {"page": page, "file": filename, "source_url": source_url(route, page),
+                entry = {"page": page, "file": filename, "source_url": source_url(route, page, dates),
                          "fetched_at": datetime.now(UTC).isoformat(), "sha256": hashlib.sha256(raw).hexdigest()}
                 pages.append(entry)
-                total, list_key, entry["rows"] = _read(raw, route, page, total, list_key, seen, matched, review)
+                total, size, entry["rows"] = _read(raw, route, page, total, size, seen, matched, review)
                 rows += entry["rows"]
                 if rows == total:
                     break
             if rows != total:
                 raise ValueError(f"{_LABEL}의 보고 건수를 모두 수집하지 못했습니다.")
-            selection, receipt["selection"] = _selection(route, matched, review)
+            selection, receipt["selection"] = _selection(route, dates, matched, review)
             write_new(directory, "anseong.json", selection)
-            receipt["list_key"] = list_key
+            receipt["num_of_rows"] = size
             result["status"] = "complete"
         except ValueError as error:
             receipt["error"] = str(error)
@@ -293,31 +325,31 @@ def read_road_closure_snapshot(private_root: Path, name: str) -> tuple[bytes, di
     validate_name(name)
     with open_archive(private_root, Path(CLOSURE_SECTION) / name) as directory:
         receipt = read_receipt(directory, "closures.json")
-        route, responses = receipt.get("route_cd"), receipt.get("responses")
+        route, dates, responses = receipt.get("route_cd"), receipt.get("filters"), receipt.get("responses")
         if (receipt.get("snapshot_id") != name or receipt.get("status") != "complete" or not isinstance(route, str)
-                or any(receipt.get(k) != v for k, v in _receipt_base(route_code(route)).items())
+                or any(receipt.get(k) != v for k, v in _receipt_base(route_code(route), date_filters(dates)).items())
                 or not isinstance(responses, list) or not 1 <= len(responses) <= MAX_PAGES):
             raise ValueError("완료된 고속도로 차단 계획 수집 기록을 확인할 수 없습니다.")
         matched, review, seen = [], [], set()
-        total = list_key = None
+        total = size = None
         rows = 0
         for page, entry in enumerate(responses, 1):
             filename = f"page-{page}.json"
             if (not isinstance(entry, dict) or entry.get("page") != page or entry.get("file") != filename
-                    or entry.get("source_url") != source_url(route, page) or (total is not None and rows == total)):
+                    or entry.get("source_url") != source_url(route, page, dates) or (total is not None and rows == total)):
                 raise ValueError("고속도로 차단 계획 수집 기록의 페이지가 맞지 않습니다.")
             capture_timestamp(entry.get("fetched_at"))
             raw = read_capture_file(directory, filename, RESPONSE_MAX_BYTES)
             if entry.get("sha256") != hashlib.sha256(raw).hexdigest():
                 raise ValueError("고속도로 차단 계획 응답 원본 해시가 맞지 않습니다.")
-            total, list_key, received = _read(raw, route, page, total, list_key, seen, matched, review)
+            total, size, received = _read(raw, route, page, total, size, seen, matched, review)
             if type(entry.get("rows")) is not int or entry["rows"] != received:
                 raise ValueError("고속도로 차단 계획 수집 기록의 페이지 건수가 맞지 않습니다.")
             rows += received
         if (rows != total or receipt.get("rows") != rows or receipt.get("pages") != len(responses)
-                or receipt.get("list_key") != list_key):
+                or receipt.get("num_of_rows") != size):
             raise ValueError("고속도로 차단 계획 수집 기록의 전체 건수가 맞지 않습니다.")
-        selection, computed = _selection(route, matched, review)
+        selection, computed = _selection(route, dates, matched, review)
         if (read_capture_file(directory, "anseong.json", SELECTION_MAX_BYTES) != selection
                 or receipt.get("selection") != computed):
             raise ValueError("안성 구간 선택 결과가 응답 원본 또는 수집 기록과 다릅니다.")
@@ -327,10 +359,16 @@ def read_road_closure_snapshot(private_root: Path, name: str) -> tuple[bytes, di
 def main() -> int:
     parser = CollectionArguments(description=__doc__)
     parser.add_argument("--route-cd", required=True)
+    # 조건이 없으면 노선 0010만 133006건(1344페이지)이라 수집 한도 안에 들지 않는다.
+    parser.add_argument("--cnstn-strt-dates", required=True, help="공사시작일자 YYYYMMDD")
+    parser.add_argument("--cnstn-end-dates", help="공사종료일자 YYYYMMDD")
     parser.add_argument("--name", required=True)
     args = parser.parse_args()
+    dates = {name: value for name, value in zip(DATE_FILTERS, (args.cnstn_strt_dates, args.cnstn_end_dates))
+             if value is not None}
     try:
-        summary = collect_road_closures(args.route_cd, args.name, CLOSURE_ROOT, os.environ.get(SERVICE_KEY_ENV, ""))
+        summary = collect_road_closures(args.route_cd, args.name, CLOSURE_ROOT, os.environ.get(SERVICE_KEY_ENV, ""),
+                                        dates)
     except ValueError as error:
         print(f"고속도로 차단 계획 수집 실패: {error}", file=sys.stderr)
         return 1
