@@ -49,8 +49,6 @@ class CcasRegistryTest(unittest.TestCase):
         self.assertEqual(board_detail_url("ccas", "202581"),
                          "https://www.anseong.go.kr/ccas/bbs/view.do?bIdx=202581&mId=0501000000&ptIdx=1363")
         self.assertEqual(board_parser_version("ccas"), "ccas-notice-parser-v1")
-        # 축제포털 공지 목록에는 전체 페이지 표시가 없어 공유 게시판으로 등록하지 않았다.
-        self.assertNotIn("festival", BOARDS)
 
     @patch("processing.collection.official_web.HTTPSConnection")
     def test_requests_use_the_ccas_path(self, connect):

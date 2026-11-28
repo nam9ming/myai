@@ -1,4 +1,4 @@
-"""안성시 공식 행사·도서관·도로 공사현황·시청·안성배움e·읍면동·문화도시 안성 공지의 공개 목록과 상세를 요청한다."""
+"""안성시 공식 행사·도서관·도로 공사현황·시청·안성배움e·읍면동·문화도시 안성·축제포털 공지의 공개 목록과 상세를 요청한다."""
 
 from contextlib import closing
 from datetime import date
@@ -107,6 +107,7 @@ class Board(NamedTuple):
     title_class가 있으면 상세 제목을 `<h4>` 대신 본문 영역 바로 아래의 그 class 블록에서 읽는다.
     context_path는 페이지가 선언하는 `contextPath`이며 첨부 다운로드 주소 앞에 붙는다.
     check_list_form이 참이면 목록 링크 인자만으로 다른 게시판과 구별되지 않으므로 `form#list`의 action을 대조한다.
+    page_links가 참이면 목록에 `현재 페이지 / 전체 페이지` 표시가 없으므로 `div.bod_page`의 페이지 이동 링크로 전체 페이지 수를 읽는다.
     """
 
     prefix: str
@@ -117,6 +118,7 @@ class Board(NamedTuple):
     title_class: str | None = None
     context_path: str = ""
     check_list_form: bool = False
+    page_links: bool = False
 
 
 # 읍면동 공지사항은 시청 공지(ptIdx=16)와 게시물 번호 공간을 공유하며 시청 공지 일부와 읍면동 자체 글을 보여 준다.
@@ -135,6 +137,9 @@ BOARDS = MappingProxyType({
        for slug, name in _TOWNS},
     # 문화도시 안성 상세 경로는 다른 ptIdx 글(예: 축제포털 200586)도 같은 viewForm으로 열어 주므로 소속은 목록 원본으로만 확인한다.
     "ccas": Board("/ccas/bbs", "0501000000", "문화도시 안성 공지", "ccas_notice", pt_idx="1363", check_list_form=True),
+    # 축제포털 공지는 시청과 같은 ptIdx 16이고 상세 경로가 문화도시 글(202581)도 열어 주므로 목록 원본으로 소속을 확인한다.
+    "festival": Board("/festival/bbs", "0401000000", "축제포털 공지", "festival_notice", check_list_form=True,
+                      page_links=True),
 })
 _NOTICE_ID = _PROJECT_ID
 

@@ -231,7 +231,7 @@ def main() -> int:
     inspect.add_argument("--board", choices=("library", *BOARDS), default="library")
     inspect.add_argument("--web-id", required=True)
     inspect.add_argument("--name", required=True)
-    inspect.add_argument("--batch", help="읍면동·문화도시 안성 공지는 필수. 이 번호가 목록에 나온 같은 게시판 board_batch 묶음 이름")
+    inspect.add_argument("--batch", help="읍면동·문화도시 안성·축제포털 공지는 필수. 이 번호가 목록에 나온 같은 게시판 board_batch 묶음 이름")
     store = commands.add_parser("store", help="운영자가 확보한 파일 한 개를 매체 항목과 연결한다.")
     store.add_argument("--notice", required=True)
     store.add_argument("--asset", required=True, type=int)
