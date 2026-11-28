@@ -51,7 +51,8 @@ def robots_text(raw: bytes) -> bool:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         return False
-    if re.match(r"[\s\ufeff]*<", text) or re.search("<html|<!doctype", text, re.I):
+    # HTML 문서는 앞 공백·BOM 뒤 `<`로 시작할 때만 본다. 주석·경로에 든 `<html` 같은 글자로 원문 규칙을 버리지 않는다.
+    if re.match(r"[\s\ufeff]*<", text):
         return False
     # 줄 전체가 규칙 꼴이 아니어도 키가 맞으면 원문으로 보고 엄격한 파서에 맡긴다.
     return any(_record_line(line) for line in _lines(text))

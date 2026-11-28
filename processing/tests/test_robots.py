@@ -93,8 +93,8 @@ class RobotsPolicyTest(unittest.TestCase):
 
     def test_bodies_that_are_not_robots_text_proceed_without_rules(self):
         for body in (BLOCKED, "규칙".encode("cp949") + b"\nUser-agent: *\nDisallow: /\n",
-                     "\ufeff \n\t<p>User-agent: *\nDisallow: /".encode(), b"User-agent: *\nDisallow: /\n<Html>",
-                     b"# x\n<!doctype html>\nDisallow: /\n", b"Error: Request Blocked\n", b"", b"# comment only\n"):
+                     "\ufeff \n\t<p>User-agent: *\nDisallow: /".encode(),
+                     b"Error: Request Blocked\n", b"", b"# comment only\n"):
             with self.subTest(body=body), served(200, body):
                 entry, rules, _, path = self.run_policy(real_fetch)
                 self.assertEqual((set(entry), entry["status"], rules), (RAW_KEYS, "not_robots", NO_RULES))
@@ -104,7 +104,10 @@ class RobotsPolicyTest(unittest.TestCase):
     def test_real_robots_text_is_applied_and_fails_closed(self):
         for body, status in ((b"User-agent: *\nCrawl-delay: 3\nDisallow: /admin/\n", "allowed"),
                              (b"User-agent: *\nDisallow: /\n", "disallowed"),
-                             (b"\xef\xbb\xbfUSER-AGENT: yeogi-it\r\nDisallow: /index.do\r\n", "disallowed")):
+                             (b"\xef\xbb\xbfUSER-AGENT: yeogi-it\r\nDisallow: /index.do\r\n", "disallowed"),
+                             # 주석·경로의 HTML 글자는 원문 규칙을 버릴 이유가 아니다.
+                             (b"User-agent: *\nDisallow: /\n# <html", "disallowed"),
+                             (b"User-agent: *\nDisallow: /<!doctype\n", "allowed")):
             with self.subTest(body=body):
                 entry, rules, _, _ = self.run_policy(lambda: body)
                 self.assertEqual((set(entry), entry["status"]), (RAW_KEYS, status))
@@ -120,6 +123,9 @@ class RobotsPolicyTest(unittest.TestCase):
                             ("# x\n\ufeffUser-agent: *\n\ufeffDisallow: /\n".encode(), unruled),
                             (b"User-agent\x0c: *\nDisallow\x0c: /\n", unruled),
                             (b"Blocked\x0cUser-agent: *\x0cDisallow: /\n", unruled),
+                            # 규칙 줄과 HTML 줄이 섞이면 원문으로 보고 멈춘다.
+                            (b"User-agent: *\nDisallow: /\n<Html>", unruled),
+                            (b"# x\n<!doctype html>\nDisallow: /\n", unruled),
                             (b"User-agent: *\nCrawl-delay: soon\n",
                              "robots.txt의 Crawl-delay를 읽을 수 없어 요청 간격을 확정할 수 없습니다.")):
             with self.subTest(body=body):
