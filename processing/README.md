@@ -554,7 +554,6 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 
 안성배움e(`ptIdx=300`)는 번호 공간이 따로라, 같은 숫자라도 시청·읍면동 공지와 다른 공지로 보고 본문 문서 ID 대조만 따로 한다. 도서관 본문(`official-web-capture`)도 게시판 본문과 같이 본문 문서 ID를 대조하므로, 같은 도서관 공지를 별개 단건(`single`)·목록(`batch`) 묶음에서 다른 문서 ID로 준비하면 거부한다. 같은 문서 ID의 새 버전은 받는다. 2026-11-27 수집한 시청 1페이지 묶음의 202960(`[양성작은도서관] 12월 프로그램 및 동아리 참여자 모집`)은 도서관 상세에도 원문 주소만 다르고 같은 제목·본문으로 있었다. 동시에 실행한 준비끼리는 서로의 결과를 보지 못하므로 D03 준비는 한 번에 하나씩 실행한다. 2026-11-28 실제 공도읍·미양면 1페이지 묶음(2026-11-27 수집)의 임시 사본에서 공도읍 201926을 준비한 뒤 미양면 201926은 문서 ID와 관계없이 거부됐고, 미양면에만 있는 203049는 준비됐다(임시 사본과 준비본은 삭제했다).
 
-
 안성배움e 강좌·도서관 행사신청·고시·공고·청년정책·아트홀 공연·체육시설 공지·도서관 이용시간은 각 수집기의 읽기 함수(`read_course_batch`·`read_program_assets`·`read_gosi_batch`·`read_youth_batch`·`read_arthall_batch`·`read_sports_batch`·`read_reference_capture`)가 원본 해시와 현재 파서 결과를 먼저 다시 대조하고, D03은 그 결과에 남은 원본 경로·해시·원문 주소·수신 시각만 쓴다. `archive_name`은 각 수집의 `--name` 값, `official_url`은 `batch.json`(기준표는 `capture.json`)의 해당 `source_url`, `collected_at`은 `null`이다. 포털 원본은 선택할 수 없고, 파서 버전이 다르면 다시 수집한다. 경기도교통정보센터 돌발정보·TCS 공사정보(OpenAPI 미승인)와 고속도로 차단 계획·생활쓰레기 수거 일정은 아직 연결하지 않았다.
 
 | 수집 | `archive_kind` | `asset` | 등록 방식(`collection_method`) |
@@ -573,6 +572,7 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 - 중복: 이 수집들의 상세 주소는 번호로만 정해진다. 그래서 같은 등록 방식·같은 원문 주소의 문서는 기존 `collection-d03/*/source-import.json` 전체에서 한 문서 ID만 받고, 같은 문서 ID의 새 버전은 받는다. 기준표는 주소가 하나라 다시 수집한 표는 기존 문서 ID의 새 버전으로 준비한다. 도서관 행사 목록 문서는 여러 행사가 같은 주소를 쓰므로 대조하지 않고 짝인 상세 문서로 대조한다. 서로 다른 수집 종류에 같은 내용이 실린 경우는 대조하지 않는다.
 - Java 등록(`ReviewedImportReader`)은 `collection_method`를 100자 이하 글자로만 확인하므로 Java는 바꾸지 않았다.
 - 2026-11-29 실제 확인: 그날 받은 7개 묶음(`edu-courses-20261129-p1`·`libprog-20261129-p2`·`gosi-20261129`·`youth-20261129-p1`·`arthall-2026-11-20261129`·`sports-20261129`·`library-hours-20261129`)의 임시 사본에서 종류마다 파싱된 첫 원본 1건(도서관 행사는 상세·목록 2문서)을 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고, 같은 원본을 다른 문서 ID로 다시 준비하면 거부됐다. 체육시설 묶음의 robots 기록은 `unavailable`(HTTP 400)이었다. 임시 사본과 준비본은 삭제했다. 사람 검토 입력 작성과 MySQL 등록은 하지 않았다.
+
 지자체복지서비스 API 수집은 `archive_kind=welfare`, `archive_name`에는 `welfare_batch --name` 값, `asset`에는 `WLF00000915` 같은 서비스 ID를 넣는다. 포털 원본은 선택할 수 없다. `official_url`은 복지로 공개 상세 화면 `https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=<servId>`이고, `collected_at`은 `null`로 둔다. `batch.json`의 상세 요청 주소(`items[].source_url`)는 키를 뺐지만 키 없이는 열리지 않아 사람이 검토할 원문 주소로 쓰지 않는다. 복지로 주소 형식은 위의 `WLF00000915` 조사에서 확인한 것이며, 응답의 `servDtlLink`는 `record.list`에 원문 그대로 남아 있어 대조할 수 있다. 명령은 상세 응답과 그 서비스가 실린 목록 페이지의 원본 해시를 확인하고, 두 원본에서 파싱 결과를 다시 만들어 보관본과 대조한다. 파서 버전이 다르면 다시 수집한다. 등록 방식은 `data-go-kr-welfare-api`이며 D03 원본은 상세 응답 XML이다.
 
 다음은 이미 보관한 `synthetic-capture` 묶음의 합성 예다. 실제 등록 입력은 담당자가 원본·개인정보·추출 대상 문구를 대조해 작성한다. 게시일·공식 문서번호 미상은 `null`로 둔다. 웹 수신 시각은 수집 기록을 사용하므로 `collected_at`을 `null`로 둔다. 포털 CSV는 실제 다운로드 출처를 담당자가 확인하고, `official_url`에는 수집 기록의 `portal.catalog_url`, `collected_at`에는 실제로 받은 시각을 입력한다. `redaction_log`는 제거 위치와 범주를 `location`, `category`로 적고 제거한 실제 값은 적지 않는다.
