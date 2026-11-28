@@ -1,4 +1,4 @@
-"""안성시 도서관·시청·안성배움e·읍면동·문화도시 안성 공지 목록의 페이지 정보와 게시물 번호를 읽는다."""
+"""안성시 도서관·시청·안성배움e·읍면동·문화도시 안성·축제포털 공지 목록의 페이지 정보와 게시물 번호를 읽는다."""
 
 from html.parser import HTMLParser
 import re
@@ -12,6 +12,8 @@ _PAGE_LABEL = re.compile(
 _LIBRARY_MENU = "0401010000"
 _ROW_NUMBER = re.compile(r"[1-9][0-9]{0,17}")
 _IGNORED_TAGS = {"script", "style", "template", "noscript"}
+# 같은 페이지 이동 렌더러가 10쪽을 넘으면 처음·이전 10·다음 10·끝 버튼을 붙인다(2026-11-28 시청 143쪽 목록).
+_PAGE_LINKS_MAX = 10
 
 
 def _notice_link(menu: str, pt_idx: str) -> re.Pattern:
@@ -23,8 +25,13 @@ class _ListingParser(HTMLParser):
     """`detect_pins`가 거짓이면 기존 도서관 목록과 같은 기준으로만 행을 읽는다."""
 
     def __init__(self, menu: str, invalid: str, *, detect_pins: bool, pt_idx: str = "16",
-                 list_form: tuple[str, str] | None = None):
+                 list_form: tuple[str, str] | None = None, page_links: bool = False):
         super().__init__()
+        self.page_links = page_links
+        # 읽는 중인 div.bod_page의 (현재 쪽 여부, 번호) 목록과 열린 span·a. 없으면 None이다.
+        self.pager: list[tuple[bool, int]] | None = None
+        self.pager_tag: tuple[str, list] | None = None
+        self.pager_text: list[str] = []
         # (기대 action, 불일치 오류). 없으면 기존 게시판처럼 action을 보지 않는다.
         self.list_form = list_form
         self.link = _notice_link(menu, pt_idx)
@@ -46,6 +53,9 @@ class _ListingParser(HTMLParser):
         self.row_id: str | None = None
 
     def handle_starttag(self, tag, attrs):
+        if self.pager is not None:
+            self._start_pager_tag(tag, attrs)
+            return
         if tag in _IGNORED_TAGS:
             self.ignored_depth += 1
         if self.ignored_depth:
@@ -64,8 +74,14 @@ class _ListingParser(HTMLParser):
         if not self.in_form:
             return
         classes = (attributes.get("class") or "").split()
+        if self.page_links and tag == "div" and "bod_page" in classes:
+            # 실제 축제포털 목록 1·2쪽처럼 목록 표가 끝난 뒤 속성이 class 하나뿐인 영역만 받는다.
+            if self.page_info is not None or not self.body_seen or self.table_sections or attrs != [("class", "bod_page")]:
+                raise ValueError(self.invalid)
+            self.pager = []
+            return
         if tag == "p" and "page_num" in classes:
-            if self.page_text is not None or self.page_info is not None or self.table_sections:
+            if self.page_links or self.page_text is not None or self.page_info is not None or self.table_sections:
                 raise ValueError(self.invalid)
             self.page_text = []
         if tag == "table":
@@ -118,13 +134,51 @@ class _ListingParser(HTMLParser):
                 raise ValueError(self.invalid)
             self.number_images.append(alts[0])
 
+    def _start_pager_tag(self, tag, attrs):
+        """페이지 이동 영역에는 현재 쪽 `<span>`과 다른 쪽 `<a>`만 나란히 있어야 한다(버튼·숨김 요소 거부)."""
+        if self.pager_tag is not None or tag not in ("span", "a"):
+            raise ValueError(self.invalid)
+        self.pager_tag, self.pager_text = (tag, attrs), []
+
+    def _end_pager_tag(self, tag):
+        if self.pager_tag is None:
+            if tag != "div":
+                raise ValueError(self.invalid)
+            numbers = [number for _, number in self.pager]
+            current = [number for is_current, number in self.pager if is_current]
+            # 묶음 이동 버튼 없이 1쪽부터 빠짐없이 나열된 경우만 전체 페이지 수로 본다.
+            if len(current) != 1 or numbers != list(range(1, len(numbers) + 1)) or len(numbers) > _PAGE_LINKS_MAX:
+                raise ValueError(self.invalid)
+            self.page_info = (current[0], len(numbers))
+            self.pager = None
+            return
+        name, attrs = self.pager_tag
+        number = "".join(self.pager_text)
+        if tag != name or _ROW_NUMBER.fullmatch(number) is None:
+            raise ValueError(self.invalid)
+        expected = [] if name == "span" else [
+            ("href", "#"), ("onclick", f"goPage({number}); return false;"), ("title", f"{number}페이지로 이동")]
+        if attrs != expected:
+            raise ValueError(self.invalid)
+        self.pager.append((name == "span", int(number)))
+        self.pager_tag = None
+
     def handle_data(self, data):
+        if self.pager is not None:
+            if self.pager_tag is not None:
+                self.pager_text.append(data)
+            elif data.strip(" \t\n\r\f"):
+                raise ValueError(self.invalid)
+            return
         if self.page_text is not None and not self.ignored_depth:
             self.page_text.append(data)
         if self.number_open and self.number is not None and not self.ignored_depth:
             self.number.append(data)
 
     def handle_endtag(self, tag):
+        if self.pager is not None:
+            self._end_pager_tag(tag)
+            return
         if self.ignored_depth:
             if tag in _IGNORED_TAGS:
                 self.ignored_depth -= 1
@@ -175,13 +229,14 @@ class _ListingParser(HTMLParser):
 
 
 def _parse(raw: bytes, page: int, menu: str, label: str, *, detect_pins: bool,
-           pt_idx: str = "16", list_action: str | None = None) -> tuple[int, list[tuple[str, bool]]]:
+           pt_idx: str = "16", list_action: str | None = None,
+           page_links: bool = False) -> tuple[int, list[tuple[str, bool]]]:
     invalid = f"{label} 목록 HTML 구조가 올바르지 않습니다."
     if type(page) is not int or page < 1 or not isinstance(raw, bytes) or b"\x00" in raw:
         raise ValueError(invalid)
     mismatch = f"{label} 목록의 게시판이 요청과 일치하지 않습니다."
     parser = _ListingParser(menu, invalid, detect_pins=detect_pins, pt_idx=pt_idx,
-                            list_form=(list_action, mismatch) if list_action else None)
+                            list_form=(list_action, mismatch) if list_action else None, page_links=page_links)
     try:
         parser.feed(raw.decode("utf-8-sig"))
         parser.close()
@@ -206,7 +261,8 @@ def parse_board_listing(raw: bytes, *, board: str, page: int) -> tuple[int, list
     info = board_info(board)
     label = info.label
     total_pages, rows = _parse(raw, page, info.menu, label, detect_pins=True, pt_idx=info.pt_idx,
-                               list_action=board_listing_path(board) if info.check_list_form else None)
+                               list_action=board_listing_path(board) if info.check_list_form else None,
+                               page_links=info.page_links)
     numbered = [notice_id for notice_id, pinned in rows if not pinned]
     pinned = [notice_id for notice_id, pinned in rows if pinned]
     if not numbered:
