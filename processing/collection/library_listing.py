@@ -175,6 +175,13 @@ class _ListingParser(HTMLParser):
         if self.number_open and self.number is not None and not self.ignored_depth:
             self.number.append(data)
 
+    def _reject_in_pager(self, data):
+        """페이지 이동 영역 안의 주석·선언·처리 지시·CDATA는 브라우저와 경계가 달라 쪽 링크를 숨길 수 있어 거부한다."""
+        if self.pager is not None:
+            raise ValueError(self.invalid)
+
+    handle_comment = handle_decl = handle_pi = unknown_decl = _reject_in_pager
+
     def handle_endtag(self, tag):
         if self.pager is not None:
             self._end_pager_tag(tag)

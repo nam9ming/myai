@@ -469,13 +469,13 @@ python3.13 -B -m processing.collection.media inspect --board festival --web-id 2
 ```
 
 - 목록은 `/festival/bbs/list.do?ptIdx=16&mId=0401000000`에 POST `page`, 상세는 `/festival/bbs/view.do?bIdx=…&mId=0401000000&ptIdx=16` GET이다. 목록 링크 인자는 `goTo.view('list','<번호>','16','0401000000')`, 화면 제목은 `공지사항 목록 | 게시판 | 축제포털`이다. 상세 제목은 `<h4>`, `viewForm`은 `/festival/bbs/view.do?ptIdx=16&mId=0401000000`, `contextPath`는 빈 값이다.
-- 페이지 표시(`page_links` 변형): 1·2페이지 모두 `div.bod_head`와 `현재 페이지 / 전체 페이지` 표시(`p.page_num`)가 없다. 그래서 목록 표 뒤 `div.bod_page`에서만 전체 페이지 수를 읽는다. 실제 표본처럼 속성이 `class="bod_page"` 하나뿐인 영역 한 개 안에 현재 쪽 `<span>N</span>`(속성 없음) 하나와 `<a href="#" onclick="goPage(N); return false;" title="N페이지로 이동">N</a>`(속성 이름·순서·값 고정)만 HTML 공백 사이에 나란히 있고, 번호가 1쪽부터 빠짐없이 10쪽 이하로 이어질 때만 마지막 번호를 전체 페이지 수로 본다. 같은 렌더러가 10쪽을 넘으면 `btn_first`·`btn_10prev`·`btn_10next`·`btn_end` 버튼을 붙이고(시청 143쪽 목록), 10쪽 이하이면 버튼 없이 전체를 나열한다(문화도시 3쪽 목록의 `전체 페이지 3`과 링크 1~3이 같았다). 버튼·다른 태그·속성·글자(`&#160;` 포함), 숨김 스타일, 빠지거나 겹친 번호, `p.page_num`이 함께 나오는 목록은 짐작하지 않고 형식 변경으로 거부한다.
+- 페이지 표시(`page_links` 변형): 1·2페이지 모두 `div.bod_head`와 `현재 페이지 / 전체 페이지` 표시(`p.page_num`)가 없다. 그래서 목록 표 뒤 `div.bod_page`에서만 전체 페이지 수를 읽는다. 실제 표본처럼 속성이 `class="bod_page"` 하나뿐인 영역 한 개 안에 현재 쪽 `<span>N</span>`(속성 없음) 하나와 `<a href="#" onclick="goPage(N); return false;" title="N페이지로 이동">N</a>`(속성 이름·순서·값 고정)만 HTML 공백 사이에 나란히 있고, 번호가 1쪽부터 빠짐없이 10쪽 이하로 이어질 때만 마지막 번호를 전체 페이지 수로 본다. 같은 렌더러가 10쪽을 넘으면 `btn_first`·`btn_10prev`·`btn_10next`·`btn_end` 버튼을 붙이고(시청 143쪽 목록), 10쪽 이하이면 버튼 없이 전체를 나열한다(문화도시 3쪽 목록의 `전체 페이지 3`과 링크 1~3이 같았다). 버튼·다른 태그·속성·글자(`&#160;` 포함), 주석·선언·처리 지시·CDATA(브라우저와 주석 경계가 달라 `<!-->`·`--!>` 뒤 쪽 링크를 놓칠 수 있다), 숨김 스타일, 빠지거나 겹친 번호, `p.page_num`이 함께 나오는 목록은 짐작하지 않고 형식 변경으로 거부한다.
 - 소속: 상세 경로가 다른 게시판 글도 열어 준다(2026-11-28 축제포털 경로로 문화도시 글 202581이 열렸다). 그래서 `form#list`의 action을 대조하고, 매체 `inspect`에는 `--batch`를 요구해 같은 게시판 목록 원본에 나온 번호만 받는다. 목록 없이 상세만 받는 길은 없다.
 - D03: 게시판 번호가 시청과 같은 16이라 `_board_notice`는 축제포털 글을 시청·도서관·읍면동·문화도시와 한 번호 공간에서 대조한다. 같은 `bIdx`를 다른 게시판 주소로 다시 준비하면 거부한다(`test_festival_board.py`의 `FestivalDuplicateTest`).
 
 2026-11-29 실제 확인(요청 13건, 수집기 `_fetch`를 감싼 실행 스크립트로 하나씩 2.2초 이상 간격): 목록 1·2페이지를 따로 받았고(2건), 위 `board_batch` 명령(목록 1쪽과 상세 10건, 11건)을 실행했다. 목록은 6페이지 52건으로 1·2페이지 모두 10건이고 고정 글은 없었다. 1페이지 10건으로 `--max-items 10`에 닿아 `item_limit`(종료 2)로 멈췄다. 상세 10건 중 8건이 파싱됐고 7건에 첨부가 있었다(200586 교통통제 포함). 201208(분실물 신고 및 습득물 확인 안내)과 200997(셔틀버스 이용 안내)은 붙여 넣은 인라인 스타일(`text-wrap`·`white-space-collapse`·`overflow-wrap`·`margin-block`·`margin-inline`) 때문에 `parse_failed`로 원본과 사유를 남겼다. 공유 허용 목록은 바꾸지 않았다. Python 3.13.5·3.14.6에서 같은 저장 원본으로 8건 D03 원본 재검증(`capture_assets`), 실패 2건의 같은 사유, 목록 1·2쪽 재파싱, 목록 밖 번호(202581)와 `--batch` 없는 매체 확인 거부가 같았다. 2페이지 이후 상세는 받지 않았다. 원본은 Git 제외 `data/private/festival-probe-20261129/`(권한 0700·0600)에 있다.
 
-2026-11-28 문화도시·축제포털 실제 원본은 Git 제외 `data/private/boards-probe/`(권한 0700)에 두었다.
+2026-11-28 문화도시·축제포털 실제 원본은 Git 제외 `data/private/worktree-archive/backend-culture-festival-boards-2026-11-29/boards-probe/`(권한 0700)로 옮겨 두었다.
 
 ### 도서관 이용시간·정기휴관일 기준표 수집
 
