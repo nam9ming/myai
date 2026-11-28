@@ -121,6 +121,7 @@ class PortalFormatTest(unittest.TestCase):
             ("culture", missing, "열 이름"),
             ("culture", {k: v for k, v in culture.items() if k != "insttNm"}, "열 이름"),
             ("living", {k: v for k, v in record("living").items() if k != "lbrryNm"}, "열 이름"),
+            ("living", {k: v for k, v in record("living").items() if k != "insttCode"}, "열 이름"),
             ("culture", {**culture, "extra": ""}, "열 이름"),
             ("culture", record("living"), "열 이름"),
             ("living", old_living, "열 이름"),
