@@ -1,8 +1,8 @@
 """안성시 도서관·시청·안성배움e·읍면동·문화도시 안성·축제포털 공지 목록의 페이지 정보와 게시물 번호를 읽는다."""
 
-from html.parser import HTMLParser
 import re
 
+from .html_tokens import PinnedHTMLParser
 from .official_web import board as board_info, board_listing_path
 
 
@@ -21,8 +21,12 @@ def _notice_link(menu: str, pt_idx: str) -> re.Pattern:
                       + r"'\);\s*return false;")
 
 
-class _ListingParser(HTMLParser):
-    """`detect_pins`가 거짓이면 기존 도서관 목록과 같은 기준으로만 행을 읽는다."""
+class _ListingParser(PinnedHTMLParser):
+    """`detect_pins`가 거짓이면 기존 도서관 목록과 같은 기준으로만 행을 읽는다.
+
+    태그·주석 경계는 공용 브라우저 기준 규칙을 따른다. 그래야 페이지 이동 영역 밖 주석(`<!-- -- >` 등)이
+    Python 버전마다 다르게 닫혀 쪽 링크가 숨거나 드러나지 않는다.
+    """
 
     def __init__(self, menu: str, invalid: str, *, detect_pins: bool, pt_idx: str = "16",
                  list_form: tuple[str, str] | None = None, page_links: bool = False):
@@ -52,7 +56,11 @@ class _ListingParser(HTMLParser):
         self.page_info: tuple[int, int] | None = None
         self.row_id: str | None = None
 
+    def markup_error(self) -> ValueError:
+        return ValueError(self.invalid)
+
     def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
         if self.pager is not None:
             self._start_pager_tag(tag, attrs)
             return
@@ -164,6 +172,7 @@ class _ListingParser(HTMLParser):
         self.pager_tag = None
 
     def handle_data(self, data):
+        super().handle_data(data)
         if self.pager is not None:
             if self.pager_tag is not None:
                 self.pager_text.append(data)
@@ -176,7 +185,7 @@ class _ListingParser(HTMLParser):
             self.number.append(data)
 
     def _reject_in_pager(self, data):
-        """페이지 이동 영역 안의 주석·선언·처리 지시·CDATA는 브라우저와 경계가 달라 쪽 링크를 숨길 수 있어 거부한다."""
+        """페이지 이동 영역 안의 주석·선언·처리 지시·CDATA는 실제 목록에 없던 표기라 거부한다."""
         if self.pager is not None:
             raise ValueError(self.invalid)
 
@@ -252,6 +261,10 @@ def _parse(raw: bytes, page: int, menu: str, label: str, *, detect_pins: bool,
     if not parser.form_closed or parser.ignored_depth or not parser.rows or parser.page_info is None:
         raise ValueError(invalid)
     current_page, total_pages = parser.page_info
+    # 영역 밖 쪽 링크·묶음 버튼·두 번째 영역을 놓치지 않도록, 원본의 goPage가 영역의 이동 링크 수와 같아야 받는다.
+    # shortcut: 문자 참조로 쓴 goPage(`&#103;oPage`)나 스크립트가 조립한 링크는 못 센다. 실제 원본에 나오면 속성 값 검사로 넓힌다.
+    if page_links and raw.lower().count(b"gopage") != total_pages - 1:
+        raise ValueError(invalid)
     if current_page != page or current_page > total_pages:
         raise ValueError(f"{label} 목록의 페이지 번호가 요청과 일치하지 않습니다.")
     return total_pages, parser.rows

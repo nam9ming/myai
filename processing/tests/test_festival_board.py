@@ -107,12 +107,20 @@ class FestivalListingTest(unittest.TestCase):
             _pager() + _pager(),
             page_num,
             page_num + _pager(),
+            # 영역 밖 주석: 3.13.5는 `--\s*>`에서 닫아 6쪽 영역을 읽었고, 브라우저는 7쪽 영역만(D) 또는 영역 없이(E) 보여 준다.
+            "<!--> " + _pager(total=7) + " --> <!-- -- > " + _pager() + " -->",
+            "<!-- -- > " + _pager() + " -->",
+            # 영역 밖 쪽 링크: 바로 뒤 링크, 영역 밖으로 옮겨진 묶음 버튼, 숨긴 영역 뒤 다른 class의 영역
+            _pager() + _link(7),
+            _pager(total=10) + f'<div class="bod_btn">{group}</div>',
+            '<div hidden>' + _pager() + '</div>' + _pager(total=7).replace("bod_page", "paging"),
         ):
             with self.subTest(pager=pager), self.assertRaisesRegex(ValueError, "^축제포털 공지 목록 HTML 구조"):
                 self.parse(_festival_listing(ROWS, pager=pager))
         before_table = _festival_listing(ROWS, pager="").replace(b"<div", _pager().encode() + b"<div", 1)
-        with self.assertRaisesRegex(ValueError, "^축제포털 공지 목록 HTML 구조"):
-            self.parse(before_table)
+        for page in (before_table, _festival_listing(ROWS) + _pager(total=7).encode()):  # 폼 뒤 두 번째 영역
+            with self.subTest(page=page[-80:]), self.assertRaisesRegex(ValueError, "^축제포털 공지 목록 HTML 구조"):
+                self.parse(page)
         with self.assertRaisesRegex(ValueError, "^축제포털 공지 목록의 페이지 번호가 요청과"):
             self.parse(_festival_listing(ROWS, current=2))
 
