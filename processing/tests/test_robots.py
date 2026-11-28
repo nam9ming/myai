@@ -127,6 +127,9 @@ class RobotsPolicyTest(unittest.TestCase):
                             (b"# x\n<!doctype html>\nDisallow: /\n", unruled),
                             # `<`로 시작해도 뒤에 기록 줄이 있으면 원문으로 보고 멈춘다.
                             (b"<!-- x -->\nUser-agent: *\nDisallow: /\n", unruled),
+                            # 키 앞에 다른 글자가 붙어도 원문으로 보고 멈춘다.
+                            (b"\x00User-agent: *\n\x00Disallow: /\n", unruled),
+                            (b"Please allow: this\nUser-agent: *\nDisallow: /\n", unruled),
                             # UTF-8이 아닌 주석이 있어도 함께 적힌 규칙은 원문이라 멈춘다.
                             ("# 안내\nUser-agent: *\nDisallow: /\n".encode("cp949"), "robots.txt를 UTF-8로 읽을 수 없습니다."),
                             ("규칙".encode("cp949") + b"\nUser-agent: *\nDisallow: /\n", "robots.txt를 UTF-8로 읽을 수 없습니다."),

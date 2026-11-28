@@ -19,8 +19,8 @@ NO_RULES = {"rules": [], "delay": 0.0}
 USER_AGENT = "yeogi-it/official-source-capture"  # official_web._fetch가 보내는 값과 같다.
 _PRODUCT = USER_AGENT.split("/")[0]  # RFC 9309 그룹은 제품 토큰으로 고른다.
 _ROBOTS_LINE = re.compile(r"([A-Za-z-]+)[ \t]*:((?:[ \t]|\S)*)")
-# 판별은 파서보다 넓게 본다. 줄 앞이나 SP·HTAB 밖 공백(VT·FF·NBSP 등)·BOM 뒤의 키도 원문으로 보고 엄격한 파서가 멈추게 한다.
-# 키 앞 공백 구간을 정규식으로 맞추면 긴 공백 줄에서 계산이 제곱으로 늘어(ReDoS) 키 위치에서 한 번만 거꾸로 본다.
+# 판별은 파서보다 넓게 본다. 주석 밖 어디든 키와 `:`가 있으면 원문으로 보고 엄격한 파서가 판단하게 한다. 잘못 보더라도
+# 규칙을 지키는 쪽(멈춤)으로만 틀린다. 키 앞 문자를 정규식으로 맞추지 않아 긴 공백 줄에서도 선형 시간이다(ReDoS 방지).
 _RECORD_KEY = re.compile(r"(?:user-agent|allow|disallow|crawl-delay)\s*:", re.I)
 # 다섯 자리를 넘으면 sleep 한도를 넘을 수 있다.
 _CRAWL_DELAY = re.compile(r"[0-9]{1,5}(?:\.[0-9]+)?")
@@ -34,17 +34,6 @@ def _lines(text: str) -> list[str]:
     return [line.split("#", 1)[0].strip(" \t") for line in re.split(r"\r\n?|\n", text)]
 
 
-def _record_line(line: str) -> bool:
-    for match in _RECORD_KEY.finditer(line):
-        start = match.start()
-        while start and (line[start - 1].isspace() or line[start - 1] == "\ufeff"):
-            start -= 1
-        gap = line[start:match.start()]
-        if start == 0 or gap.strip(" \t"):  # 줄 앞이거나, 키 앞 공백에 SP·HTAB 밖 공백·BOM이 있다.
-            return True
-    return False
-
-
 def robots_text(raw: bytes) -> bool:
     """robots 기록 줄(user-agent·allow·disallow·crawl-delay)이 하나라도 있으면 원문이다.
 
@@ -55,7 +44,7 @@ def robots_text(raw: bytes) -> bool:
     # 원문이면 엄격한 UTF-8 해석이 멈춘다.
     text = raw.decode("utf-8-sig", errors="replace")
     # 줄 전체가 규칙 꼴이 아니어도 키가 맞으면 원문으로 보고 엄격한 파서에 맡긴다.
-    return any(_record_line(line) for line in _lines(text))
+    return any(_RECORD_KEY.search(line) for line in _lines(text))
 
 
 def robots_rules(raw: bytes) -> dict:
