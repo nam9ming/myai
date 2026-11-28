@@ -40,7 +40,7 @@ Java의 `citizen-human-handoff-import-v1` 요청은 전체 이미지·등록 출
 | 교육 | 안성배움e 프로그램 안내 | `board_batch edu`, `media inspect --board edu` | `board`, `media` | 20건 파싱·D03 재검증(PR #74) |
 | 교육·지원 | 읍면동 15곳 공지사항 | `board_batch town-<경로>`, `media inspect --board town-<경로> --batch <묶음>` | `board`, `media` | 15곳 1페이지 목록·상세 97쪽 파싱, 시청과 같은 공지 번호 중복 거부(PR #81) |
 | 행사·문화 | 문화도시 안성 공지사항 | `board_batch ccas`, `media inspect --board ccas --batch <묶음>` | `board`, `media` | 2026-11-28 목록 3페이지 26건, 1페이지 상세 10건 중 3건 파싱(7건은 `img onerror`로 거부). 2026-11-29 실제 값 하나만 `img`에 허용해 저장 원본 10건이 모두 파싱됨(버전 유지, 7건 재수집 전). D03은 시청과 같은 번호 공간에서 대조해 교차 중복 거부 |
-| 행사·문화 / 공사·교통 | 축제포털 공지사항 | `board_batch festival`, `media inspect --board festival --batch <묶음>` | `board`, `media` | 2026-11-29 목록 6페이지 52건(1·2페이지 확인), 1페이지 상세 10건 중 8건 파싱(2건은 붙여 넣은 인라인 스타일로 거부). 전체 페이지 수는 `div.bod_page` 이동 링크에서만 읽고, D03은 시청과 같은 번호 공간에서 대조 |
+| 행사·문화 / 공사·교통 | 축제포털 공지사항 | `board_batch festival`, `media inspect --board festival --batch <묶음>` | `board`, `media` | 2026-11-29 목록 6페이지 52건(1·2페이지 확인), 1페이지 상세 10건 중 8건 파싱(수집 당시 2건은 붙여 넣은 인라인 스타일로 `parse_failed`였고, 그 값을 허용한 뒤 현재 파서로는 10건 모두 파싱된다. 그 묶음의 기록은 `parse_failed` 그대로). 전체 페이지 수는 `div.bod_page` 이동 링크에서만 읽고, D03은 시청과 같은 번호 공간에서 대조 |
 | 교육 / 공사·교통 | 디지털배움터 교육장 현황, 국토부 CALS 도로 공사정보(파일데이터 API) | `odcloud digital-learning`, `odcloud road-construction` | `odcloud` | 키 없이 합성 응답만 시험(PR #76·#79) |
 | 지원·혜택 | 지자체복지서비스 OpenAPI(안성시 목록·상세) | `welfare_batch` | `welfare` | 키 없이 합성 XML만 시험(PR #77·#83) |
 | 지원·혜택 | 안성청년포털 청년정책 목록·상세 | `youth_batch capture`, `youth_batch verify` | 없음(후속) | 2026-11-28 1·12페이지 18건 파싱·verify(v1), v3는 따로 받은 5쪽 포함 23쪽 재파싱 |

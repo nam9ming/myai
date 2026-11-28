@@ -17,8 +17,8 @@ from processing.tests.test_edu_board import ATTACH, ATTACHMENT, FILE_SN, _edu_ro
 MENU = "0401000000"
 VIEW = f"/festival/bbs/view.do?ptIdx=16&amp;mId={MENU}"
 LIST = f"/festival/bbs/list.do?ptIdx=16&amp;mId={MENU}"
-# 실제 2026-11-29 거부 글(201208·200997)에 붙여 넣어진 인라인 스타일 속성 중 하나
-PASTED = '<p class="0" style="text-wrap: wrap;">붙여 넣은 본문</p>'
+# 허용값 밖의 text-wrap 값(합성). 실제 글의 text-wrap: pretty는 받는다.
+DISALLOWED_STYLE = '<p class="0" style="text-wrap: wrap;">붙여 넣은 본문</p>'
 
 
 def _link(number):
@@ -151,24 +151,24 @@ class FestivalNoticeTest(unittest.TestCase):
             with self.subTest(board=board, page=page[:80]), self.assertRaisesRegex(ValueError, "게시판이 요청과"):
                 parse_board_notice(page, board=board, notice_id="200586")
 
-    def test_attachment_and_pasted_style(self):
+    def test_attachment_and_disallowed_style(self):
         page = _festival_notice(attachment=ATTACHMENT)
         self.assertEqual(parse_board_media(page, board="festival", notice_id="200586")[0]["source_url"],
                          f"https://www.anseong.go.kr/cmm/fms/FileDown.do?atchFileId={ATTACH}&fileSn={FILE_SN}")
         for parse in (parse_board_notice, parse_board_media):
             with self.subTest(parse=parse.__name__), self.assertRaisesRegex(ValueError, "^축제포털 공지 .*숨김·미확인"):
-                parse(_festival_notice(body=PASTED), board="festival", notice_id="200586")
+                parse(_festival_notice(body=DISALLOWED_STYLE), board="festival", notice_id="200586")
 
 
 class FestivalPipelineTest(unittest.TestCase):
     def setUp(self):
         self.private = Path(self.enterContext(TemporaryDirectory())).resolve() / "private"
         self.private.mkdir(mode=0o700)
-        notices = {"201721": _festival_notice("201721", body=PASTED), "200586": _festival_notice()}
+        notices = {"201721": _festival_notice("201721", body=DISALLOWED_STYLE), "200586": _festival_notice()}
         self.summary = town._capture(self.private, "festival", "festival", _festival_listing(ROWS, total=1),
                                      notices.__getitem__)
 
-    def test_pasted_style_stays_parse_failed_and_parsed_record_has_its_version(self):
+    def test_disallowed_style_stays_parse_failed_and_parsed_record_has_its_version(self):
         self.assertEqual((self.summary["status"], self.summary["selected"], self.summary["parsed"]), ("partial", 2, 1))
         directory = self.private / town.BOARD_SECTION / "festival"
         receipt = json.loads((directory / "batch.json").read_bytes())
