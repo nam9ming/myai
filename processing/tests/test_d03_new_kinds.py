@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -197,6 +198,22 @@ class ReadmeLayoutTest(unittest.TestCase):
         self.assertIn("실제 확인: 그날 받은 7개 묶음", text)
         self.assertRegex(text, r"\n- 2026-11-29 실제 확인: [^\n]*\n\n지자체복지서비스 API 수집은 ")
         self.assertNotIn("\n\n\n", text)
+
+    def test_status_dated_after_keyed_calls_does_not_claim_no_calls(self):
+        # 2026-11-29에는 인증키 API 실제 호출이 있었으므로 그날 현황·새 행에 '호출 안 함'을 다시 적지 않는다.
+        root = Path(__file__).resolve().parents[2]
+        q02 = [l for l in (root / "backend/docs/citizen-open-items.md").read_text(encoding="utf-8").splitlines()
+               if l.startswith("Q02") and "2026-11-29" in l]
+        self.assertEqual(len(q02), 1)
+        self.assertNotRegex(q02[0], r"호출하지 않았|승인은 결정되지 않았")
+        row = next(l for l in (root / "processing/TASK.md").read_text(encoding="utf-8").splitlines()
+                   if l.startswith("| ") and "`road_closures`" in l)
+        self.assertNotIn("키 없이", row)
+        anchor = row.split("README.md#", 1)[1].split(")", 1)[0]
+        readme = (root / "processing/README.md").read_text(encoding="utf-8")
+        slugs = {re.sub(r"[^\w\- ]", "", h.lstrip("#").strip().lower()).replace(" ", "-")
+                 for h in readme.splitlines() if h.startswith("#")}
+        self.assertIn(anchor, slugs)
 
 
 if __name__ == "__main__":

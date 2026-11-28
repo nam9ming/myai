@@ -51,7 +51,7 @@ Java의 `citizen-human-handoff-import-v1` 요청은 전체 이미지·등록 출
 | 교육 | 도서관 행사신청 목록·상세(접수현황은 목록) | `library_program_batch` | `program`(상세·목록 짝) | 2026-11-29 2쪽 12건(`partial`, 건수 한도) 파싱, 1건 상세·목록 D03 실제 임시 준비 통과 |
 | 생활정보 | 도서관 이용시간·정기휴관일 기준표 | `reference_tables library-hours` | `reference` | 2026-11-28 도서관 표 2개 파싱. 2026-11-29 1쪽 파싱, D03 실제 임시 준비 통과 |
 | 생활정보 | 안성시시설관리공단 생활쓰레기 구역별 수거요일 | `reference_tables garbage-schedule` (`--verify`) | 없음(후속) | 2026-11-29 수거요일 robots.txt가 점검 안내 HTML이라 사용자 결정대로 `not_robots`로 진행, 1~27쪽 540행 파싱·3.13/3.14 verify(요청 한도로 28쪽 9행 미수집) |
-| 공사·교통 | 한국도로공사 공사·도로 차단 계획 API | `road_closures` | 연결 후속 | 키 없이 합성 응답만 시험 |
+| 공사·교통 | 한국도로공사 공사·도로 차단 계획 API | `road_closures` | 연결 후속 | [README](README.md#고속도로-공사-차단-계획-api경찰청-tcs-공사정보-csv-보관) 참고 |
 | 공사·교통 | 경찰청 도시교통정보센터 TCS 공사정보 CSV | `tcs_works` | 연결 후속(OpenAPI 미승인) | 레퍼런스 예제 8행만 확인, 실제 CSV 미확인 |
 | 공사·교통 | 경기도교통정보센터 돌발정보 API | `gits_incidents` | 연결 후속(OpenAPI 미승인) | 키 없이 합성 XML만 시험 |
 
