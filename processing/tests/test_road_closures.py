@@ -103,8 +103,11 @@ class ParseTest(unittest.TestCase):
             "전체 페이지 수": (page(rows, pageSize=2), page(rows, pageSize=None)),
             "항목 수": (page(rows, total=2), page([], total=1), page([item()] * 2, total=1)),
             "형식": (page(rows, count="1.0"), page(rows, numOfRows=True), page([item(totCrgwCnt=2.5)]),
-                   page([item(blcForm=["a"])]), page([item(hveqUseYn=True)])),
-            "null": (page([item(pageNo=1)]), page([item(numOfRows="99")])),
+                   page([item(blcForm=["a"])]), page([item(hveqUseYn=True)]), page(rows, message=None),
+                   page(rows, message={"x": 1})),
+            # 실제 응답은 두 키를 늘 null로 담았다. 빠진 키도 다른 구조로 거부한다.
+            "null": (page([item(pageNo=1)]), page([item(numOfRows="99")]),
+                     *(page([{k: v for k, v in item().items() if k != name}]) for name in rc.ITEM_NULLS)),
             "노선코드": (page([item(routeCd="10")]), page([item(routeCd=None)])),
             "JSON": (b"<html></html>", b"\xef\xbb\xbf{}", b'{"code":"SUCCESS","code":"SUCCESS"}', b"[]"),
         }

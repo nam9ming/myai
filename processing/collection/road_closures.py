@@ -46,7 +46,7 @@ SELECTION_MAX_BYTES = RESPONSE_MAX_BYTES * MAX_PAGES
 # 실제 응답은 최상위 `data` 객체 하나에 봉투 여섯 항목과 목록 `list`를 담았다.
 ENVELOPE = ("code", "message", "count", "numOfRows", "pageNo", "pageSize")
 LIST_KEY = "list"
-# 실제 응답 항목마다 봉투 이름 pageNo·numOfRows가 null로 왔다. null만 받고 항목 값에는 넣지 않는다.
+# 실제 응답 항목마다 봉투 이름 pageNo·numOfRows가 null로 왔다. 키가 있고 null일 때만 받고 항목 값에는 넣지 않는다.
 ITEM_NULLS = ("pageNo", "numOfRows")
 # 항목표 선택 요청변수 공사시작일자·공사종료일자. 형식은 항목표에 없어 같은 이름 출력 항목의 실제 값(YYYYMMDD)을 따른다.
 DATE_FILTERS = ("cnstnStrtDates", "cnstnEndDates")
@@ -170,6 +170,8 @@ def parse_page(raw: bytes, route: str, page: int) -> tuple[int, int, list[dict]]
                                  f"({_label(envelope.get('code'))}: {_label(envelope.get('message'))}).")
     if set(envelope) != {*ENVELOPE, LIST_KEY} or not isinstance(envelope[LIST_KEY], list):
         raise ValueError(f"{_LABEL} 응답 구조가 항목표·실제 응답과 다릅니다.")
+    if not isinstance(envelope["message"], str):
+        raise ValueError(f"{_LABEL} 응답의 message 형식이 실제 응답(문자열)과 다릅니다.")
     total = _count(envelope["count"], "전체 건수")
     size = _count(envelope["numOfRows"], "페이지당 건수")
     if _count(envelope["pageNo"], "페이지 번호") != page or not 1 <= size <= PAGE_SIZE:
@@ -184,8 +186,8 @@ def parse_page(raw: bytes, route: str, page: int) -> tuple[int, int, list[dict]]
     for row in rows:
         if not isinstance(row, dict) or any(not (value is None or type(value) in (str, int)) for value in row.values()):
             raise ValueError(f"{_LABEL} 응답 항목에 지원하지 않는 값 형식이 있습니다.")
-        if any(row.get(name) is not None for name in ITEM_NULLS):
-            raise ValueError(f"{_LABEL} 응답 항목의 {'·'.join(ITEM_NULLS)}가 실제 응답과 달리 null이 아닙니다.")
+        if any(name not in row or row[name] is not None for name in ITEM_NULLS):
+            raise ValueError(f"{_LABEL} 응답 항목의 {'·'.join(ITEM_NULLS)}가 실제 응답과 달리 없거나 null이 아닙니다.")
         fields, unknown = {}, {}
         for name in FIELDS:
             value = row.get(name)
