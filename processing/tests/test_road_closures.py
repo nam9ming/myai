@@ -9,22 +9,26 @@ from urllib.parse import parse_qs, urlsplit
 
 from processing.collection import road_closures as rc
 
-# 합성 값. 실제 인증 키·API 응답이 아니며 목록 키 `list`도 합성이다.
+# 합성 값. 실제 인증 키·API 응답이 아니다. 구조는 2026-11-29 실제 응답(최상위 data, 정수 봉투, 항목 null 두 개)을 따른다.
 KEY = "synthetic+ex/key="
 ENCODED_KEY = "synthetic%2Bex%2Fkey%3D"
+DATES = {"cnstnStrtDates": "20261130"}
+# 실제 응답은 100을 요청해도 99건 페이지였다.
+SIZE = rc.PAGE_SIZE - 1
 
 
 def item(section="남안성IC~안성IC", name="합성 구간", **override):
-    row = dict.fromkeys(rc.FIELDS, "")
+    row = {"pageNo": None, "numOfRows": None, **dict.fromkeys(rc.FIELDS, "")}
     row.update(limtPlanDates="20261201", limtPlanSeq="1", routeCd="0010", useRotnm=section, icNm=name,
-               cnstnStrtDates="20261201", cnstnStrtTimes="0900", blcCtnt=" 1차로 차단\n우회 안내 ")
+               cnstnStrtDates="20261201", cnstnStrtTimes="09", blcCtnt=" 1차로 차단\n우회 안내 ")
     return {**row, **override}
 
 
-def page(rows, *, page=1, total=None, code="SUCCESS", list_key="list", **override):
-    body = {"code": code, "message": "합성 메시지", "count": str(len(rows) if total is None else total),
-            "numOfRows": str(rc.PAGE_SIZE), "pageNo": str(page), "pageSize": "1", list_key: rows, **override}
-    return json.dumps(body, ensure_ascii=False).encode()
+def page(rows, *, page=1, total=None, code="SUCCESS", size=SIZE, wrap=True, **override):
+    count = len(rows) if total is None else total
+    body = {"count": count, "list": rows, "pageNo": page, "numOfRows": size, "pageSize": -(-count // max(size, 1)),
+            "message": "합성 메시지", "code": code, **override}
+    return json.dumps({"data": body} if wrap else body, ensure_ascii=False).encode()
 
 
 class TransportTest(unittest.TestCase):
@@ -36,19 +40,26 @@ class TransportTest(unittest.TestCase):
 
     def test_fixed_host_path_and_query_without_key_in_record(self):
         self.response.read.return_value = page([])
-        self.assertEqual(rc.fetch_page("0010", 2, KEY), page([]))
+        dates = {"cnstnEndDates": "20261201", **DATES}
+        self.assertEqual(rc.fetch_page("0010", 2, KEY, dates), page([]))
         self.assertEqual(self.connect.call_args.args[0], "data.ex.co.kr")
         method, target = self.connect.return_value.request.call_args.args
         parts = urlsplit(target)
         self.assertEqual((method, parts.path), ("GET", "/openapi/safeDriving/construction"))
         self.assertEqual(parse_qs(parts.query), {"key": [KEY], "type": ["json"], "routeCd": ["0010"],
+                                                 "cnstnStrtDates": ["20261130"], "cnstnEndDates": ["20261201"],
                                                  "numOfRows": ["100"], "pageNo": ["2"]})
-        self.assertNotIn("key", rc.source_url("0010", 2))
+        self.assertEqual(rc.source_url("0010", 2, dates).split("?")[1],
+                         "type=json&routeCd=0010&cnstnStrtDates=20261130&cnstnEndDates=20261201&numOfRows=100&pageNo=2")
 
     def test_invalid_inputs_do_not_connect(self):
         for route, number, key in (("10", 1, KEY), ("００１０", 1, KEY), ("0010", 0, KEY), ("0010", 1, "short")):
             with self.subTest(route=route, page=number, key=key), self.assertRaises(ValueError):
-                rc.fetch_page(route, number, key)
+                rc.fetch_page(route, number, key, DATES)
+        for dates in ({"cnstnStrtDates": "2026-11-30"}, {"cnstnStrtDates": "20261131"}, {"cnstnStrtDates": "２０２６１１３０"},
+                      {"cnstnStrtDates": 20261130}, {"limtPlanDates": "20261130"}, None):
+            with self.subTest(dates=dates), self.assertRaisesRegex(ValueError, "공사 일자"):
+                rc.fetch_page("0010", 1, KEY, dates)
         self.connect.assert_not_called()
 
     def test_key_echo_is_rejected(self):
@@ -57,17 +68,17 @@ class TransportTest(unittest.TestCase):
             with self.subTest(body=body):
                 self.response.read.return_value = ('{"message":"' + body + '"}').encode()
                 with self.assertRaisesRegex(ValueError, "인증 키"):
-                    rc.fetch_page("0010", 1, KEY)
+                    rc.fetch_page("0010", 1, KEY, DATES)
         for raw in ("{}".encode("utf-16"), b"\xff{}"):
             self.response.read.return_value = raw
             with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "인증 키 포함 여부"):
-                rc.fetch_page("0010", 1, KEY)
+                rc.fetch_page("0010", 1, KEY, DATES)
 
 
 class ParseTest(unittest.TestCase):
     def test_keeps_values_verbatim_and_blank_as_null(self):
-        total, key, items = rc.parse_page(page([item(extra="원문")]), "0010", 1)
-        self.assertEqual((total, key), (1, "list"))
+        total, size, items = rc.parse_page(page([item(extra="원문")]), "0010", 1)
+        self.assertEqual((total, size), (1, SIZE))
         fields = items[0]["fields"]
         self.assertEqual(fields["blcCtnt"], " 1차로 차단\n우회 안내 ")
         self.assertIsNone(fields["cnstnEndDates"])
@@ -79,13 +90,21 @@ class ParseTest(unittest.TestCase):
 
     def test_rejects_error_codes_and_changed_structure(self):
         rows = [item()]
+        body = json.loads(page(rows))
+        envelope = body["data"]
         cases = {
             "결과 코드": (page(rows, code="ERROR"), page(rows, code=None)),
-            "구조": (page(rows, other=[]), page(rows, list_key="message"), page(rows, list_key="data", list=1)),
-            "페이지": (page(rows, page=2), page(rows, numOfRows="10")),
-            "항목 수": (page(rows, total=2), page([], total=1)),
-            "형식": (page(rows, count="1.0"), page([item(totCrgwCnt=2.5)]), page([item(blcForm=["a"])]),
-                   page([item(hveqUseYn=True)])),
+            # 문서만 보고 만든 v7 구조(봉투 최상위)·data 밖 키·빠진 봉투 항목·목록 키 변경.
+            "구조": (page(rows, wrap=False), json.dumps({**body, "extra": 1}).encode(), b'{"data":[]}',
+                   json.dumps({"data": {k: v for k, v in envelope.items() if k != "pageSize"}}).encode(),
+                   page(rows, other=[]), page(rows, list=None), page(rows, list={"0": rows[0]}),
+                   json.dumps({"data": {**{k: v for k, v in envelope.items() if k != "list"}, "items": rows}}).encode()),
+            "페이지": (page(rows, page=2), page(rows, size=rc.PAGE_SIZE + 1), page(rows, size=0, pageSize=1)),
+            "전체 페이지 수": (page(rows, pageSize=2), page(rows, pageSize=None)),
+            "항목 수": (page(rows, total=2), page([], total=1), page([item()] * 2, total=1)),
+            "형식": (page(rows, count="1.0"), page(rows, numOfRows=True), page([item(totCrgwCnt=2.5)]),
+                   page([item(blcForm=["a"])]), page([item(hveqUseYn=True)])),
+            "null": (page([item(pageNo=1)]), page([item(numOfRows="99")])),
             "노선코드": (page([item(routeCd="10")]), page([item(routeCd=None)])),
             "JSON": (b"<html></html>", b"\xef\xbb\xbf{}", b'{"code":"SUCCESS","code":"SUCCESS"}', b"[]"),
         }
@@ -93,6 +112,12 @@ class ParseTest(unittest.TestCase):
             for raw in raws:
                 with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, message):
                     rc.parse_page(raw, "0010", 1)
+
+    def test_accepts_returned_page_size_and_last_page(self):
+        # 정수 봉투가 실제 형식이고, 항목표의 string 표기도 받는다. 마지막 페이지는 남은 건수만 온다.
+        self.assertEqual(rc.parse_page(page(rows := [item()] * 3, total=SIZE + 3, page=2), "0010", 2)[:2], (SIZE + 3, SIZE))
+        raw = page(rows, count="3", numOfRows="5", pageNo="1", pageSize="1")
+        self.assertEqual(rc.parse_page(raw, "0010", 1)[:2], (3, 5))
 
     def test_selects_only_explicit_section_text(self):
         # 3.2 뒤 문자(Garay, 3.14 casefold가 바꾸는 U+A7CB)도 판과 관계없이 검토로 간다.
@@ -150,33 +175,41 @@ class CollectTest(unittest.TestCase):
         self.root = Path(self.temporary).resolve() / rc.CLOSURE_SECTION
         self.enterContext(patch.object(rc, "sleep"))
 
-    def collect(self, *responses, name="closures-1"):
+    def collect(self, *responses, name="closures-1", dates=DATES):
         with patch.object(rc, "fetch_page", side_effect=list(responses)) as fetch:
-            result = rc.collect_road_closures("0010", name, self.root, KEY)
+            result = rc.collect_road_closures("0010", name, self.root, KEY, dates)
         return result, fetch
 
     def test_collects_pages_and_rereads_archive(self):
-        first = [item(limtPlanSeq=str(n)) for n in range(rc.PAGE_SIZE)]
-        result, fetch = self.collect(page(first, total=101), page([item(section="합성")], page=2, total=101))
-        self.assertEqual(result, {"snapshot_id": "closures-1", "status": "complete", "pages": 2, "rows": 101})
-        self.assertEqual([call.args for call in fetch.call_args_list], [("0010", 1, KEY), ("0010", 2, KEY)])
+        first = [item(limtPlanSeq=str(n)) for n in range(SIZE)]
+        result, fetch = self.collect(page(first, total=SIZE + 1), page([item(section="합성")], page=2, total=SIZE + 1))
+        self.assertEqual(result, {"snapshot_id": "closures-1", "status": "complete", "pages": 2, "rows": SIZE + 1})
+        self.assertEqual([call.args for call in fetch.call_args_list], [("0010", 1, KEY, DATES), ("0010", 2, KEY, DATES)])
         bundle = self.root / "closures-1"
         receipt = (bundle / "closures.json").read_text(encoding="utf-8")
         self.assertNotIn(KEY, receipt)
         self.assertNotIn(ENCODED_KEY, receipt)
         selection, record = rc.read_road_closure_snapshot(self.root.parent, "closures-1")
         document = json.loads(selection)
-        self.assertEqual((len(document["rows"]), len(document["needs_review"])), (100, 0))
-        self.assertEqual((record["list_key"], record["selection"]["rows"]), ("list", 100))
+        self.assertEqual((len(document["rows"]), len(document["needs_review"]), document["filters"]), (SIZE, 0, DATES))
+        self.assertEqual((record["num_of_rows"], record["filters"], record["selection"]["rows"]), (SIZE, DATES, SIZE))
+        self.assertIn("cnstnStrtDates=20261130", record["responses"][1]["source_url"])
+        # 기록의 조건을 바꾸면 요청 주소와 맞지 않는다.
+        (bundle / "closures.json").chmod(0o600)
+        (bundle / "closures.json").write_text(json.dumps({**json.loads(receipt), "filters": {"cnstnStrtDates": "20261201"}}),
+                                               encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "페이지가 맞지"):
+            rc.read_road_closure_snapshot(self.root.parent, "closures-1")
+        (bundle / "closures.json").write_text(receipt, encoding="utf-8")
         (bundle / "page-2.json").chmod(0o600)
-        (bundle / "page-2.json").write_bytes(page([item()], page=2, total=101))
+        (bundle / "page-2.json").write_bytes(page([item()], page=2, total=SIZE + 1))
         with self.assertRaisesRegex(ValueError, "해시"):
             rc.read_road_closure_snapshot(self.root.parent, "closures-1")
 
     def test_selection_limit_is_checked_at_write(self):
         # 긴 구간명이 match·record에 겹친 20페이지.
-        total = rc.MAX_PAGES * rc.PAGE_SIZE
-        pages = [page([item(section="안성IC" * 50, limtPlanSeq=f"{p}-{n}") for n in range(rc.PAGE_SIZE)], page=p,
+        total = rc.MAX_PAGES * SIZE
+        pages = [page([item(section="안성IC" * 50, limtPlanSeq=f"{p}-{n}") for n in range(SIZE)], page=p,
                       total=total) for p in range(1, rc.MAX_PAGES + 1)]
         self.collect(*pages)
         size = len(rc.read_road_closure_snapshot(self.root.parent, "closures-1")[0])
@@ -199,10 +232,13 @@ class CollectTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "완료된"):
             rc.read_road_closure_snapshot(self.root.parent, "closures-1")
 
-    def test_repeated_rows_and_zero_count_fail_closed(self):
-        first = [item(limtPlanSeq=str(n)) for n in range(rc.PAGE_SIZE)]
-        cases = {"앞 페이지": (page(first, total=101), page([first[0]], page=2, total=101)),
-                 "0건": (page([]),)}
+    def test_repeated_rows_zero_count_and_page_limit_fail_closed(self):
+        first = [item(limtPlanSeq=str(n)) for n in range(SIZE)]
+        rest = [item(limtPlanSeq=str(n)) for n in range(SIZE, SIZE + 4)]
+        # 조건 없는 실제 노선 0010 1페이지처럼 133006건(1344페이지)이면 첫 페이지에서 멈춘다.
+        cases = {"앞 페이지": (page(first, total=SIZE + 1), page([first[0]], page=2, total=SIZE + 1)),
+                 "0건": (page([]),), "한도": (page(first, total=133006),),
+                 "페이지당 건수가 달라": (page(first, total=SIZE + 3), page(rest, page=2, total=SIZE + 3, size=SIZE - 1))}
         for message, responses in cases.items():
             with self.subTest(message=message):
                 result, _ = self.collect(*responses, name=message.encode().hex())
@@ -213,14 +249,24 @@ class CollectTest(unittest.TestCase):
 
     def test_missing_key_and_cli_exit_codes(self):
         with self.assertRaisesRegex(ValueError, rc.SERVICE_KEY_ENV):
-            rc.collect_road_closures("0010", "closures-1", self.root, "")
+            rc.collect_road_closures("0010", "closures-1", self.root, "", DATES)
+        with self.assertRaisesRegex(ValueError, "공사 일자"):
+            rc.collect_road_closures("0010", "closures-1", self.root, KEY, {"cnstnStrtDates": "20261130", "x": "1"})
         self.assertFalse(self.root.exists())
+        argv = ["x", "--route-cd", "0010", "--name", "x", "--cnstn-strt-dates", "20261130"]
         for status, code in (("complete", 0), ("failed", 2)):
             summary = {"snapshot_id": "x", "status": status, "pages": 1, "rows": 0}
-            with (self.subTest(status=status), patch("sys.argv", ["x", "--route-cd", "0010", "--name", "x"]),
-                  patch.object(rc, "collect_road_closures", return_value=summary),
+            with (self.subTest(status=status), patch("sys.argv", argv),
+                  patch.object(rc, "collect_road_closures", return_value=summary) as collect,
                   contextlib.redirect_stdout(io.StringIO())):
                 self.assertEqual(rc.main(), code)
+                self.assertEqual(collect.call_args.args[4], DATES)
+        # 공사 일자 조건 없이는 요청하지 않는다.
+        with (patch("sys.argv", argv[:-2]), patch.object(rc, "collect_road_closures") as collect,
+              contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught):
+            rc.main()
+        self.assertEqual(caught.exception.code, 1)
+        collect.assert_not_called()
 
 
 if __name__ == "__main__":
