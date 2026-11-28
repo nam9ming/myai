@@ -20,7 +20,8 @@ USER_AGENT = "yeogi-it/official-source-capture"  # official_web._fetch가 보내
 _PRODUCT = USER_AGENT.split("/")[0]  # RFC 9309 그룹은 제품 토큰으로 고른다.
 _ROBOTS_LINE = re.compile(r"([A-Za-z-]+)[ \t]*:((?:[ \t]|\S)*)")
 # 판별은 파서보다 넓게 본다. 줄 앞이나 SP·HTAB 밖 공백(VT·FF·NBSP 등)·BOM 뒤의 키도 원문으로 보고 엄격한 파서가 멈추게 한다.
-_RECORD = re.compile(r"(?:^|[^\S \t]|\ufeff)[\s\ufeff]*(?:user-agent|allow|disallow|crawl-delay)\s*:", re.I)
+# 키 앞 공백 구간을 정규식으로 맞추면 긴 공백 줄에서 계산이 제곱으로 늘어(ReDoS) 키 위치에서 한 번만 거꾸로 본다.
+_RECORD_KEY = re.compile(r"(?:user-agent|allow|disallow|crawl-delay)\s*:", re.I)
 # 다섯 자리를 넘으면 sleep 한도를 넘을 수 있다.
 _CRAWL_DELAY = re.compile(r"[0-9]{1,5}(?:\.[0-9]+)?")
 # official_web._fetch가 연결이 끊기거나 시간이 지나 원문을 받지 못했을 때 내는 문구의 뒷부분이다(앞은 출처 이름).
@@ -33,6 +34,17 @@ def _lines(text: str) -> list[str]:
     return [line.split("#", 1)[0].strip(" \t") for line in re.split(r"\r\n?|\n", text)]
 
 
+def _record_line(line: str) -> bool:
+    for match in _RECORD_KEY.finditer(line):
+        start = match.start()
+        while start and (line[start - 1].isspace() or line[start - 1] == "\ufeff"):
+            start -= 1
+        gap = line[start:match.start()]
+        if start == 0 or gap.strip(" \t"):  # 줄 앞이거나, 키 앞 공백에 SP·HTAB 밖 공백·BOM이 있다.
+            return True
+    return False
+
+
 def robots_text(raw: bytes) -> bool:
     """UTF-8이고 HTML 문서가 아니며 robots 기록 줄(user-agent·allow·disallow·crawl-delay)이 있어야 원문이다."""
     try:
@@ -42,7 +54,7 @@ def robots_text(raw: bytes) -> bool:
     if re.match(r"[\s\ufeff]*<", text) or re.search("<html|<!doctype", text, re.I):
         return False
     # 줄 전체가 규칙 꼴이 아니어도 키가 맞으면 원문으로 보고 엄격한 파서에 맡긴다.
-    return any(_RECORD.search(line) for line in _lines(text))
+    return any(_record_line(line) for line in _lines(text))
 
 
 def robots_rules(raw: bytes) -> dict:

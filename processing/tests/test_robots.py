@@ -2,6 +2,7 @@ import hashlib
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -38,6 +39,13 @@ def real_fetch():
 
 
 class RobotsPolicyTest(unittest.TestCase):
+
+    def test_long_whitespace_line_is_classified_in_linear_time(self):
+        # 키 앞 공백을 정규식으로 맞추던 판별은 이 줄에서 수 분이 걸렸다(ReDoS).
+        started = time.perf_counter()
+        self.assertFalse(robots_text(b"\x0b" * 200_000 + b"x"))
+        self.assertTrue(robots_text(b"\x0b" * 200_000 + b"Disallow: /"))
+        self.assertLess(time.perf_counter() - started, 2)
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
 
