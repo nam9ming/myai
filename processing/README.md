@@ -274,7 +274,7 @@ python3.13 -B -m processing.collection.board_batch city --name city-20261127 --m
 
 ### 안성맞춤아트홀 공연·전시 일정 목록·상세 수집
 
-행사·문화 분야의 공연·전시·아카데미 일정은 [안성맞춤아트홀 전체일정](https://www.anseong.go.kr/arthall/concert/list.do?mId=0202010100)에서 월 단위로 받는다. 공식 화면은 POST지만 같은 목록을 주는 GET `list.do?…&year=…&month=…&page=…`와 상세 GET `view.do?idx=…`으로 요청하고 리디렉션은 따르지 않는다. `/arthall/`은 `robots.txt` 제한 목록에 없다. 한도·중단 HTTP 상태·`--start-page`는 공통 묶음 규칙(`web_batch.py`), 요청 간격은 1.5초다. D03 연결은 후속 작업이다.
+행사·문화 분야의 공연·전시·아카데미 일정은 [안성맞춤아트홀 전체일정](https://www.anseong.go.kr/arthall/concert/list.do?mId=0202010100)에서 월 단위로 받는다. 공식 화면은 POST지만 같은 목록을 주는 GET `list.do?…&year=…&month=…&page=…`와 상세 GET `view.do?idx=…`으로 요청하고 리디렉션은 따르지 않는다. `/arthall/`은 `robots.txt` 제한 목록에 없다. 한도·중단 HTTP 상태·`--start-page`는 공통 묶음 규칙(`web_batch.py`), 요청 간격은 1.5초다. D03 준비는 `archive_kind=arthall`이다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 ```sh
 python3.13 -B -m processing.collection.arthall_batch capture --year 2026 --month 12 --name arthall-2026-12
@@ -321,7 +321,7 @@ python3.13 -B -m processing.collection.sports_batch --name sports-20261129 --ver
 - 마크업은 2026-11-29 실제 원본(`data/private/sports-probe-20261129`의 목록 1쪽·상세 `seq=96·100·106·110·111`)으로 정했다. 링크는 `form#gnBoardVOL > ul.bbsList > li > a.subject`, 상세는 `input[name=seq]` 하나가 요청과 같고 제목은 유일한 `h3.bbsTitle`, 본문은 `td.conts` 안의 유일한 `div.conts`다. 허용 목록(`_BODY`·`_STYLE`·`_ANCESTORS` 등)은 이 원본의 태그·속성·스타일 값만 받고 색·글꼴(`font`의 `face`·`color` 포함)만 그 형태로 넓혔다. 공지 자리(`li`)의 다른 링크도 거부한다.
 - 실제 메뉴·하단에는 어긋난 중첩(닫지 않은 `li`, 범위 밖 `</li>`, `</nav>`가 닫는 숨긴 `li`, `</br>`, 상세의 겹친 댓글 `form`)이 있다. 영역 밖은 HTML5 복구 가운데 이것만 따라 조상을 정하고, 서식 요소를 다시 열거나 표·select에서 요소를 옮기거나 `p`를 닫는 등 다른 복구가 일어날 표기는 거부한다. 영역 안은 어긋난 중첩, `</br>`, 표·`pre`·링크, 강제 줄바꿈 문자와 U+001C~U+001F를 거부한다.
 
-`data/private/collection-sports-notices/<name>/`에 `robots.txt`·`list-1.html`·`detail-<seq>.html`·`parsed-<seq>.json`(`sports-notice-parser-v8`, 묶음 `citizen-sports-notice-batch-v3`·기록 `citizen-sports-notice-v2`)을 쓰고 마지막에 `batch.json`을 쓴다. 종료 코드는 0 완료, 2 robots 미허용·한도·일부 실패, 1 입력·보관·재검증 오류다. `--verify`는 요청 없이 모든 원본 해시와 다시 낸 상태·건수·번호·파싱 결과(파서 버전 먼저)·중단 상태를 대조한다. `not_attempted`는 중단 뒤나 robots가 막은 주소만, robots 기록은 보관 원본이 있으면 그 해시와 원본에서 다시 낸 상태·키·판단 불가 문구가, 없으면 주소·키와 `http_status`의 오류 문구 또는 알려진 요청 오류 문구가 맞을 때만 받는다(`fetch_failed`의 빈 문구나 HTTP 오류 문구는 거부한다). v2 묶음은 규격 오류로 거부한다. **D03 연결은 후속이다.**
+`data/private/collection-sports-notices/<name>/`에 `robots.txt`·`list-1.html`·`detail-<seq>.html`·`parsed-<seq>.json`(`sports-notice-parser-v8`, 묶음 `citizen-sports-notice-batch-v3`·기록 `citizen-sports-notice-v2`)을 쓰고 마지막에 `batch.json`을 쓴다. 종료 코드는 0 완료, 2 robots 미허용·한도·일부 실패, 1 입력·보관·재검증 오류다. `--verify`는 요청 없이 모든 원본 해시와 다시 낸 상태·건수·번호·파싱 결과(파서 버전 먼저)·중단 상태를 대조한다. `not_attempted`는 중단 뒤나 robots가 막은 주소만, robots 기록은 보관 원본이 있으면 그 해시와 원본에서 다시 낸 상태·키·판단 불가 문구가, 없으면 주소·키와 `http_status`의 오류 문구 또는 알려진 요청 오류 문구가 맞을 때만 받는다(`fetch_failed`의 빈 문구나 HTTP 오류 문구는 거부한다). v2 묶음은 규격 오류로 거부한다. D03 준비는 `archive_kind=sports`이며 robots 기록의 허용 판단도 `read_sports_batch`로 다시 대조한다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 파싱 결과는 표시 문구 그대로다: `title`, 문단·블록·`br` 경계로 나눈 `body_lines`(화면 한 줄이 나뉠 수 있다), 본문 `images`(`src`), `KEYWORD_GROUPS` 검색어가 든 줄 `keyword_lines`(무관한 줄 포함), `review_flags`(`inline_image`, `image_only`, 소스 줄바꿈을 합친 `source_newline_joined`). 날짜·비용·자격은 해석하지 않는다. 예약(접수) 일정과 이용 기간을 합치지 않고 비용이 없으면 무료가 아니라 미상이다. 예약·이용 일정이 한 줄이거나 세부가 이미지뿐이면 사람이 본다.
 
@@ -380,7 +380,7 @@ DATA_GO_KR_SERVICE_KEY=<디코딩 키> python3.13 -B -m processing.collection.we
 
 ### 안성시 고시·공고 목록·상세 수집
 
-지원사업 원공고(대상·금액·마감·신청 방법)와 도로정비 허가·도로지정 같은 고시는 [안성시 고시·공고](https://www.anseong.go.kr/portal/saeol/gosiList.do?mId=0501040000)에서 받는다. 목록은 `GET /portal/saeol/gosiList.do?seCode=01&mId=0501040000&page=N`(`seCode=01`은 고시/공고 구분), 상세는 `GET /portal/saeol/gosiView.do?notAncmtMgtNo=…&mId=0501040000`이다. 공식 화면은 `listForm` POST로 열지만 같은 GET 주소도 같은 화면을 반환함을 확인했다. 리디렉션은 따르지 않는다. `/portal/saeol/`은 [robots.txt](https://www.anseong.go.kr/robots.txt)의 제한 목록에 없다. D03 연결은 후속이다.
+지원사업 원공고(대상·금액·마감·신청 방법)와 도로정비 허가·도로지정 같은 고시는 [안성시 고시·공고](https://www.anseong.go.kr/portal/saeol/gosiList.do?mId=0501040000)에서 받는다. 목록은 `GET /portal/saeol/gosiList.do?seCode=01&mId=0501040000&page=N`(`seCode=01`은 고시/공고 구분), 상세는 `GET /portal/saeol/gosiView.do?notAncmtMgtNo=…&mId=0501040000`이다. 공식 화면은 `listForm` POST로 열지만 같은 GET 주소도 같은 화면을 반환함을 확인했다. 리디렉션은 따르지 않는다. `/portal/saeol/`은 [robots.txt](https://www.anseong.go.kr/robots.txt)의 제한 목록에 없다. D03 준비는 `archive_kind=gosi`다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 ```sh
 python3.13 -B -m processing.collection.gosi_batch capture --name gosi-20261128 --max-pages 2 --max-items 20
@@ -417,7 +417,7 @@ python3.13 -B -m processing.collection.youth_batch capture --name youth-20261128
 python3.13 -B -m processing.collection.youth_batch verify --name youth-20261128
 ```
 
-요청 사이 간격은 1.5초다. 한도·중단 HTTP 상태·`--start-page`·종료 코드와 나누어 받을 때의 주의는 도로 공사현황과 같은 공통 묶음 규칙(`web_batch.py`)을 따른다. 고정 글은 없다. `data/private/collection-youth-policies/<name>/`에 목록·상세 HTML, `parsed-<번호>.json`(`youth-policy-parser-v3`), 마지막으로 `batch.json`을 쓴다. `verify`는 요청 없이 목록·상세 원본 해시(파싱 실패 포함)와 목록 카드를 대조하고, 현재 파서로 다시 만든 파싱 결과가 기록과 같은지 확인한 뒤 통과한 정책 수를 출력한다(불일치나 이제 읽히는 실패 원본은 종료 1). 같은 대조는 `youth_batch.read_youth_batch()`로 쓸 수 있다. D03 연결은 후속이다.
+요청 사이 간격은 1.5초다. 한도·중단 HTTP 상태·`--start-page`·종료 코드와 나누어 받을 때의 주의는 도로 공사현황과 같은 공통 묶음 규칙(`web_batch.py`)을 따른다. 고정 글은 없다. `data/private/collection-youth-policies/<name>/`에 목록·상세 HTML, `parsed-<번호>.json`(`youth-policy-parser-v3`), 마지막으로 `batch.json`을 쓴다. `verify`는 요청 없이 목록·상세 원본 해시(파싱 실패 포함)와 목록 카드를 대조하고, 현재 파서로 다시 만든 파싱 결과가 기록과 같은지 확인한 뒤 통과한 정책 수를 출력한다(불일치나 이제 읽히는 실패 원본은 종료 1). 같은 대조는 `youth_batch.read_youth_batch()`로 쓸 수 있다. D03 준비는 `archive_kind=youth`다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 - `listing`: 목록 카드의 분야·제목·`신청기간`·`신청방법` 표시 문구. 신청기간은 상세에 없고 목록에만 있다. 칸 이름은 `신청기간`이지만 본문의 사업·운영 `기 간`과 같은 값이 든 글이 있어(아래 표) 확정된 신청 일정으로 보지 않는다. 정확히 `YYYY-MM-DD ~ YYYY-MM-DD`이고 시작일이 종료일보다 늦지 않을 때만 `listing_period_range`에 날짜로 옮기고, 아니면 `period_unparsed`·`period_inverted`·`missing:application_period`로 표시한다. 모든 기록에 `application_period_unconfirmed`를 단다. 목록이나 상세의 신청방법 값 전체가 방법 대신 상태어·자리표시이면 `application_method_not_method`를 단다. `마감`·`종료`가 든 한 낱말(`모집마감`·`조기마감`·`(마감)`)과 그 앞 낱말 하나(`접수 종료`·`접수 조기마감`·`신청 (마감)`), 글자·숫자가 없는 값(`.`)이 여기에 든다. `선착순 마감 시까지 방문 접수`처럼 방법 문구 안의 상태어는 표시하지 않는다. 두 표시 모두 값은 고치지 않는다.
 - `fields`: 상세 본문(`description`, 줄 구분 유지)·등록일·`작성자`·`신청방법`. 조회수는 요청마다 바뀌어 보관하지 않는다. `div.view_info`에 다른 항목명이 나오면 형식 변경으로 거부한다. 상세 신청방법이 없으면 `null`과 `missing:application_method`로 남긴다. 목록과 상세의 신청방법·분야 번호가 다르면 `listing_method_differs`·`listing_category_differs`로 표시하고 두 값을 모두 그대로 둔다.
@@ -505,7 +505,7 @@ python3.13 -B -m processing.collection.reference_tables library-hours --name lib
 | 칸 형식 차이 | 시간은 공공도서관 표가 `09:00 ~ 22:00`, 작은도서관 표가 `09:00~18:00`으로 물결표 앞뒤 공백이 다르다. 보개도서관 책다락 칸은 시설·운영일·이용시간을 각각 두 줄로 나눠 한 칸에 적었고, 서운작은도서관 운영시간 칸에는 `(매주 화 ~21:00 까지 연장운영)`이 줄바꿈으로 붙어 있다. 휴관일은 `매주 월요일`(병합 칸)과 `매주 월요일, 법정공휴일`처럼 표마다 적는 방식이 다르다. 모두 원문대로 둔다. |
 | 명령 실행 | 두 번 실행(두 번째는 `--previous`)이 모두 파싱됐고 `raw_changed`·`content_changed`가 모두 거짓이었다. Python 3.13.5·3.14.6에서 같은 `content_sha256`으로 재검증을 통과했다. 원본 줄바꿈을 거부하는 v2로 보관 원본 네 개를 새 요청 없이 다시 파싱해도 통과했고 `content_sha256`이 v1과 같았다. 칸 글자의 줄바꿈 10개는 모두 `br`에서 왔다. v1로 만든 묶음은 재검증에서 다시 수집하라는 오류가 난다. 공용 `PinnedHTMLParser`로 바꾼 뒤에도 보관 원본 네 개를 3.13.5·3.14.6에서 다시 파싱한 결과가 이전과 같아 파서 버전은 v2로 둔다(`/>`는 `br`·`input`·`link`에만, CDATA는 `script` 안에만 있었다). 허용 목록을 실제 원본 기준으로 좁힌 뒤에도, 지워지는 숫자 참조·`div#conts` 중복 속성·제목 가운데 구간·제목 줄바꿈 검사를 더한 뒤에도 받는 입력의 결과는 바뀌지 않고 거부만 늘어 v2로 둔다. 보관 원본 네 개의 3.13.5·3.14.6 결과는 매번 이전과 같았다. |
 
-월별·도서관별 휴관일정(`mId=0603010000`)은 달마다 바뀌는 달력 자료라 이 기준표에 넣지 않았다. D03 연결은 후속이다.
+월별·도서관별 휴관일정(`mId=0603010000`)은 달마다 바뀌는 달력 자료라 이 기준표에 넣지 않았다. 이용시간 기준표의 D03 준비는 `archive_kind=reference`다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 ### 생활쓰레기 구역별 수거요일 기준표 수집
 
@@ -554,6 +554,24 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 
 안성배움e(`ptIdx=300`)는 번호 공간이 따로라, 같은 숫자라도 시청·읍면동 공지와 다른 공지로 보고 본문 문서 ID 대조만 따로 한다. 도서관 본문(`official-web-capture`)도 게시판 본문과 같이 본문 문서 ID를 대조하므로, 같은 도서관 공지를 별개 단건(`single`)·목록(`batch`) 묶음에서 다른 문서 ID로 준비하면 거부한다. 같은 문서 ID의 새 버전은 받는다. 2026-11-27 수집한 시청 1페이지 묶음의 202960(`[양성작은도서관] 12월 프로그램 및 동아리 참여자 모집`)은 도서관 상세에도 원문 주소만 다르고 같은 제목·본문으로 있었다. 동시에 실행한 준비끼리는 서로의 결과를 보지 못하므로 D03 준비는 한 번에 하나씩 실행한다. 2026-11-28 실제 공도읍·미양면 1페이지 묶음(2026-11-27 수집)의 임시 사본에서 공도읍 201926을 준비한 뒤 미양면 201926은 문서 ID와 관계없이 거부됐고, 미양면에만 있는 203049는 준비됐다(임시 사본과 준비본은 삭제했다).
 
+안성배움e 강좌·도서관 행사신청·고시·공고·청년정책·아트홀 공연·체육시설 공지·도서관 이용시간은 각 수집기의 읽기 함수(`read_course_batch`·`read_program_assets`·`read_gosi_batch`·`read_youth_batch`·`read_arthall_batch`·`read_sports_batch`·`read_reference_capture`)가 원본 해시와 현재 파서 결과를 먼저 다시 대조하고, D03은 그 결과에 남은 원본 경로·해시·원문 주소·수신 시각만 쓴다. `archive_name`은 각 수집의 `--name` 값, `official_url`은 `batch.json`(기준표는 `capture.json`)의 해당 `source_url`, `collected_at`은 `null`이다. 포털 원본은 선택할 수 없고, 파서 버전이 다르면 다시 수집한다. 경기도교통정보센터 돌발정보·TCS 공사정보(OpenAPI 미승인)와 고속도로 차단 계획·생활쓰레기 수거 일정은 아직 연결하지 않았다.
+
+| 수집 | `archive_kind` | `asset` | 등록 방식(`collection_method`) |
+| --- | --- | --- | --- |
+| 안성배움e 강좌 | `course` | 강좌 번호 `eduLctreNo` | `official-web-edu-course` |
+| 도서관 행사신청 | `program` | 행사 번호 `idx`와 그 목록 `listing-<idx>` | `official-web-library-program`, 목록 `official-web-library-program-listing` |
+| 고시·공고 | `gosi` | 게시물 번호 `notAncmtMgtNo` | `official-web-gosi` |
+| 청년정책 | `youth` | 정책 번호 `idx`와 그 목록 `listing-<idx>` | `official-web-youth-policy`, 목록 `official-web-youth-policy-listing` |
+| 안성맞춤아트홀 | `arthall` | 공연 번호 `idx` | `official-web-arthall` |
+| 체육시설 공지 | `sports` | 공지 번호 `seq` | `official-web-sports-notice` |
+| 도서관 이용시간 | `reference` | 기준표 이름 `library-hours` | `official-web-reference-table` |
+
+- 도서관 행사: 접수현황 문구는 상세에 없고 목록 행에만 있다. 그래서 행사 번호(상세 원본)를 고르면 그 행사가 실린 목록 페이지 원본 `listing-<idx>`도 같은 입력에 문서로 넣어야 하며, 한쪽만 고르면 거부한다. 목록 문서의 `official_url`은 `pages[]`의 `source_url`(`list.do?…&currentPageNo=N`)이고 수신 시각도 목록 페이지의 것이다. 같은 목록 페이지에 실린 여러 행사는 같은 목록 원본을 각자의 목록 문서로 쓴다.
+- 청년정책: 신청기간은 상세에 없고 목록 카드에만 있다. 그래서 도서관 행사와 같이 정책 번호를 고르면 그 카드를 처음 읽은 목록 페이지 원본 `listing-<idx>`도 함께 넣어야 하며, 한쪽만 고르면 거부한다. 목록 문서의 `official_url`은 POST 목록 주소(`/youth/policy/list.do?mId=0201040000`)라 쪽마다 같고, 원본 경로·해시·수신 시각으로 쪽을 구분한다.
+- 도서관 이용시간: 원본은 `page.html` 하나이고 게시물 번호가 없어 `asset`은 `capture.json`의 `page` 값만 받는다.
+- 중복: 이 수집들의 상세 주소는 번호로만 정해진다. 그래서 같은 등록 방식·같은 원문 주소의 문서는 기존 `collection-d03/*/source-import.json` 전체에서 한 문서 ID만 받고, 같은 문서 ID의 새 버전은 받는다. 기준표는 주소가 하나라 다시 수집한 표는 기존 문서 ID의 새 버전으로 준비한다. 도서관 행사 목록 문서는 여러 행사가 같은 주소를 쓰므로 대조하지 않고 짝인 상세 문서로 대조한다. 서로 다른 수집 종류에 같은 내용이 실린 경우는 대조하지 않는다.
+- 2026-11-29 실제 확인: 그날 받은 7종 묶음의 임시 사본에서 종류마다 파싱된 첫 원본 1건(도서관 행사는 상세·목록 2문서)을 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고, 같은 원본을 다른 문서 ID로 다시 준비하면 거부됐다. 임시 사본과 준비본은 삭제했다. 사람 검토 입력 작성과 MySQL 등록은 하지 않았다.
+
 지자체복지서비스 API 수집은 `archive_kind=welfare`, `archive_name`에는 `welfare_batch --name` 값, `asset`에는 `WLF00000915` 같은 서비스 ID를 넣는다. 포털 원본은 선택할 수 없다. `official_url`은 복지로 공개 상세 화면 `https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=<servId>`이고, `collected_at`은 `null`로 둔다. `batch.json`의 상세 요청 주소(`items[].source_url`)는 키를 뺐지만 키 없이는 열리지 않아 사람이 검토할 원문 주소로 쓰지 않는다. 복지로 주소 형식은 위의 `WLF00000915` 조사에서 확인한 것이며, 응답의 `servDtlLink`는 `record.list`에 원문 그대로 남아 있어 대조할 수 있다. 명령은 상세 응답과 그 서비스가 실린 목록 페이지의 원본 해시를 확인하고, 두 원본에서 파싱 결과를 다시 만들어 보관본과 대조한다. 파서 버전이 다르면 다시 수집한다. 등록 방식은 `data-go-kr-welfare-api`이며 D03 원본은 상세 응답 XML이다.
 
 다음은 이미 보관한 `synthetic-capture` 묶음의 합성 예다. 실제 등록 입력은 담당자가 원본·개인정보·추출 대상 문구를 대조해 작성한다. 게시일·공식 문서번호 미상은 `null`로 둔다. 웹 수신 시각은 수집 기록을 사용하므로 `collected_at`을 `null`로 둔다. 포털 CSV는 실제 다운로드 출처를 담당자가 확인하고, `official_url`에는 수집 기록의 `portal.catalog_url`, `collected_at`에는 실제로 받은 시각을 입력한다. `redaction_log`는 제거 위치와 범주를 `location`, `category`로 적고 제거한 실제 값은 적지 않는다.
@@ -590,7 +608,7 @@ python3.13 -B -m processing.collection.d03 --input data/private/source-review-in
 
 ### 안성배움e 전체 강좌 목록·상세 수집
 
-교육·배움 분야의 강좌는 [안성배움e 강좌 전체보기](https://www.anseong.go.kr/edu/portal/edu/eduLctre/selectEduLctreWebList.do?mId=1400000000)에서 받는다. 공지 게시판 `board_batch edu`(`BOARDS["edu"]`)와 다른 강좌 신청 화면이다. 목록은 `selectEduLctreWebList.do?mId=1400000000&page=N`, 상세는 강좌 번호 `eduLctreNo`로 `eduLctreView.do?eduLctreNo=…&mId=1400000000`을 GET으로 요청하고 리디렉션은 따르지 않는다. 두 경로는 `/edu/` 아래이며 2026-11-28 [robots.txt](https://www.anseong.go.kr/robots.txt)의 제한 목록에 없었다. 포털 비교 원본 없이 공식 웹만 쓴다. D03 연결은 후속이다.
+교육·배움 분야의 강좌는 [안성배움e 강좌 전체보기](https://www.anseong.go.kr/edu/portal/edu/eduLctre/selectEduLctreWebList.do?mId=1400000000)에서 받는다. 공지 게시판 `board_batch edu`(`BOARDS["edu"]`)와 다른 강좌 신청 화면이다. 목록은 `selectEduLctreWebList.do?mId=1400000000&page=N`, 상세는 강좌 번호 `eduLctreNo`로 `eduLctreView.do?eduLctreNo=…&mId=1400000000`을 GET으로 요청하고 리디렉션은 따르지 않는다. 두 경로는 `/edu/` 아래이며 2026-11-28 [robots.txt](https://www.anseong.go.kr/robots.txt)의 제한 목록에 없었다. 포털 비교 원본 없이 공식 웹만 쓴다. D03 준비는 `archive_kind=course`다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 ```sh
 python3.13 -B -m processing.collection.edu_course_batch --name edu-courses-20261128 --max-pages 2 --max-items 20
@@ -647,7 +665,7 @@ python3.13 -B -m processing.collection.library_program_batch --name library-prog
 - 허용 표기: 목록 칸에는 실제 표본에 나온 `a`·`br`·`span`·`strong`만 받는다. 상세 값 칸에는 인라인 글자 태그와 `br`·`p`·`img`·`a`만, 첨부 칸에는 첨부 목록 구조와 전자정부 첨부 스크립트만 받는다. 칸 안쪽 태그와 대상 표의 `table`·`caption`·`colgroup`·`col`·`thead`·`tbody`·`tr`·`th`·`td`에 `style`·`hidden` 속성이 있으면 화면 표시를 확정할 수 없어 형식 변경으로 본다. 표 바깥 조상 요소의 숨김과 CSS 클래스에 의한 숨김은 확인하지 않는다. 표 밖 `script`·`style`·`template`·`noscript`의 내용은 무시하고, `template` 안의 짝 없는 `</style>`·`</noscript>` 등은 브라우저처럼 무시해 `template`이 문서 끝까지 열려 있으면 거부한다. 상세의 숨은 번호가 없으므로 신청 버튼의 `data-idx`를 요청 번호와 대조하고, `data-state`가 없거나 비어도 형식 변경으로 본다. 태그·주석·원문 텍스트·종료 태그의 경계는 공지 수집과 같은 `PinnedHTMLParser`의 브라우저 규칙을 따르고, 해석이 갈리는 표기(`<!-->`·`--!>` 주석, CDATA, 따옴표가 든 종료 태그 등)는 형식 변경으로 본다. 빈 요소가 아닌 태그의 `/>`는 브라우저처럼 무시하므로 `<span/>`은 칸이 끝날 때까지 닫히지 않아 거부되고 `<script/>` 뒤 글자는 스크립트 내용으로 숨는다. 실제 표본에는 이런 표기가 없었고, 공용 기반으로 바꾼 파서 `library-program-parser-v2`의 실제 28쪽 결과는 이전과 같았으며 Python 3.13.5·3.14.6에서도 서로 같았다.
 - 통합예약: 신청 버튼은 같은 번호를 포털 통합예약 신청 양식의 `programIdx`로 넘긴다(공식 `program.js`). 이 번호를 `cross_reference_candidate.integrated_reservation_program_idx`에 후보로만 남긴다. 통합예약에 같은 번호의 같은 행사가 있는지는 확인하지 않았다. 레코드를 합치거나 중복을 판정하지 않는다.
 
-`read_program_assets(private_root, name, ids)`는 `batch.json`에 기록된 목록·상세 원본 해시를 확인한다. 두 원본을 현재 파서로 다시 읽어 `parsed-<번호>.json`과 같은지 대조한 뒤 상세 원본 경로·해시·주소·수신 시각과 `collection_method=official-web-library-program`을 돌려준다. 접수현황 문구의 원본은 목록 페이지이므로 `listing_raw_asset_path`·`listing_raw_sha256`·`listing_url`·`listing_collected_at`도 돌려준다. 파일은 바꾸지 않는다. **D03 연결은 후속**이며 `d03`·`d03_sources`는 아직 이 수집 종류를 받지 않는다. 연결할 때 신청 상태의 증거로 상세 원본과 함께 목록 원본도 등록해야 한다.
+`read_program_assets(private_root, name, ids)`는 `batch.json`에 기록된 목록·상세 원본 해시를 확인한다. 두 원본을 현재 파서로 다시 읽어 `parsed-<번호>.json`과 같은지 대조한 뒤 상세 원본 경로·해시·주소·수신 시각과 `collection_method=official-web-library-program`을 돌려준다. 접수현황 문구의 원본은 목록 페이지이므로 `listing_raw_asset_path`·`listing_raw_sha256`·`listing_url`·`listing_collected_at`도 돌려준다. 파일은 바꾸지 않는다. D03 준비(`archive_kind=program`)는 신청 상태의 증거로 상세 원본과 함께 이 목록 원본도 문서로 등록하게 한다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 2026-11-28 실제 확인: 목록 7페이지(1·2·4·30·60·90·110) 135행과 상세 19건을 파싱했고(1페이지 재요청·수집 실행 2페이지를 포함하면 175행) Python 3.13·3.14 결과가 같았다. 상세 19건 중 첨부 목록 4건, 스크립트만 있는 첨부 칸 1건이 있었고 그림만 있는 본문은 없었다. 한 상세는 `행사내용`의 신청기간(`~마감시까지`)이 `접수기간` 칸과 달랐다. 둘 다 원문으로 두고 맞추지 않는다. 확인한 상세에는 공공누리 표시가 없었다. 앱 재게시 전 안성시 정책에 따른 이용 조건 확인이 필요하다.
 

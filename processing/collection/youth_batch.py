@@ -84,6 +84,7 @@ def read_youth_batch(private_root: Path, name: str) -> dict[str, dict]:
                 or not isinstance(pages, list) or not isinstance(items, list)):
             raise ValueError("청년정책 수집 기록의 규격·이름·상태가 맞지 않습니다.")
         cards: dict[str, dict] = {}
+        listed: dict[str, dict] = {}  # 정책 번호 → 그 카드(신청기간)를 처음 읽은 목록 원본 기록
         last_total = None
         for entry in pages:
             # 실패 원본도 해시를 대조하고 다시 파싱한다.
@@ -108,6 +109,8 @@ def read_youth_batch(private_root: Path, name: str) -> dict[str, dict]:
                 continue
             if entry.get("reported_pages") != total or entry.get("web_ids") != _add_cards(cards, found):
                 raise ValueError(_INVALID_ARCHIVE)
+            for card in found:
+                listed.setdefault(card["policy_id"], entry)
             last_total = total
         records, seen = {}, set()
         for item in items:
@@ -137,8 +140,13 @@ def read_youth_batch(private_root: Path, name: str) -> dict[str, dict]:
             if stored != {"schema_version": RECORD_SCHEMA, "parser_version": PARSER_VERSION,
                           "sha256": digest, "record": record}:
                 raise ValueError("청년정책 파싱 결과가 원본과 다릅니다.")
+            page = listed[policy_id]
+            # 신청기간은 목록 카드에만 있어 그 목록 원본도 함께 돌려준다(해시는 위에서 대조했다).
             records[policy_id] = {"raw_asset_path": (relative / item["file"]).as_posix(), "raw_sha256": digest,
-                                  "official_url": url, "collected_at": item["fetched_at"], "record": record}
+                                  "official_url": url, "collected_at": item["fetched_at"], "record": record,
+                                  "listing_raw_asset_path": (relative / page["file"]).as_posix(),
+                                  "listing_raw_sha256": page["sha256"], "listing_url": page["source_url"],
+                                  "listing_collected_at": page["fetched_at"]}
         if ((receipt.get("selected"), receipt.get("parsed")) != (len(seen), len(records))
                 or (receipt["status"] == "complete" and len(records) != len(seen))):
             raise ValueError("청년정책 수집 기록의 건수가 맞지 않습니다.")

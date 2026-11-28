@@ -17,7 +17,7 @@ from .capture import (
     CAPTURE_ROOT, bundle_directory, open_archive, private_stat, read_receipt, validate_name, write_complete, write_new,
 )
 from .cli import CollectionArguments
-from .d03_sources import capture_assets
+from .d03_sources import ITEM_METHODS, capture_assets
 from .official_web import BOARDS, board_detail_url, detail_url
 
 PRIVATE_ROOT = CAPTURE_ROOT.parent
@@ -187,13 +187,31 @@ def _check_board_notices(private_root: Path, name: str, documents: list[dict]) -
         prepared.setdefault(key, []).append((name, document))
 
 
+def _check_items(private_root: Path, documents: list[dict]) -> None:
+    """새 수집 종류의 상세 주소는 게시물 번호로만 정해지므로, 같은 등록 방식·주소는 모든 준비본에서 한 문서 ID(새 버전 포함)만 받는다.
+
+    도서관 행사 목록 원본은 여러 행사가 같은 목록 주소를 쓰므로 대조하지 않고, 짝인 상세 문서가 대조된다.
+    shortcut: 동시에 실행한 준비끼리는 서로 보지 못한다. 게시판 공지 대조와 같은 한계다.
+    """
+    keys = {(document["collection_method"], document["official_url"]): document["document_id"]
+            for document in documents if document["collection_method"] in ITEM_METHODS}
+    if not keys:
+        return
+    for source, other in _prepared_documents(private_root):
+        known = keys.get((other["collection_method"], other["official_url"]))
+        if known is not None and known != other["document_id"]:
+            raise ValueError(f"원문 {other['official_url']}이 D03 준비본 {source}에 다른 문서 ID로 이미 있습니다. "
+                             "내용이 바뀌었으면 기존 문서 ID의 새 버전으로 준비합니다.")
+
+
 def prepare(input_path: Path, name: str, private_root: Path) -> dict:
     validate_name(name)
     input_bytes = read_raw(input_path, MAX_BYTES, "D03 검토 JSON")
     review = decode(input_bytes, "input")
     shape(review, "archive_kind archive_name data_kind documents", kind="input")
     kind = review["archive_kind"]
-    require(kind in ("single", "batch", "portal", "odcloud", "media", "road", "board", "welfare"), "$.archive_kind", "input")
+    require(kind in ("single", "batch", "portal", "odcloud", "media", "road", "board", "welfare", "course", "program",
+                     "gosi", "youth", "arthall", "sports", "reference"), "$.archive_kind", "input")
     archive_name = text(review["archive_name"], "$.archive_name", "input")
     validate_name(archive_name)
     require(review["data_kind"] in ("real", "synthetic"), "$.data_kind", "input")
@@ -206,7 +224,7 @@ def prepare(input_path: Path, name: str, private_root: Path) -> dict:
         path = f"$.documents[{index}]"
         shape(item, DOCUMENT_FIELDS, path, "input")
         for key, known, pattern in (
-            ("asset", selected, r"portal|[1-9][0-9]{0,17}|WLF[0-9]{8}"),
+            ("asset", selected, r"portal|(?:listing-)?[1-9][0-9]{0,17}|WLF[0-9]{8}|library-hours"),
             ("document_id", doc_ids, UUID),
             ("document_version_id", version_ids, UUID),
         ):
@@ -226,6 +244,7 @@ def prepare(input_path: Path, name: str, private_root: Path) -> dict:
         "events": [],
     }
     _check_board_notices(private_root, name, result["documents"])
+    _check_items(private_root, result["documents"])
     output = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(output) > MAX_BYTES:
         raise ValueError("D03 등록 입력이 8 MiB를 초과했습니다.")
