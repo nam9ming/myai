@@ -161,11 +161,13 @@ _STYLE_RULES = {
                     lambda v: _dimensions(v, _BOX, _INDENT, keywords=('auto',))),
     # 간격은 실제 값(글자 -1.4pt~0, 낱말 0px) 가까이만 받는다. 큰 음수는 글자를 한 자리에 겹친다.
     'letter-spacing': lambda v: v == 'normal' or _dimensions(v, _BOX, _SPACING, count=1, maximum=_SPACING_MAXIMUM),
-    'word-spacing': lambda v: v == 'normal' or _dimensions(v, _BOX, _WORD_SPACING, count=1, maximum=_SPACING_MAXIMUM),
+    # 축제포털 실제 본문(2026-11-29)의 `-0.5em`은 낱말 사이만 좁힌다. 그 값 하나만 더 받는다.
+    'word-spacing': lambda v: v in ('normal', '-0.5em') or _dimensions(v, _BOX, _WORD_SPACING, count=1,
+                                                                      maximum=_SPACING_MAXIMUM),
     'text-indent': lambda v: _dimensions(v, _BOX, _INDENT, count=1, maximum=_INDENT),
     **dict.fromkeys(('width', 'height', 'max-width', 'max-height'),
                     lambda v: v in ('auto', 'none') or _dimensions(v, _SIZE_MINIMUM, count=1)),
-    'line-height': lambda v: v == 'normal' or _dimensions(v, _LINE_HEIGHT_MINIMUM, count=1,
+    'line-height': lambda v: v in ('normal', 'inherit') or _dimensions(v, _LINE_HEIGHT_MINIMUM, count=1,
                                                           maximum={**_MAXIMUM, '%': 1000}),
     'font-size': lambda v: v in _FONT_SIZE_WORDS or _dimensions(v, _FONT_SIZE_MINIMUM, count=1),
     'font-weight': lambda v: v in _FONT_WEIGHTS,
@@ -184,6 +186,11 @@ _STYLE_RULES = {
     'overflow-wrap': lambda v: v == 'break-word',
     'text-wrap': lambda v: v == 'pretty',
     'white-space-collapse': lambda v: v == 'collapse',
+    # 축제포털 실제 본문(2026-11-29)의 값이다. 모바일 글자 확대·인쇄 색상만 바꾸고, `relative`는 이동 속성
+    # (`top`·`left`·`z-index`·`transform`)을 받지 않으므로 글자를 옮기지 않는다. 다른 값은 계속 거부한다.
+    'text-size-adjust': lambda v: v == 'none',
+    'print-color-adjust': lambda v: v == 'exact',
+    'position': lambda v: v == 'relative',
     # 글꼴 이름은 함수·이스케이프 없이 글자만 받는다.
     'font-family': lambda v: bool(re.fullmatch(r'[\w\s\'",.-]+', v)),
     # 아래 속성은 값이 낱말 하나일 때만 받는다. 낱말 값으로는 글자를 감추지 못한다.
