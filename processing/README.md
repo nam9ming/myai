@@ -567,11 +567,9 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 | 도서관 이용시간 | `reference` | 기준표 이름 `library-hours` | `official-web-reference-table` |
 
 - 도서관 행사: 접수현황 문구는 상세에 없고 목록 행에만 있다. 그래서 행사 번호(상세 원본)를 고르면 그 행사가 실린 목록 페이지 원본 `listing-<idx>`도 같은 입력에 문서로 넣어야 하며, 한쪽만 고르면 거부한다. 목록 문서의 `official_url`은 `pages[]`의 `source_url`(`list.do?…&currentPageNo=N`)이고 수신 시각도 목록 페이지의 것이다. 같은 목록 페이지에 실린 여러 행사는 같은 목록 원본을 각자의 목록 문서로 쓴다.
-- 체육시설 공지: robots.txt 기록(원본 없는 `unavailable` 포함)의 허용 판단은 `read_sports_batch`가 다시 내므로 D03은 그 함수가 돌려준 공지만 받는다.
-- 도서관 이용시간: 기준표 수집 하나는 원본 페이지(`page.html`) 하나뿐이고 게시물 번호가 없다. 그래서 `asset`은 `capture.json`의 `page` 값이며 다른 값은 거부한다.
+- 도서관 이용시간: 원본은 `page.html` 하나이고 게시물 번호가 없어 `asset`은 `capture.json`의 `page` 값만 받는다.
 - 중복: 이 수집들의 상세 주소는 번호로만 정해진다. 그래서 같은 등록 방식·같은 원문 주소의 문서는 기존 `collection-d03/*/source-import.json` 전체에서 한 문서 ID만 받고, 같은 문서 ID의 새 버전은 받는다. 기준표는 주소가 하나라 다시 수집한 표는 기존 문서 ID의 새 버전으로 준비한다. 도서관 행사 목록 문서는 여러 행사가 같은 주소를 쓰므로 대조하지 않고 짝인 상세 문서로 대조한다. 서로 다른 수집 종류에 같은 내용이 실린 경우는 대조하지 않는다.
-- Java 등록(`ReviewedImportReader`)은 `collection_method`를 100자 이하 글자로만 확인하므로 Java는 바꾸지 않았다.
-- 2026-11-29 실제 확인: 그날 받은 7개 묶음(`edu-courses-20261129-p1`·`libprog-20261129-p2`·`gosi-20261129`·`youth-20261129-p1`·`arthall-2026-11-20261129`·`sports-20261129`·`library-hours-20261129`)의 임시 사본에서 종류마다 파싱된 첫 원본 1건(도서관 행사는 상세·목록 2문서)을 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고, 같은 원본을 다른 문서 ID로 다시 준비하면 거부됐다. 체육시설 묶음의 robots 기록은 `unavailable`(HTTP 400)이었다. 임시 사본과 준비본은 삭제했다. 사람 검토 입력 작성과 MySQL 등록은 하지 않았다.
+- 2026-11-29 실제 확인: 그날 받은 7종 묶음의 임시 사본에서 종류마다 파싱된 첫 원본 1건(도서관 행사는 상세·목록 2문서)을 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고, 같은 원본을 다른 문서 ID로 다시 준비하면 거부됐다. 임시 사본과 준비본은 삭제했다. 사람 검토 입력 작성과 MySQL 등록은 하지 않았다.
 
 지자체복지서비스 API 수집은 `archive_kind=welfare`, `archive_name`에는 `welfare_batch --name` 값, `asset`에는 `WLF00000915` 같은 서비스 ID를 넣는다. 포털 원본은 선택할 수 없다. `official_url`은 복지로 공개 상세 화면 `https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=<servId>`이고, `collected_at`은 `null`로 둔다. `batch.json`의 상세 요청 주소(`items[].source_url`)는 키를 뺐지만 키 없이는 열리지 않아 사람이 검토할 원문 주소로 쓰지 않는다. 복지로 주소 형식은 위의 `WLF00000915` 조사에서 확인한 것이며, 응답의 `servDtlLink`는 `record.list`에 원문 그대로 남아 있어 대조할 수 있다. 명령은 상세 응답과 그 서비스가 실린 목록 페이지의 원본 해시를 확인하고, 두 원본에서 파싱 결과를 다시 만들어 보관본과 대조한다. 파서 버전이 다르면 다시 수집한다. 등록 방식은 `data-go-kr-welfare-api`이며 D03 원본은 상세 응답 XML이다.
 

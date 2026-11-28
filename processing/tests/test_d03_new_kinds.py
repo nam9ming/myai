@@ -195,7 +195,7 @@ class ReadmeLayoutTest(unittest.TestCase):
     def test_welfare_paragraph_is_not_folded_into_new_kinds_list(self):
         # 빈 줄이 없으면 CommonMark가 복지 안내를 바로 위 목록 항목의 이어지는 줄로 합친다.
         text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-        self.assertIn("실제 확인: 그날 받은 7개 묶음", text)
+        self.assertIn("실제 확인: 그날 받은 7종 묶음", text)
         self.assertRegex(text, r"\n- 2026-11-29 실제 확인: [^\n]*\n\n지자체복지서비스 API 수집은 ")
         self.assertNotIn("\n\n\n", text)
 
