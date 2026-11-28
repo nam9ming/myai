@@ -107,6 +107,11 @@ class PortalFormatTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "빈 페이지"):
             parse_page("culture", _page([], page=2, total=2), 2, 2)
 
+    def test_library_rows_may_omit_only_the_provider_name(self):
+        # 실제 도서관 2쪽의 5행은 insttNm 열이 없었다. CSV 열에는 쓰지 않는다.
+        row = {k: v for k, v in record("living").items() if k != "insttNm"}
+        self.assertEqual(parse_page("living", _page([row], size=1, total=1), 1, 1)[1], [row])
+
     def test_rejects_rows_other_than_observed_columns_and_string_values(self):
         culture = record("culture")
         missing = dict(culture)
@@ -114,6 +119,8 @@ class PortalFormatTest(unittest.TestCase):
         old_living = {key.upper(): "" for key in REAL_KEYS["living"]}
         for category, row, message in (
             ("culture", missing, "열 이름"),
+            ("culture", {k: v for k, v in culture.items() if k != "insttNm"}, "열 이름"),
+            ("living", {k: v for k, v in record("living").items() if k != "lbrryNm"}, "열 이름"),
             ("culture", {**culture, "extra": ""}, "열 이름"),
             ("culture", record("living"), "열 이름"),
             ("living", old_living, "열 이름"),

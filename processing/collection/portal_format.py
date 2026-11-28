@@ -41,6 +41,8 @@ _ITEM_KEYS = {
                          "lonCo", "lonDaycnt", "longitude", "noneBookCo", "pblictnCo", "phoneNumber", "plotAr",
                          "referenceDate", "seatCo")),
 }
+# 2026-11-29 도서관 전체 3635행 중 5행(2쪽)은 제공기관명 insttNm 열이 아예 없었다. CSV로 옮기지 않는 열이라 없어도 받는다.
+_OPTIONAL_KEYS = {"culture": frozenset(), "living": frozenset({"insttNm"})}
 _HEADER = {"resultCode": "00", "resultMsg": "NORMAL SERVICE."}
 _BODY_KEYS = {"items", "numOfRows", "pageNo", "totalCount"}
 
@@ -54,6 +56,7 @@ def _count(value: object) -> int:
 def parse_page(category: str, raw: bytes, page: int, page_size: int) -> tuple[int, list[dict]]:
     """2026-11-29 실제 응답과 같은 구조만 받는다. 확인하지 못한 구조는 추정하지 않고 거부한다."""
     keys = _ITEM_KEYS[_category(category)]
+    required = keys - _OPTIONAL_KEYS[category]
     if type(page) is not int or page < 1 or type(page_size) is not int or page_size < 1:
         raise ValueError("포털 API의 요청 페이지와 페이지당 건수는 양의 정수여야 합니다.")
     document = decode(raw, "input")
@@ -78,7 +81,7 @@ def parse_page(category: str, raw: bytes, page: int, page_size: int) -> tuple[in
     if len(rows) != expected:
         raise ValueError("포털 API 응답의 행 개수가 전체 건수로 계산한 페이지 건수와 다릅니다.")
     for row in rows:
-        if not isinstance(row, dict) or set(row) != keys:
+        if not isinstance(row, dict) or not required <= set(row) <= keys:
             raise ValueError("포털 API 응답 행의 열 이름이 2026-11-29 실제 응답과 다릅니다.")
         if not all(type(value) is str and "\x00" not in value for value in row.values()):
             raise ValueError("포털 API 응답 행에 문자열이 아니거나 NUL이 든 값이 있습니다.")
