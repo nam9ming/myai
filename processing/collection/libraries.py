@@ -156,7 +156,8 @@ _BOX = {'px': 0, 'pt': 0, 'em': 0, 'rem': 0, '%': 0}
 _STYLE_RULES = {
     **dict.fromkeys(('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-radius'),
                     lambda v: _dimensions(v, _BOX)),
-    **dict.fromkeys(('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'),
+    **dict.fromkeys(('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline',
+                     'margin-block'),
                     lambda v: _dimensions(v, _BOX, _INDENT, keywords=('auto',))),
     # 간격은 실제 값(글자 -1.4pt~0, 낱말 0px) 가까이만 받는다. 큰 음수는 글자를 한 자리에 겹친다.
     'letter-spacing': lambda v: v == 'normal' or _dimensions(v, _BOX, _SPACING, count=1, maximum=_SPACING_MAXIMUM),
@@ -179,6 +180,10 @@ _STYLE_RULES = {
     'overflow': lambda v: v in ('visible', 'auto', 'hidden'),
     '-webkit-text-stroke-width': lambda v: _dimensions(v, {'px': 0}, count=1, maximum={'px': 1}),
     **dict.fromkeys(('orphans', 'widows'), lambda v: v.isascii() and v.isdigit()),
+    # 2026-11-29 축제포털 실제 본문(200997·201208, 채팅 화면에서 붙인 서식)에 있던 값만 받는다. 줄바꿈 위치만 바꾼다.
+    'overflow-wrap': lambda v: v == 'break-word',
+    'text-wrap': lambda v: v == 'pretty',
+    'white-space-collapse': lambda v: v == 'collapse',
     # 글꼴 이름은 함수·이스케이프 없이 글자만 받는다.
     'font-family': lambda v: bool(re.fullmatch(r'[\w\s\'",.-]+', v)),
     # 아래 속성은 값이 낱말 하나일 때만 받는다. 낱말 값으로는 글자를 감추지 못한다.
