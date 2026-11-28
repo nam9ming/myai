@@ -32,6 +32,7 @@ class _ListingParser(PinnedHTMLParser):
                  list_form: tuple[str, str] | None = None, page_links: bool = False):
         super().__init__()
         self.page_links = page_links
+        self.attribute_page_links = 0
         # 읽는 중인 div.bod_page의 (현재 쪽 여부, 번호) 목록과 열린 span·a. 없으면 None이다.
         self.pager: list[tuple[bool, int]] | None = None
         self.pager_tag: tuple[str, list] | None = None
@@ -61,6 +62,8 @@ class _ListingParser(PinnedHTMLParser):
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
+        # 속성 값은 문자 참조를 푼 값이다. `&#103;oPage`처럼 원본 바이트로는 안 보이는 이동 링크도 센다.
+        self.attribute_page_links += sum((value or "").lower().count("gopage") for _, value in attrs)
         if self.pager is not None:
             self._start_pager_tag(tag, attrs)
             return
@@ -261,9 +264,9 @@ def _parse(raw: bytes, page: int, menu: str, label: str, *, detect_pins: bool,
     if not parser.form_closed or parser.ignored_depth or not parser.rows or parser.page_info is None:
         raise ValueError(invalid)
     current_page, total_pages = parser.page_info
-    # 영역 밖 쪽 링크·묶음 버튼·두 번째 영역을 놓치지 않도록, 원본의 goPage가 영역의 이동 링크 수와 같아야 받는다.
-    # shortcut: 문자 참조로 쓴 goPage(`&#103;oPage`)나 스크립트가 조립한 링크는 못 센다. 실제 원본에 나오면 속성 값 검사로 넓힌다.
-    if page_links and raw.lower().count(b"gopage") != total_pages - 1:
+    # 영역 밖 쪽 링크·묶음 버튼·두 번째 영역을 놓치지 않도록, 원본의 goPage와 문자 참조를 푼 속성 값의 goPage가 모두
+    # 영역의 이동 링크 수와 같아야 받는다. shortcut: 스크립트가 글자를 조립해 만든 링크는 못 센다.
+    if page_links and (raw.lower().count(b"gopage") != total_pages - 1 or parser.attribute_page_links != total_pages - 1):
         raise ValueError(invalid)
     if current_page != page or current_page > total_pages:
         raise ValueError(f"{label} 목록의 페이지 번호가 요청과 일치하지 않습니다.")

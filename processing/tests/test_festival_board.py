@@ -112,6 +112,9 @@ class FestivalListingTest(unittest.TestCase):
             "<!-- -- > " + _pager() + " -->",
             # 영역 밖 쪽 링크: 바로 뒤 링크, 영역 밖으로 옮겨진 묶음 버튼, 숨긴 영역 뒤 다른 class의 영역
             _pager() + _link(7),
+            # 문자 참조로 쓴 영역 밖 이동 링크도 브라우저에서는 7쪽 링크다.
+            _pager() + _link(7).replace("goPage", "&#103;oPage"),
+            _pager() + _link(7).replace("goPage", "&#x67;oPage"),
             _pager(total=10) + f'<div class="bod_btn">{group}</div>',
             '<div hidden>' + _pager() + '</div>' + _pager(total=7).replace("bod_page", "paging"),
         ):
