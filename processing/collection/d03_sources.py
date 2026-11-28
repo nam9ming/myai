@@ -9,7 +9,10 @@ from .capture import PORTAL_SECTION, capture_timestamp, open_archive, validate_n
 from .capture import read_capture_file as _read
 from .capture import read_receipt as _receipt
 from .media import read_media_assets
-from . import board_batch, road_batch, welfare_api, welfare_batch
+from . import (
+    arthall_batch, board_batch, edu_course_batch, gosi_batch, library_program_batch, reference_tables, road_batch,
+    sports_batch, welfare_api, welfare_batch, youth_batch,
+)
 from .libraries import board_parser_version, parse_board_notice
 from .official_web import BOARDS, DETAIL_MAX_BYTES, ROAD_STATES, board_detail_url, detail_url, road_detail_url
 from .odcloud import ODCLOUD_SECTION, read_odcloud_snapshot
@@ -226,17 +229,79 @@ def _welfare_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict
         return assets
 
 
+def _arthall(private_root: Path, name: str, _keys: set[str]) -> dict[str, dict]:
+    receipt, records = arthall_batch.read_arthall_batch(private_root, name)
+    # 읽기 함수가 파싱된 공연의 파일 이름·원문 주소·해시·수신 시각을 이미 대조했다.
+    rows = {row["web_id"]: row for row in receipt["items"]}
+    return {key: {"raw_asset_path": (Path(arthall_batch.ARTHALL_SECTION) / name / rows[key]["file"]).as_posix(),
+                  "raw_sha256": rows[key]["sha256"], "official_url": rows[key]["source_url"],
+                  "collected_at": rows[key]["fetched_at"]} for key in records}
+
+
+def _library_programs(private_root: Path, name: str, keys: set[str]) -> dict[str, dict]:
+    """접수현황 문구는 목록에만 있어 행사마다 상세(`<번호>`)와 목록(`listing-<번호>`)을 함께 등록하게 한다."""
+    ids = {key.removeprefix("listing-") for key in keys}
+    if keys != ids | {f"listing-{key}" for key in ids}:
+        raise ValueError("도서관 행사는 상세와 그 접수현황 목록 원본(listing-<번호>)을 함께 선택해 주세요.")
+    found = {}
+    for key, asset in library_program_batch.read_program_assets(private_root, name, ids).items():
+        found[key] = asset
+        found[f"listing-{key}"] = {"raw_asset_path": asset["listing_raw_asset_path"],
+                                   "raw_sha256": asset["listing_raw_sha256"], "official_url": asset["listing_url"],
+                                   "collected_at": asset["listing_collected_at"], "collection_method": LISTING_METHOD}
+    return found
+
+
+def _reference_page(private_root: Path, name: str, _keys: set[str]) -> dict[str, dict]:
+    """기준표 수집 하나는 페이지 하나라 원본 키는 수집 기록의 기준표 이름(`library-hours`)이다."""
+    section = reference_tables.REFERENCE_SECTION
+    _, receipt = reference_tables.read_reference_capture(private_root / section, name)
+    return {receipt["page"]: {"raw_asset_path": (Path(section) / name / "page.html").as_posix(),
+                              "raw_sha256": receipt["raw"]["sha256"], "official_url": receipt["source_url"],
+                              "collected_at": receipt["fetched_at"]}}
+
+
+LISTING_METHOD = "official-web-library-program-listing"
+# 수집기의 읽기 함수가 원본 해시와 현재 파서 결과를 먼저 대조한다. 함수가 돌려준 기록의 원본·주소·수신 시각만 쓴다.
+_READ_ARCHIVES = {
+    "course": ("official-web-edu-course", edu_course_batch.read_course_batch),
+    "program": (library_program_batch.COLLECTION_METHOD, _library_programs),
+    "gosi": ("official-web-gosi", lambda root, name, _keys: gosi_batch.read_gosi_batch(root, name)),
+    "youth": ("official-web-youth-policy", lambda root, name, _keys: youth_batch.read_youth_batch(root, name)),
+    "arthall": ("official-web-arthall", _arthall),
+    # robots.txt 기록(unavailable 포함)의 허용 판단은 read_sports_batch가 다시 낸다.
+    "sports": ("official-web-sports-notice", lambda root, name, _keys: sports_batch.read_sports_batch(root, name)),
+    "reference": ("official-web-reference-table", _reference_page),
+}
+ITEM_METHODS = frozenset(method for method, _ in _READ_ARCHIVES.values())
+
+
+def _read_assets(private_root: Path, kind: str, name: str, asset_keys: set[str]) -> dict[str, dict]:
+    if (not isinstance(asset_keys, set) or not asset_keys or "portal" in asset_keys
+            or not all(isinstance(key, str) for key in asset_keys)):
+        raise ValueError("선택한 수집 원본 키가 유효하지 않습니다.")
+    method, read = _READ_ARCHIVES[kind]
+    found = read(private_root, name, asset_keys)
+    if not asset_keys <= found.keys():
+        raise ValueError("선택한 원본은 파싱이 완료된 수집 기록에 있어야 합니다.")
+    return {key: {field: found[key][field] for field in ("raw_asset_path", "raw_sha256", "official_url", "collected_at")}
+            | {"collection_method": found[key].get("collection_method", method)} for key in sorted(asset_keys)}
+
+
 def capture_assets(private_root: Path, archive_kind: str, archive_name: str,
                    asset_keys: set[str]) -> dict[str, dict]:
     """정해진 수집 경로 안의 원본만 읽으며 파일이나 기록을 바꾸지 않는다."""
     if not isinstance(archive_kind, str) or (archive_kind not in _ARCHIVES and archive_kind not in _WEB_ARCHIVES
-                                             and archive_kind not in _API_ARCHIVES and archive_kind not in ("media", "welfare")):
+                                             and archive_kind not in _API_ARCHIVES and archive_kind not in _READ_ARCHIVES
+                                             and archive_kind not in ("media", "welfare")):
         raise ValueError("지원하지 않는 수집 기록 종류입니다.")
     if not isinstance(archive_name, str):
         raise ValueError("수집 이름이 유효하지 않습니다.")
     validate_name(archive_name)
     if archive_kind == "welfare":
         return _welfare_assets(private_root, archive_name, asset_keys)
+    if archive_kind in _READ_ARCHIVES:
+        return _read_assets(private_root, archive_kind, archive_name, asset_keys)
     if not isinstance(asset_keys, set) or not asset_keys or any(
         key != "portal" and not _web_id(key) for key in asset_keys
     ):
