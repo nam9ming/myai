@@ -144,7 +144,8 @@ python3.13 -B -m processing.collection.batch culture \
 - `items`는 `{"item": [행 500개]}`이다. 행 값은 모두 문자열이고 빈 값은 `""`이며 `null`·숫자는 없었다.
 - 문화축제 행 열 18개는 문서와 같다: 기존 비교 열 11개(`fstvlNm`·`opar`·`fstvlStartDate`·`fstvlEndDate`·`fstvlCo`·`auspcInsttNm`·`homepageUrl`·`rdnmadr`·`lnmadr`·`latitude`·`longitude`)와 `mnnstNm`·`suprtInsttNm`·`phoneNumber`·`relateInfo`·`referenceDate`·`insttCode`·`insttNm`.
 - 도서관 행 열 28개는 camelCase다. 비교 열 13개는 `lbrryNm`·`ctprvnNm`·`signguNm`·`closeDay`·`weekdayOperOpenHhmm`·`weekdayOperColseHhmm`·`satOperOperOpenHhmm`·`satOperCloseHhmm`·`holidayOperOpenHhmm`·`holidayCloseOpenHhmm`·`rdnmadr`·`operInstitutionNm`·`homepageUrl`이고, 그 밖에 `lbrrySe`·`seatCo`·`bookCo`·`pblictnCo`·`noneBookCo`·`lonCo`·`lonDaycnt`·`phoneNumber`·`plotAr`·`buldAr`·`latitude`·`longitude`·`referenceDate`·`insttCode`·`insttNm`이 있다. 안성시 판단은 그대로 `ctprvnNm`(시도명)이 `경기도`이고 `signguNm`(시군구명)이 `안성시`인 행이다.
-- 같은 1페이지를 다시 파싱하면 문화축제는 500행 중 안성시 1행(`안성맞춤 남사당 바우덕이축제`), 도서관은 500행 중 0행이다. 나머지 페이지는 아직 받지 않았다.
+- 도서관 전체 8쪽(3635행)을 받아 보니 2쪽의 5행은 제공기관명 `insttNm` 열이 아예 없었다. 비교 CSV에 옮기지 않는 열이라 도서관 행에서만 이 열이 없어도 받고, 다른 열이 빠지거나 더해지면 계속 거부한다. 전체 8쪽의 안성 행은 17곳이었다(2026-11-29).
+- 같은 1페이지를 다시 파싱하면 문화축제는 500행 중 안성시 1행(`안성맞춤 남사당 바우덕이축제`), 도서관은 500행 중 0행이다. 같은 날 문화축제 전체 3쪽(1372행)과 도서관 전체 8쪽(3635행)도 받아 모두 파싱했다.
 
 이 밖의 구조는 추정하지 않고 거부한다. 최상위·`header`·`body`·`items`에 키가 더 있거나 빠진 경우, 행 열 이름이 위 목록과 하나라도 다른 경우, 행 값이 문자열이 아니거나 NUL을 담은 경우가 그렇다. 빈 페이지와 1행 페이지는 실제로 보지 못했다. XML을 JSON으로 바꾸는 API는 0행을 `""`로, 1행을 목록 없는 객체로 보내는 경우가 있다고 알려져 있으나 이 API에서는 확인하지 않았다. 그래서 전체 0건이나 마지막 페이지 뒤처럼 기대 행이 0인 페이지는 `items` 모양과 관계없이 실패로 남긴다. `items.item`이 목록이 아닌 페이지(단일 객체 포함)도 실패다. 지금 전체 건수로는 마지막 페이지가 372행·135행이라 두 경우 모두 나오지 않는다. 전체 건수가 바뀌어 마지막 페이지가 1행이 되고 이 실패가 나오면, 원본을 보고 형식을 확인한 뒤 코드·시험·이 문서를 함께 고친다. 2페이지 이후에서 다른 열이나 `null`이 나와도 같은 방식으로 처리한다.
 
