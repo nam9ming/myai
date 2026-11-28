@@ -22,6 +22,10 @@ _ROBOTS_LINE = re.compile(r"([A-Za-z-]+)[ \t]*:((?:[ \t]|\S)*)")
 # 판별은 파서보다 넓게 본다. 주석 밖 어디든 키와 `:`가 있으면 원문으로 보고 엄격한 파서가 판단하게 한다. 잘못 보더라도
 # 규칙을 지키는 쪽(멈춤)으로만 틀린다. 키 앞 문자를 정규식으로 맞추지 않아 긴 공백 줄에서도 선형 시간이다(ReDoS 방지).
 _RECORD_KEY = re.compile(r"(?:user-agent|allow|disallow|crawl-delay)\s*:", re.I)
+# Google 공개 파서가 받아 적용하는 키 앞부분(오타 포함). 이 꼴이 하나라도 보이면 원문으로 보고 엄격한 파서가 멈추게 한다.
+_LENIENT_KEYS = ("user-agent", "useragent", "user agent", "allow", "disallow", "dissallow", "dissalow", "disalow",
+                 "diasllow", "disallaw", "crawl-delay")
+_ZERO_WIDTH = re.compile("[\u00ad\u200b-\u200f\u2060\ufeff]")
 # 다섯 자리를 넘으면 sleep 한도를 넘을 수 있다.
 _CRAWL_DELAY = re.compile(r"[0-9]{1,5}(?:\.[0-9]+)?")
 # official_web._fetch가 연결이 끊기거나 시간이 지나 원문을 받지 못했을 때 내는 문구의 뒷부분이다(앞은 출처 이름).
@@ -34,6 +38,21 @@ def _lines(text: str) -> list[str]:
     return [line.split("#", 1)[0].strip(" \t") for line in re.split(r"\r\n?|\n", text)]
 
 
+def _record_line(line: str) -> bool:
+    """키 뒤 콜론, 또는 Google처럼 콜론 없이 낱말 두 개(`Disallow /`)·전각 콜론·제로폭 문자·키 뒤 글자를 넓게 본다."""
+    line = _ZERO_WIDTH.sub("", line).replace("\uff1a", ":")
+    if _RECORD_KEY.search(line):
+        return True
+    if ":" in line:
+        key = line.split(":", 1)[0]
+    else:
+        words = line.split()
+        if len(words) != 2:
+            return False
+        key = words[0]
+    return key.strip().lower().startswith(_LENIENT_KEYS)
+
+
 def robots_text(raw: bytes) -> bool:
     """robots 기록 줄(user-agent·allow·disallow·crawl-delay)이 하나라도 있으면 원문이다.
 
@@ -42,9 +61,12 @@ def robots_text(raw: bytes) -> bool:
     """
     # UTF-8로 읽히지 않는 바이트(CP949 주석 등)가 있어도 함께 적힌 규칙을 버리지 않는다. 대체 문자로 읽어 기록 줄을 찾고,
     # 원문이면 엄격한 UTF-8 해석이 멈춘다.
-    text = raw.decode("utf-8-sig", errors="replace")
+    # UTF-16·UTF-32처럼 글자 사이에 NUL이 낀 본문과 헤더 없이 온 gzip 본문도 원문일 수 있어 원문으로 보고 멈춘다.
+    if raw[:2] == b"\x1f\x8b":
+        return True
+    text = raw.replace(b"\x00", b"").decode("utf-8-sig", errors="replace")
     # 줄 전체가 규칙 꼴이 아니어도 키가 맞으면 원문으로 보고 엄격한 파서에 맡긴다.
-    return any(_RECORD_KEY.search(line) for line in _lines(text))
+    return any(_record_line(line) for line in _lines(text))
 
 
 def robots_rules(raw: bytes) -> dict:
@@ -55,6 +77,7 @@ def robots_rules(raw: bytes) -> dict:
         raise ValueError("robots.txt를 UTF-8로 읽을 수 없습니다.") from None
     lines = _lines(text)
     groups: list[tuple[set[str], list[tuple[str, str]]]] = []
+    ruled = False  # 마지막 그룹에 Allow·Disallow가 있는지. 줄마다 앞 규칙을 다시 훑지 않는다(이차 시간 방지).
     for line in filter(None, lines):
         match = _ROBOTS_LINE.fullmatch(line)
         if match is None:
@@ -66,11 +89,13 @@ def robots_rules(raw: bytes) -> dict:
             if token in ("*", _PRODUCT) and value.split("/", 1)[0].strip().lower() != token:
                 raise ValueError("robots.txt의 User-agent 값을 확정할 수 없습니다.")
             # Allow·Disallow 뒤에 나온 user-agent 줄만 새 그룹을 연다. Crawl-delay는 RFC 9309의 규칙이 아니다.
-            if not groups or any(k != "crawl-delay" for k, _ in groups[-1][1]):
+            if not groups or ruled:
                 groups.append((set(), []))
+                ruled = False
             groups[-1][0].add(value.split("/", 1)[0].strip().lower())
         elif key in ("allow", "disallow", "crawl-delay") and groups:
             groups[-1][1].append((key, value))
+            ruled = ruled or key != "crawl-delay"
         elif groups and re.match(r"allow|dis|diasl", key):
             # 오타(`Disalow` 등)를 건너뛰면 막힌 주소를 허용한다.
             raise ValueError("robots.txt에 확정할 수 없는 Allow·Disallow 줄이 있습니다.")

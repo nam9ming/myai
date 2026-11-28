@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import os
 from pathlib import Path
@@ -99,6 +100,29 @@ class RobotsPolicyTest(unittest.TestCase):
                 self.assertEqual((set(entry), entry["status"], rules), (RAW_KEYS, "not_robots", NO_RULES))
                 self.assertEqual(((path / "robots.txt").read_bytes(), entry["sha256"]), (body, hashlib.sha256(body).hexdigest()))
                 self.assertFalse(robots_text(body))
+
+    def test_malformed_rule_bodies_stop_instead_of_proceeding(self):
+        # 규칙 줄이 모두 흔치 않은 꼴이어도 원문으로 보고 멈춘다(Disallow를 버리고 진행하지 않는다).
+        rules = "User-agent: *\nDisallow: /\n"
+        for body in (rules.encode("utf-16"), rules.encode("utf-16-be"), rules.encode("utf-32"),
+                     b"User-agent *\nDisallow /\n", b"User-agent\t*\nDisallow\t/\n",
+                     b"User agent: *\nDisalow: /\n", b"Useragent: *\nDiasllow: /\n",
+                     b"User-agents: *\nDisallowed: /\n", "User-agent\u200b: *\nDisallow\u2060: /\n".encode(),
+                     "User-agent\uff1a *\nDisallow\uff1a /\n".encode(), gzip.compress(rules.encode())):
+            with self.subTest(body=body[:40]):
+                self.assertTrue(robots_text(body))
+                entry, rules_found, _, _ = self.run_policy(lambda: body)
+                self.assertEqual((entry["status"], rules_found), ("parse_failed", None))
+        # 규칙 꼴이 아닌 안내 글은 그대로 진행한다.
+        for body in (b"Allowed hosts only. Contact admin\n", b"Access Denied\n"):
+            with self.subTest(body=body):
+                self.assertFalse(robots_text(body))
+
+    def test_many_user_agent_lines_are_grouped_in_linear_time(self):
+        body = (b"User-agent: a\n" + b"Crawl-delay: 1\nUser-agent: b\n" * 18000 + b"Disallow: /\n")
+        started = time.perf_counter()
+        robots_rules(body)
+        self.assertLess(time.perf_counter() - started, 2)
 
     def test_real_robots_text_is_applied_and_fails_closed(self):
         for body, status in ((b"User-agent: *\nCrawl-delay: 3\nDisallow: /admin/\n", "allowed"),
