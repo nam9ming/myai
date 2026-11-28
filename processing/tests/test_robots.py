@@ -93,7 +93,6 @@ class RobotsPolicyTest(unittest.TestCase):
 
     def test_bodies_that_are_not_robots_text_proceed_without_rules(self):
         for body in (BLOCKED, "규칙".encode("cp949") + b"\nUser-agent: *\nDisallow: /\n",
-                     "\ufeff \n\t<p>User-agent: *\nDisallow: /".encode(),
                      b"Error: Request Blocked\n", b"", b"# comment only\n"):
             with self.subTest(body=body), served(200, body):
                 entry, rules, _, path = self.run_policy(real_fetch)
@@ -126,6 +125,10 @@ class RobotsPolicyTest(unittest.TestCase):
                             # 규칙 줄과 HTML 줄이 섞이면 원문으로 보고 멈춘다.
                             (b"User-agent: *\nDisallow: /\n<Html>", unruled),
                             (b"# x\n<!doctype html>\nDisallow: /\n", unruled),
+                            # `<`로 시작해도 뒤에 기록 줄이 있으면 원문으로 보고 멈춘다.
+                            (b"<!-- x -->\nUser-agent: *\nDisallow: /\n", unruled),
+                            ("\ufeff \n\t<p>User-agent: *\nDisallow: /".encode(), unruled),
+                            (b"<html><body>\nUser-agent: *\nDisallow: /\n</body></html>", unruled),
                             (b"User-agent: *\nCrawl-delay: soon\n",
                              "robots.txt의 Crawl-delay를 읽을 수 없어 요청 간격을 확정할 수 없습니다.")):
             with self.subTest(body=body):
