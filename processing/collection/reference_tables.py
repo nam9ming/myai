@@ -9,8 +9,12 @@ from pathlib import Path
 import re
 import stat
 import sys
+from time import sleep
+from urllib.parse import urlencode
 
+from . import robots
 from .__main__ import decode_input
+from .batch import LIST_MAX_BYTES, save_web
 from .capture import (
     CAPTURE_ROOT, bundle_directory, capture_timestamp, open_archive, read_capture_file, read_receipt,
     validate_name, write_new, write_receipt,
@@ -24,7 +28,8 @@ REFERENCE_ROOT = CAPTURE_ROOT.with_name(REFERENCE_SECTION)
 SCHEMA = "citizen-reference-table-capture-v1"
 RECORD_SCHEMA = "citizen-reference-table-v1"
 PARSER_VERSION = "library-hours-parser-v2"
-PAGES = ("library-hours",)
+GARBAGE = "garbage-schedule"
+PAGES = ("library-hours", GARBAGE)
 _PATH = "/library/contents.do?mId=0501040000"
 SOURCE_URL = OFFICIAL_ORIGIN + _PATH
 _LABEL = "도서관 이용시간"
@@ -32,9 +37,16 @@ _TITLE = "이용시간 및 정기휴관일"
 _INVALID = "도서관 이용시간 페이지 HTML 구조가 올바르지 않습니다"
 _INVALID_ARCHIVE = "완료된 도서관 이용시간 수집 기록을 확인할 수 없습니다."
 
-# 생활쓰레기 구역별 수거요일(안성시시설관리공단) 목록 한 쪽. 2쪽부터는 목록 폼(`form#list`)처럼 `page`만 POST한다.
+# 생활쓰레기 구역별 수거요일(안성시시설관리공단). 1쪽은 메뉴 주소 GET, 2쪽부터는 목록 폼(`form#list`)처럼 `page`만 POST한다.
+_ASIMC = "www.asimc.or.kr"
 _GARBAGE_PATH = "/portal/garbageSchedule/list.do?mid=0103110700"
+GARBAGE_URL = f"https://{_ASIMC}{_GARBAGE_PATH}"
+GARBAGE_PARSER_VERSION = "garbage-schedule-parser-v1"
+GARBAGE_MAX_PAGES = 40  # 2026-11-29 전체 28쪽
+_GARBAGE_LABEL = "생활쓰레기 수거요일"
+_GARBAGE_ROBOTS = {"url": f"https://{_ASIMC}/robots.txt", "source": "안성시시설관리공단 robots.txt", "check_url": GARBAGE_URL}
 _GARBAGE_TITLE = "구역별 | 생활쓰레기일정표 | 환경시설 | 시설안내 | 안성 시설관리공단 홈페이지"
+_GARBAGE_MISMATCH = "생활쓰레기 수거요일 수집 기록이 원본과 다릅니다."
 # 머리글 글자 → 기록 키. 머리글이 이 순서와 글자 그대로가 아니면 형식 변경으로 거부한다.
 _COLUMNS = {"번호": "number", "읍면동": "dong", "구주소": "old_address", "소각용": "incinerable", "음식물": "food",
             "재활용": "recyclable", "매립용": "landfill", "대형폐기물": "bulky"}
@@ -483,11 +495,129 @@ def fetch_page() -> bytes:
     return _fetch("GET", _PATH, None, DETAIL_MAX_BYTES, source=_LABEL)
 
 
+def fetch_garbage_robots() -> bytes:
+    return _fetch("GET", "/robots.txt", None, robots.MAX_BYTES, host=_ASIMC, source=_GARBAGE_ROBOTS["source"])
+
+
+def fetch_garbage_page(page: int) -> bytes:
+    # 쪽 이동 함수(goPage)는 받지 않은 외부 스크립트에 있다. 폼의 숨은 `page`만 보내고 받은 쪽 표시로 확인한다.
+    body = None if page == 1 else urlencode({"page": page}).encode()
+    return _fetch("GET" if body is None else "POST", _GARBAGE_PATH, body, LIST_MAX_BYTES, host=_ASIMC,
+                  source=_GARBAGE_LABEL)
+
+
+def _walk_garbage(get_page, max_pages: int) -> tuple[list[dict], dict | None, str]:
+    """`get_page(쪽)`의 (가져온 기록, 원본 또는 None)으로 쪽 상태·멈출 곳·기록을 낸다. 수집과 재검증이 같은 규칙을 쓴다."""
+    pages, parsed = [], []
+    for number in range(1, max_pages + 1):
+        fetched, raw = get_page(number)
+        entry = {"page": number, "method": "GET" if number == 1 else "POST", "source_url": GARBAGE_URL, **fetched}
+        pages.append(entry)
+        if raw is None:
+            entry["status"] = "fetch_failed"
+            break
+        try:
+            text = decode_input(raw, f"{_GARBAGE_LABEL} 원본")[0]
+            parsed.append(parse_garbage_page(text, number, parsed[-1] if parsed else None))
+        except ValueError as error:
+            entry.update(status="parse_failed", error=str(error))
+            break
+        entry["status"] = "parsed"
+        if number == parsed[-1]["total_pages"]:
+            break
+    if pages[-1]["status"] != "parsed":
+        return pages, None, "failed"
+    first = parsed[0]
+    record = {"source_url": GARBAGE_URL, "registered": first["registered"], "notice": first["notice"],
+              "total_pages": first["total_pages"], "columns": list(_COLUMNS),
+              "rows": [row for result in parsed for row in result["rows"]]}
+    return pages, record, "complete" if len(parsed) == first["total_pages"] else "page_limit"
+
+
+def _capture_garbage(name: str, root: Path, max_pages: int) -> dict:
+    """robots.txt를 먼저 받아 기록하고, 따를 규칙이 있으면 1쪽부터 마지막 쪽 또는 `max_pages`까지 받는다."""
+    with bundle_directory(root, name) as directory:
+        robots_entry, rules = robots.fetch_rules(directory, fetch_garbage_robots, **_GARBAGE_ROBOTS)
+
+        def get_page(number):
+            sleep(max(1.5, rules["delay"]))  # robots.txt Crawl-delay가 더 길면 그 간격을 쓴다.
+            try:
+                raw = fetch_garbage_page(number)
+            except ValueError as error:
+                return {"error": str(error)}, None
+            return save_web(directory, f"list-{number}.html", raw), raw
+
+        pages, record, status = ([], None, "robots_not_allowed") if rules is None else _walk_garbage(get_page, max_pages)
+        if record is not None:
+            write_receipt(directory, "parsed.json", {"schema_version": RECORD_SCHEMA,
+                                                     "parser_version": GARBAGE_PARSER_VERSION, "record": record})
+        summary = {"capture_id": name, "status": status, "page_count": len(pages),
+                   "rows": None if record is None else len(record["rows"])}
+        write_receipt(directory, "capture.json", {
+            **summary, "schema_version": SCHEMA, "page": GARBAGE, "source_url": GARBAGE_URL, "max_pages": max_pages,
+            "parser_version": GARBAGE_PARSER_VERSION, "robots": robots_entry, "pages": pages,
+            "parsed_file": None if record is None else "parsed.json",
+            "content_sha256": None if record is None else content_sha256(record),
+        })
+    return summary
+
+
+def _canonical(value) -> str:
+    """값의 형까지 같은지 비교할 JSON 정규 문자열. 파이썬 `==`는 True == 1, Decimal("27.0") == 27을 같다고 본다."""
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except TypeError:  # 기록을 읽을 때만 생기는 소수(Decimal)는 다시 낸 값에 없으므로 기록이 바뀐 것이다.
+        raise ValueError(_GARBAGE_MISMATCH) from None
+
+
+def _read_garbage(directory: int, receipt: dict, name: str) -> dict | None:
+    """robots 기록과 모든 쪽 원본에서 상태·멈춘 곳·파싱 결과를 다시 내 기록과 대조한다."""
+    stored, limit = receipt.get("pages"), receipt.get("max_pages")
+    if (set(receipt) != {"capture_id", "status", "page_count", "rows", "schema_version", "page", "source_url",
+                         "max_pages", "parser_version", "robots", "pages", "parsed_file", "content_sha256"}
+            or receipt["schema_version"] != SCHEMA or receipt["capture_id"] != name
+            or receipt["source_url"] != GARBAGE_URL or not isinstance(stored, list)
+            or type(limit) is not int or not 1 <= limit <= GARBAGE_MAX_PAGES):
+        raise ValueError("생활쓰레기 수거요일 수집 기록의 규격·이름이 맞지 않습니다.")
+    if receipt["parser_version"] != GARBAGE_PARSER_VERSION:
+        raise ValueError("현재 파서와 다른 버전으로 만든 생활쓰레기 수거요일 기록입니다. 다시 수집해 주세요.")
+    rules = robots.verify_rules(directory, receipt["robots"], **_GARBAGE_ROBOTS)
+
+    def get_page(number):
+        row = stored[number - 1] if number <= len(stored) else None
+        if not isinstance(row, dict):
+            raise ValueError(_GARBAGE_MISMATCH)
+        if "file" not in row:
+            if not isinstance(row.get("error"), str) or not row["error"]:
+                raise ValueError(_GARBAGE_MISMATCH)
+            return {"error": row["error"]}, None
+        if row["file"] != f"list-{number}.html":
+            raise ValueError(_GARBAGE_MISMATCH)
+        capture_timestamp(row.get("fetched_at"))
+        raw = read_capture_file(directory, row["file"], LIST_MAX_BYTES)
+        if row.get("sha256") != hashlib.sha256(raw).hexdigest():
+            raise ValueError("생활쓰레기 수거요일 원본 해시가 수집 기록과 다릅니다.")
+        return {"file": row["file"], "sha256": row["sha256"], "fetched_at": row["fetched_at"]}, raw
+
+    pages, record, status = ([], None, "robots_not_allowed") if rules is None else _walk_garbage(get_page, limit)
+    parsed = None if record is None else {"schema_version": RECORD_SCHEMA, "parser_version": GARBAGE_PARSER_VERSION,
+                                          "record": record}
+    summary = [status, len(pages), None if record is None else len(record["rows"]), parsed and "parsed.json"]
+    stored_summary = [receipt[key] for key in ("status", "page_count", "rows", "parsed_file")]
+    if (_canonical(pages) != _canonical(stored) or _canonical(summary) != _canonical(stored_summary)
+            or receipt["content_sha256"] != (record and content_sha256(record))
+            or (parsed is not None and _canonical(read_receipt(directory, "parsed.json")) != _canonical(parsed))):
+        raise ValueError(_GARBAGE_MISMATCH)
+    return record
+
+
 def read_reference_capture(root: Path, name: str) -> tuple[dict, dict]:
     """보관 원본을 다시 파싱해 해시·파싱 결과·수집 기록과 대조한다. `root`는 수집 구역 디렉터리다."""
     validate_name(name)
     with open_archive(root.parent, Path(root.name) / name) as directory:
         receipt = read_receipt(directory, "capture.json")
+        if receipt.get("page") == GARBAGE:
+            return _read_garbage(directory, receipt, name), receipt
         if (receipt.get("schema_version") != SCHEMA or receipt.get("capture_id") != name
                 or receipt.get("page") != PAGES[0] or receipt.get("source_url") != SOURCE_URL
                 or receipt.get("status") != "parsed" or not isinstance(receipt.get("raw"), dict)
@@ -508,16 +638,28 @@ def read_reference_capture(root: Path, name: str) -> tuple[dict, dict]:
     return record, receipt
 
 
-def capture_reference(page: str, name: str, root: Path, *, previous: str | None = None) -> dict:
-    """원본·파싱 결과·`capture.json`을 남기고, 이전 수집이 있으면 원본·표 내용 해시 변화를 기록한다."""
+def capture_reference(page: str, name: str, root: Path, *, previous: str | None = None,
+                      max_pages: int | None = None) -> dict:
+    """원본·파싱 결과·`capture.json`을 남기고, 이전 수집이 있으면 원본·표 내용 해시 변화를 기록한다.
+
+    `max_pages`(1~40, 기본 40)와 수거요일의 쪽 묶음은 `garbage-schedule`에만 쓴다. 수거요일은 `previous` 비교를 하지 않는다.
+    """
     validate_name(name)
     if page not in PAGES:
         raise ValueError("지원하지 않는 기준표입니다.")
+    if page == GARBAGE:
+        max_pages = GARBAGE_MAX_PAGES if max_pages is None else max_pages
+        if previous is not None or type(max_pages) is not int or not 1 <= max_pages <= GARBAGE_MAX_PAGES:
+            raise ValueError("생활쓰레기 수거요일은 이전 수집 비교 없이 1~40쪽 한도로만 받습니다.")
+    elif max_pages is not None:
+        raise ValueError("쪽 한도는 생활쓰레기 수거요일에만 씁니다.")
     earlier = None
     if previous is not None:
         if previous == name:
             raise ValueError("비교할 이전 수집은 이번 수집과 이름이 달라야 합니다.")
         _, earlier = read_reference_capture(root, previous)
+        if earlier.get("page") != page:
+            raise ValueError("이전 수집이 다른 기준표입니다.")
     # 받은 원본을 버리지 않도록 저장할 수 없는 경우는 요청 전에 거부한다. 묶음은 요청이 성공한 뒤에 만든다.
     if root.resolve() != root:
         raise ValueError("수집 디렉터리에 심볼릭 링크를 사용할 수 없습니다.")
@@ -531,6 +673,8 @@ def capture_reference(page: str, name: str, root: Path, *, previous: str | None 
         raise ValueError("수집 디렉터리는 실행 사용자만 접근하고 쓸 수 있어야 합니다.")
     if (root / name).exists() or (root / name).is_symlink():
         raise ValueError("이미 사용 중인 수집 이름입니다.")
+    if page == GARBAGE:
+        return _capture_garbage(name, root, max_pages)
     raw = fetch_page()
     fetched_at = datetime.now(UTC).isoformat()
     digest = hashlib.sha256(raw).hexdigest()
@@ -567,9 +711,23 @@ def main() -> int:
     parser.add_argument("page", choices=PAGES)
     parser.add_argument("--name", required=True)
     parser.add_argument("--previous")
+    parser.add_argument("--max-pages", type=int, help="garbage-schedule이 받을 최대 쪽 수(1~40, 기본 40).")
+    parser.add_argument("--verify", action="store_true", help="새로 요청하지 않고 보관한 수집을 다시 대조한다.")
     args = parser.parse_args()
+    if args.verify:
+        try:
+            record, receipt = read_reference_capture(REFERENCE_ROOT, args.name)
+            if receipt["page"] != args.page or args.previous is not None or args.max_pages is not None:
+                raise ValueError("재검증은 수집한 기준표 키와 이름만 받습니다.")
+        except ValueError as error:
+            print(f"기준표 재검증 실패: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps({"capture_id": args.name, "status": receipt["status"], "verified": True,
+                          "rows": len(record["rows"]) if record and "rows" in record else None}, ensure_ascii=False))
+        return 0
     try:
-        summary = capture_reference(args.page, args.name, REFERENCE_ROOT, previous=args.previous)
+        summary = capture_reference(args.page, args.name, REFERENCE_ROOT, previous=args.previous,
+                                    max_pages=args.max_pages)
     except ValueError as error:
         print(f"기준표 수집 실패: {error}", file=sys.stderr)
         return 1
@@ -577,7 +735,7 @@ def main() -> int:
         print("기준표 원본 또는 완료 기록을 저장할 수 없습니다.", file=sys.stderr)
         return 1
     print(json.dumps(summary, ensure_ascii=False))
-    return 0 if summary["status"] == "parsed" else 2
+    return 0 if summary["status"] in ("parsed", "complete") else 2
 
 
 if __name__ == "__main__":

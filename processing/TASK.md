@@ -45,6 +45,7 @@ Java의 `citizen-human-handoff-import-v1` 요청은 전체 이미지·등록 출
 | 지원·혜택 | 지자체복지서비스 OpenAPI(안성시 목록·상세) | `welfare_batch` | `welfare` | 키 없이 합성 XML만 시험(PR #77·#83) |
 | 지원·혜택 | 안성청년포털 청년정책 목록·상세 | `youth_batch capture`, `youth_batch verify` | 없음(후속) | 2026-11-28 1·12페이지 18건 파싱·verify(v1), v3는 따로 받은 5쪽 포함 23쪽 재파싱 |
 | 공사·교통 | 경기도교통정보센터 돌발정보 API | `gits_incidents` | 연결 후속 | 키 없이 합성 XML만 시험 |
+| 생활정보 | 도서관 이용시간·정기휴관일, 안성시시설관리공단 생활쓰레기 구역별 수거요일 | `reference_tables library-hours`, `reference_tables garbage-schedule` (`--verify`) | 없음(후속) | 2026-11-28 도서관 표 2개 파싱. 2026-11-29 수거요일 robots.txt가 점검 안내 HTML이라 사용자 결정대로 `not_robots`로 진행, 1~27쪽 540행 파싱·3.13/3.14 verify(요청 한도로 28쪽 9행 미수집) |
 
 - 모든 명령은 원본 바이트·SHA-256·수신 시각을 Git 제외 `data/private/`에 비공개 권한으로 보관하고, 파싱 실패도 원본과 사유를 남깁니다. 인자 오류는 종료 1, 부분 결과는 종료 2입니다(PR #73).
 - D03 준비는 원본 해시·파싱 결과·게시판별 파서 버전을 다시 대조하고 `use_review=pending`·`check_result=unchecked`로 만듭니다. 제목·본문은 사람이 원문을 검토해 넣으며 도구가 사실을 확정하지 않습니다.
