@@ -317,7 +317,8 @@ _CLIP_BASE = 500
 _UA_INDENT = {'blockquote': 80, 'figure': 80, 'ul': 40, 'ol': 40, 'menu': 40, 'dir': 40, 'dd': 40}
 _CLIP_MINIMUM = 50
 _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
-               'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False}
+               'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False, 'opacity': 1.0, 'first_indent': 0.0}
+_OPACITY_MINIMUM = 0.8  # 조상까지 곱한 실제 불투명도 하한(0.95는 네 겹까지)
 # 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
 _CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
 _TEXT_FONT_MINIMUM = 10  # px. 글자가 있는 곳의 실제 크기 하한(실제 최솟값 10pt≈13.3px)
@@ -618,6 +619,8 @@ class _NoticeParser(PinnedHTMLParser):
             return True  # flex 항목은 폭 0까지 줄고, flex 상자는 줄을 바꾸지 않아 항목이 넘친다.
         if clips and parent['indent'] and 'text-indent' not in style:
             return True  # 상속된 음수 들여쓰기가 이 상자의 첫 줄을 왼쪽 밖으로 민다.
+        if parent['opacity'] * float(style.get('opacity', '1')) < _OPACITY_MINIMUM:
+            return True  # 반투명을 여러 겹 감싸면 곱해져 글자가 보이지 않는다.
         if parent['clip'] or clips:
             avail = self.avail(tag, style, parent)
             if avail is None or avail < _CLIP_MINIMUM:
@@ -653,7 +656,20 @@ class _NoticeParser(PinnedHTMLParser):
                 'indent': parent['indent'] if indent is None else indent[0] < 0,
                 'keep_all': self.keep_all(style, parent),
                 'spacing': self.spacing(style, font, parent),
-                'avail': self.avail(tag, style, parent), 'in_cell': parent['in_cell'] or tag in ('td', 'th')}
+                'avail': self.avail(tag, style, parent), 'in_cell': parent['in_cell'] or tag in ('td', 'th'),
+                'opacity': parent['opacity'] * float(style.get('opacity', '1')),
+                'first_indent': self.first_indent(style, font, parent)}
+
+    @staticmethod
+    def first_indent(style: dict, font: float, parent: dict) -> float:
+        """상속되는 양수 들여쓰기(px). 첫 줄의 쓸 수 있는 폭을 줄인다."""
+        if 'text-indent' not in style:
+            return parent['first_indent']
+        length = _length(style['text-indent'])
+        if length is None:
+            return parent['first_indent']
+        number, unit = length
+        return max(0.0, {'px': number, 'pt': number * 4 / 3, 'em': number * font, 'rem': number * 16}.get(unit, 0.0))
 
     @staticmethod
     def avail(tag: str, style: dict, parent: dict) -> float | None:
@@ -740,7 +756,7 @@ class _NoticeParser(PinnedHTMLParser):
             widths = [len(piece) * (state['font'] + state['spacing']) for piece in re.split(_CLIP_BREAKS, data)]
             widths[0] += self.clip_width
             self.clip_width = widths[-1]
-            if max(widths) > state['avail']:
+            if max(widths) > state['avail'] - state['first_indent']:  # 들여쓴 첫 줄은 그만큼 좁다.
                 return True
         if all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data):
             return False  # 공백(전각 공백 포함)·서식 문자(ZWSP·BOM·SHY 등)만이면 그려지는 글자가 없다.

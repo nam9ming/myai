@@ -302,6 +302,7 @@ class BoardNoticeTest(unittest.TestCase):
                            ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글'),
                            # 잘림 상자 안이라도 블록이 끝나면 새 줄이라 이어 세지 않는다(자동 리뷰 지적).
                            ('<div style="overflow:hidden"><p>' + 'a' * 15 + '</p>' + 'b' * 15 + '</div>', 'a' * 15 + '\n' + 'b' * 15),
+                           ('<span style="opacity:0.95"><span style="opacity:0.95">두 겹</span></span>', '두 겹'),
                            # 12px·9pt 본문 안 위첨자·작은 글자는 브라우저에서 10px이다. BOM·전각 공백 빈 줄도 받는다.
                            ('<p style="font-size:12px">면적 100m<sup>2</sup></p>', '면적 100m2'),
                            ('<p style="font-size:9pt">표 안 글<sup>※</sup></p>', '표 안 글※'),
@@ -436,6 +437,9 @@ class BoardNoticeTest(unittest.TestCase):
             # 잘림 상자 바깥 조상의 좌우 여백도 쓸 수 있는 폭을 줄인다(자동 보안 검토).
             '<div style="padding:0 99px"><div style="overflow:hidden">' + 'W' * 19 + '숨김</div></div>',
             '<div style="margin:0 2em"><div style="overflow:hidden">숨김</div></div>',
+            # 자동 리뷰: 반투명 중첩, 양수 들여쓰기가 첫 줄 폭을 줄임
+            '<span style="opacity:0.95">' * 5 + '숨김' + '</span>' * 5,
+            '<div style="overflow:hidden; font-size:100px; text-indent:99px">WWWWW숨김</div>',
             '<blockquote><blockquote><blockquote><div style="overflow:hidden">' + 'W' * 17 + '숨김</div></blockquote></blockquote></blockquote>',
             '<ul><li><ul><li><div style="overflow:hidden">' + 'W' * 27 + '숨김</div></li></ul></li></ul>',
             '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
