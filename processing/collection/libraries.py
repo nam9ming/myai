@@ -316,6 +316,7 @@ _CLIP_BASE = 500
 # 브라우저 기본 좌우 들여쓰기(px). 인라인 스타일로 바꿔도 그대로 빼 폭을 좁게(안전한 쪽으로) 잡는다.
 _UA_INDENT = {'blockquote': 80, 'figure': 80, 'ul': 40, 'ol': 40, 'menu': 40, 'dir': 40, 'dd': 40}
 _CLIP_MINIMUM = 50
+_CLIP_INLINE_EXTENT = 40  # 잘림 상자 안 인라인 요소의 좌우 margin·padding·테두리 합 상한(px)
 _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
                'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False, 'opacity': 1.0, 'first_indent': 0.0}
 _OPACITY_MINIMUM = 0.8  # 조상까지 곱한 실제 불투명도 하한(0.95는 네 겹까지)
@@ -380,7 +381,8 @@ def _horizontal_extent(style: dict) -> float | None:
         if tokens:
             values += [tokens[{1: 0, 2: 1, 3: 1, 4: 1}[len(tokens)]], tokens[{1: 0, 2: 1, 3: 1, 4: 3}[len(tokens)]]]
         values += [style[f'{name}-{side}'] for side in ('left', 'right') if f'{name}-{side}' in style]
-        values += style.get(f'{name}-inline', '').split()
+        inline = style.get(f'{name}-inline', '').split()
+        values += inline * 2 if len(inline) == 1 else inline  # 값이 하나면 양쪽에 같은 값이 적용된다.
     for name in ('border', 'border-left', 'border-right'):
         values += [token for token in style.get(name, '').split() if _DIMENSION.fullmatch(token)] * (2 if name == 'border' else 1)
     for value in values:
@@ -625,6 +627,9 @@ class _NoticeParser(PinnedHTMLParser):
             avail = self.avail(tag, style, parent)
             if avail is None or avail < _CLIP_MINIMUM:
                 return True  # 잘림 상자 안팎의 쓸 수 있는 폭을 계산할 수 없거나 너무 좁다.
+            inline = tag in _INLINE_TAGS or style.get('display') in ('inline', 'inline-block', 'inline-flex')
+            if parent['clip'] and inline and (_horizontal_extent(style) or 0.0) > _CLIP_INLINE_EXTENT:
+                return True  # 같은 줄 인라인 여백은 줄마다 쌓여 계산하지 않는다. 실제 배지(좌우 26px)만 받는다.
         if (parent['clip'] or clips) and (
                 # 줄을 낱말 단위로만 바꾸면(keep-all, 조상에서 상속돼도) 긴 한글 낱말이 상자 밖으로 나간다.
                 self.keep_all(style, parent)
