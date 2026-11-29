@@ -72,7 +72,7 @@ _BODY_TAGS = frozenset('a abbr address article aside b bdi bdo big blockquote br
                        'hr i img input ins kbd label li main mark nav ol p pre q s samp script section small span '
                        'strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var wbr'.split())
 _BODY_ATTRS = frozenset('abbr action align alt bgcolor border cellpadding cellspacing cite class color colspan datetime '
-                        'dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
+                        'contenteditable dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
                         'scope size span src start style summary target title type valign value width'.split())
 # 저절로 실행되는 onerror는 img의 이 값 하나만 받는다. 2026-11-29까지 저장한 게시판 페이지의 onerror 17건
 # (문화도시 안성 경로 8쪽)이 모두 img의 이 값이었다. 공백·대소문자가 다른 값과 다른 태그의 onerror는 거부한다.
@@ -187,6 +187,12 @@ _STYLE_RULES = {
     # 축제포털 실제 본문(2026-11-29)의 값이다. 모바일 글자 자동 확대만 끈다. `position`은 받지 않는다:
     # `relative` 요소는 일반 요소보다 나중에 그려져 음수 여백·배경색과 함께 앞 글자를 덮을 수 있다.
     'text-size-adjust': lambda v: v == 'none',
+    # 2026-11-30 시청·도서관 실제 본문의 값이다. 밑줄·인쇄 색상·세로 쌓기·간격만 바꾸고 글자를 옮기거나 가리지 않는다.
+    # 순서를 바꾸는 `column-reverse`·`order`와 다른 값은 계속 거부한다.
+    'text-decoration': lambda v: v == 'underline',
+    'print-color-adjust': lambda v: v == 'exact',
+    'flex-direction': lambda v: v == 'column',
+    'gap': lambda v: v == '10px',
     # 글꼴 이름은 함수·이스케이프 없이 글자만 받는다.
     'font-family': lambda v: bool(re.fullmatch(r'[\w\s\'",.-]+', v)),
     # 아래 속성은 값이 낱말 하나일 때만 받는다. 낱말 값으로는 글자를 감추지 못한다.
@@ -248,6 +254,8 @@ def _unsafe_body_tag(tag: str, attrs: dict, names: list[str]) -> bool:
             # 같은 name의 details는 하나만 열린다. 실제 본문의 name은 form·input에만 있었다.
             or ('name' in attrs and tag not in ('a', 'form', 'input'))
             or ('onerror' in attrs and (tag != 'img' or attrs['onerror'] != _IMG_ONERROR))
+            # 편집 가능 표시는 화면 표시를 바꾸지 않는다. 실제 값 `true`만 받는다.
+            or ('contenteditable' in attrs and attrs['contenteditable'] != 'true')
             or (tag == 'script' and (names != ['src'] or not _BODY_SCRIPT.fullmatch(attrs['src'] or '')))
             or (tag == 'input' and (attrs.get('type') or '').lower() != 'hidden')
             or not _style_allowed(attrs.get('style') or ''))
