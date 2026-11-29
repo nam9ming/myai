@@ -306,9 +306,11 @@ _FONT_SIZE_ATTR_PX = {'1': 10, '2': 13, '3': 16, '4': 18, '5': 24, '6': 32, '7':
 # 줄 높이가 글자 크기의 이 비율보다 작으면 줄이 많이 겹쳐 뒤 줄 배경이 앞 줄을 덮는다. 실제 본문 735건의 최솟값은
 # 0.65(시청 202708: 130% 줄 높이 문단 안 24pt 제목)이고 그다음은 1.2 이상이다.
 _LINE_OVERLAP = 0.6
-_ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False}
+_ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False}
+# 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
+_CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
 _TEXT_FONT_MINIMUM = 10  # px. 글자가 있는 곳의 실제 크기 하한(실제 최솟값 10pt≈13.3px)
-_CLIP_RUN = 40  # 잘림 상자 안에서 공백 없이 이어지는 글자 수 상한. 넘치면 줄을 못 바꿔 상자 밖으로 나간다.
+_CLIP_RUN = 40  # 잘림 상자 안에서 줄을 바꿀 자리 없이 이어지는 글자(영문·숫자·기호) 수 상한. 넘치면 상자 밖으로 나간다.
 
 
 def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str, float]]) -> tuple:
@@ -571,7 +573,8 @@ class _NoticeParser(PinnedHTMLParser):
         if clips and parent['indent'] and 'text-indent' not in style:
             return True  # 상속된 음수 들여쓰기가 이 상자의 첫 줄을 왼쪽 밖으로 민다.
         if (parent['clip'] or clips) and (
-                'keep-all' in (style.get('word-break', ''), style.get('-ms-word-break', ''))
+                # 줄을 낱말 단위로만 바꾸면(keep-all, 조상에서 상속돼도) 긴 한글 낱말이 상자 밖으로 나간다.
+                self.keep_all(style, parent)
                 or tag in ('table', 'tbody', 'tr', 'td', 'th', 'col', 'colgroup')
                 # 잘림 상자 안에서 display를 바꾸면 블록 태그가 줄을 끊지 않거나(긴 글자열 이어 세기를 피함) 표·flex처럼 줄을 안
                 # 바꾸는 상자가 된다. 잘림 상자 자신은 표·flex 꼴만 막는다(inline-block은 안에서 줄을 바꾼다).
@@ -581,13 +584,19 @@ class _NoticeParser(PinnedHTMLParser):
             return True
         return _lines_overlap(_metrics(tag, attrs, style, (parent['font'], parent['line'])))
 
+    @staticmethod
+    def keep_all(style: dict, parent: dict) -> bool:
+        declared = [style[name] for name in ('word-break', '-ms-word-break') if name in style]
+        return 'keep-all' in declared if declared else parent['keep_all']
+
     def next_state(self, tag: str, attrs: dict, style: dict) -> dict:
         parent = self.state()
         font, line = _metrics(tag, attrs, style, (parent['font'], parent['line']))
         indent = _length(style['text-indent']) if 'text-indent' in style else None
         return {'font': font, 'line': line, 'in_flex': parent['in_flex'] or style.get('display') in ('flex', 'inline-flex'),
                 'clip': parent['clip'] or style.get('overflow', 'visible') != 'visible',
-                'indent': parent['indent'] if indent is None else indent[0] < 0}
+                'indent': parent['indent'] if indent is None else indent[0] < 0,
+                'keep_all': self.keep_all(style, parent)}
 
     def handle_endtag(self, tag):
         if not self.tags:
@@ -640,8 +649,9 @@ class _NoticeParser(PinnedHTMLParser):
         if state['clip']:
             # 인라인 태그·주석으로 나뉜 조각도 이어 센다. 공백·블록 경계·br에서만 끊긴다.
             run = self.clip_run + data
-            self.clip_run = re.split('[ \t\n\r\f]', run)[-1]
-            if re.search(f'[^ \t\n\r\f]{{{_CLIP_RUN},}}', run):
+            pieces = re.split(_CLIP_BREAKS, run)
+            self.clip_run = pieces[-1]
+            if any(len(piece) >= _CLIP_RUN for piece in pieces):
                 return True
         if not data.strip(' \t\n\r\f\xa0\u200b'):
             return False

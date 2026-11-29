@@ -299,7 +299,9 @@ class BoardNoticeTest(unittest.TestCase):
         for body, text in (('<p style="font-size: 5.0pt; line-height: 140%">&nbsp;</p><p>본문</p>', '본문'),
                            ('<p><span style="letter-spacing: -1.4pt; font-size: 18.0pt">공사 안내</span></p>', '공사 안내'),
                            ('<h1 style="font-size:inherit; line-height:16px">제목</h1>', '제목'),
-                           ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글')):
+                           ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글'),
+                           # 기본 줄바꿈에서 한글은 글자 사이에서 줄을 바꾸므로 공백 없는 긴 한글도 받는다(자동 리뷰 지적).
+                           ('<div style="overflow: hidden"><p>' + '가' * 60 + '</p></div>', '가' * 60)):
             with self.subTest(body=body):
                 self.assertEqual(parse_board_notice(_notice(body=body), board="city", notice_id="203043")["fields"]
                                  ["description"].strip(), text)
@@ -408,9 +410,10 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="overflow:hidden"><p style="text-indent:-59px; margin-inline:59px 0px 0px">숨김</p></div>',
             '<div style="overflow:hidden; max-width:500px"><table width="999"><tr><td>칸</td><td>숨김</td></tr></table></div>',
             '<p style="overflow:hidden; word-break:keep-all">숨김</p>',
-            '<div style="overflow:hidden">' + '가' * 40 + '숨김</div>',
-            '<div style="overflow:hidden">' + '<span>가</span>' * 40 + '숨김</div>',
-            '<div style="overflow:hidden">' + '가<!--x-->' * 40 + '숨김</div>',
+            '<div style="overflow:hidden">' + 'a' * 40 + '숨김</div>',
+            '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
+            '<div style="overflow:hidden">' + '<span>a</span>' * 40 + '숨김</div>',
+            '<div style="overflow:hidden">' + 'a<!--x-->' * 40 + '숨김</div>',
             '<div style="overflow:hidden"><table><tr>' + '<td>칸</td>' * 30 + '<td>숨김</td></tr></table></div>',
             '<div style="overflow:hidden">' + '<p style="display:inline">가가</p>' * 25 + '숨김</div>',
             '<div style="overflow:hidden"><div style="display:table"><div style="display:table-cell">숨김</div></div></div>',
