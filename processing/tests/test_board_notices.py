@@ -273,7 +273,7 @@ class BoardNoticeTest(unittest.TestCase):
             body='<p>본문</p><!-- 정상 주석 --><!---->'
                  '<script src="/dwr/engine.js"></script><p style="color:red">강조</p>'
                  '<p style="opacity:0.95; font-size:16px; display:inline-block; font-family:\'맑은 고딕\';'
-                 ' text-indent:-31.4pt; margin-left:31.4pt; letter-spacing:-0.57px; background-color: rgba(0,0,0,0.1);'
+                 ' text-indent:-31.4pt; padding-left:31.4pt; letter-spacing:-0.57px; background-color: rgba(0,0,0,0.1);'
                  ' max-width:800px; overflow:hidden">글꼴</p>'
                  '<p style="overflow-wrap: break-word; text-wrap: pretty; margin-inline: 0px; margin-block: 0.75rem;'
                  ' white-space-collapse: collapse">붙여 넣은 서식</p>'
@@ -295,6 +295,14 @@ class BoardNoticeTest(unittest.TestCase):
         for size in ('1', '-0000', '-2'):
             self.assertEqual(parse_board_notice(_notice(body=f'<div style="line-height:16px"><font size="{size}">작은 글</font></div>'),
                                                 board="city", notice_id="203043")["fields"]["description"], "작은 글")
+        # 실제 HWP 빈 줄 문단(5pt &nbsp;)과 -1.4pt 자간 제목, inherit 크기 제목은 받는다(세 번째 독립 검토·자동 리뷰).
+        for body, text in (('<p style="font-size: 5.0pt; line-height: 140%">&nbsp;</p><p>본문</p>', '본문'),
+                           ('<p><span style="letter-spacing: -1.4pt; font-size: 18.0pt">공사 안내</span></p>', '공사 안내'),
+                           ('<h1 style="font-size:inherit; line-height:16px">제목</h1>', '제목'),
+                           ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글')):
+            with self.subTest(body=body):
+                self.assertEqual(parse_board_notice(_notice(body=body), board="city", notice_id="203043")["fields"]
+                                 ["description"].strip(), text)
         # 줄 높이 130% 문단 안의 큰 제목(실제 시청 202708, 줄 높이/글자 0.65)은 받는다.
         self.assertEqual(parse_board_notice(_notice(body='<p style="line-height:130%"><span style="font-size:24pt">제목</span></p>'),
                                             board="city", notice_id="203043")["fields"]["description"], "제목")
@@ -394,6 +402,18 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="line-height:12px"><font size="0007">숨김</font></div>',
             '<div style="line-height:12px"><font size="+0004">숨김</font></div>',
             '<div style="line-height:12px"><font size="99999">숨김</font></div>',
+            # 세 번째 독립 검토(2026-11-30): 잘림 상자와 내어쓰기·flex·넓은 표·긴 글자열, bdi·방향 표시 문자, 장식 글꼴
+            '<p style="text-indent:-30pt; margin-left:30pt; overflow:hidden">숨김 문구</p>',
+            '<div style="text-indent:-40px; padding-left:40px"><div style="overflow:hidden">숨김 문구</div></div>',
+            '<div style="overflow:hidden"><p style="text-indent:-59px; margin-inline:59px 0px 0px">숨김</p></div>',
+            '<div style="overflow:hidden; max-width:500px"><table width="999"><tr><td>칸</td><td>숨김</td></tr></table></div>',
+            '<p style="overflow:hidden; word-break:keep-all">숨김</p>',
+            '<div style="overflow:hidden">' + '가' * 40 + '숨김</div>',
+            '<div style="display:flex; overflow:hidden; max-width:500px"><span>가</span><span>숨김</span></div>',
+            '<p><bdi>숨김</bdi></p>', '<p>문의 \u200f031 678 2114 숨김</p>', '<p>금액 \u061c1 000 숨김</p>',
+            '<p>\u05d0 031 숨김</p>', '<p>문의 \u0660\u0663\u0661 \u0666\u0667\u0668 숨김</p>',
+            '<p style="font-family:\'Bodoni Ornaments\'">숨김</p>',
+            '<p style="font-size:5pt">숨김</p>', '<p><small><small><small>숨김</small></small></small></p>',
             '<p><font face="Wingdings">숨김</font></p>', '<p><font face="Arial, \'Web dings\', Webdings">숨김</font></p>',
             # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
             '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',

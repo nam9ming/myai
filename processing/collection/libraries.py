@@ -5,6 +5,7 @@ from io import StringIO
 import json
 import re
 from types import MappingProxyType
+import unicodedata
 
 from . import official_url
 from .official_web import BOARDS, OFFICIAL_ORIGIN, board as board_info, board_detail_url, detail_url
@@ -69,7 +70,7 @@ _MARKUP_ERROR = '{} 페이지에 브라우저와 해석이 갈리는 태그·주
 # 화면에 그대로 보이는 일반 문서 요소만 더했다. 목록 밖 표기는 숨김 여부를 추정하지 않고 거부한다.
 # 표의 thead·tfoot·caption은 적은 위치와 다르게 위아래로 옮겨 그려지고, details·summary는 summary를 앞으로 옮긴다.
 # 줄바꿈을 막는 pre도 넘친 글자를 잘림 상자 밖으로 보낸다. 2026-11-30까지 저장한 실제 본문 676건에는 하나도 없어 받지 않는다.
-_BODY_TAGS = frozenset('a abbr address article aside b bdi big blockquote br center cite code col colgroup '
+_BODY_TAGS = frozenset('a abbr address article aside b big blockquote br center cite code col colgroup '
                        'dd del dfn div dl dt em figcaption figure font footer form h1 h2 h3 h4 h5 h6 header '
                        'hr i img input ins kbd label li main mark nav ol p q s samp script section small span '
                        'strike strong sub sup table tbody td th tr tt u ul var wbr'.split())
@@ -80,8 +81,12 @@ _INLINE_TAGS = frozenset('a abbr b big cite code del dfn em font i ins kbd label
 _TABLE_CHILDREN = {'table': {'colgroup', 'col', 'tbody', 'tr'}, 'tbody': {'tr'}, 'tr': {'td', 'th'}, 'colgroup': {'col'}}
 # 기호 글꼴은 숫자·영문을 다른 모양으로 보여 준다.
 _SYMBOL_FONTS = frozenset(('webdings', 'wingdings', 'wingdings 2', 'wingdings 3', 'symbol', 'marlett', 'zapf dingbats',
-                           'zapfdingbats', 'ms reference specialty', 'mt extra', 'bookshelf symbol 7'))
-_BIDI_CONTROLS = re.compile('[\u202a-\u202e\u2066-\u2069]')
+                           'zapfdingbats', 'ms reference specialty', 'mt extra', 'bookshelf symbol 7',
+                           'bodoni ornaments', 'hoefler text ornaments'))
+# 오른쪽에서 왼쪽으로 쓰는 글자와 방향 제어·표시 문자는 주변 숫자·낱말의 화면 순서를 뒤집는다(실제 본문 0건). bdi도 받지 않는다.
+# AN(아랍-인도 숫자)도 숫자 묶음의 화면 순서를 뒤집는다.
+_BIDI_CLASSES = frozenset(('R', 'AL', 'AN', 'RLE', 'LRE', 'RLO', 'LRO', 'PDF', 'RLI', 'LRI', 'FSI', 'PDI'))
+_BIDI_MARKS = frozenset('\u200e\u200f\u061c')
 _BODY_ATTRS = frozenset('abbr action align alt bgcolor border cellpadding cellspacing cite class color colspan datetime '
                         'contenteditable dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
                         'scope size span src start style summary target title type valign value width'.split())
@@ -107,15 +112,16 @@ _FONT_SIZE_WORDS = frozenset('medium large x-large xx-large larger inherit'.spli
 _FONT_WEIGHTS = frozenset(['normal', 'bold', 'bolder', 'lighter', 'inherit'] + [str(n) for n in range(100, 1000, 100)])
 # 단위별 하한(이상)과 허용 음수 크기(미만). 단위 없는 값은 '' 키로 다룬다.
 _NON_NEGATIVE = {'': 0}
-_SPACING = {'px': 1.5, 'pt': 1}  # 실제 음수는 -1px·-0.4pt까지
+_SPACING = {'px': 1.5, 'pt': 1.5}  # 실제 음수는 -1px·-1.4pt까지(공사 안내 등 HWP 제목)
 _WORD_SPACING = {'px': 1, 'pt': 1}
 _SPACING_MAXIMUM = {'px': 20, 'pt': 20, 'em': 1, 'rem': 1}
 _INDENT = {'px': 100, 'pt': 100, 'em': 5, 'rem': 5}
 _SIZE_MINIMUM = {'px': 10, 'pt': 10, 'em': 1, 'rem': 1, '%': 10}
 # 줄 높이가 글자보다 작으면 줄이 겹쳐 뒤 줄 배경이 앞 줄을 덮는다. 실제 최솟값은 1.3·21px 수준이다.
 _LINE_HEIGHT_MINIMUM = {'': 1, 'px': 12, 'pt': 9, 'em': 1, 'rem': 1, '%': 100}
-# 1보다 작은 상대 크기는 겹쳐 쓰면 글자가 0에 가까워진다. 실제 최솟값은 10pt·15px이고 상대 단위는 없었다.
-_FONT_SIZE_MINIMUM = {'px': 10, 'pt': 8, 'em': 1, 'rem': 1, '%': 100}
+# 1보다 작은 상대 크기는 겹쳐 쓰면 글자가 0에 가까워진다(상대 단위는 실제 0건). 절대 크기는 빈 줄 문단(5pt `&nbsp;`)이
+# 있어 선언에서는 4px부터 받고, 실제로 그려지는 글자의 크기는 파서가 10px 이상인지 본다(_TEXT_FONT_MINIMUM).
+_FONT_SIZE_MINIMUM = {'px': 4, 'pt': 4, 'em': 1, 'rem': 1, '%': 100}
 # 큰 양수 이동·여백으로 글자를 화면 밖으로 밀어내는 경우도 받지 않는다.
 _MAXIMUM = {'': 10, 'px': 1000, 'pt': 1000, 'em': 50, 'rem': 50, '%': 101}
 
@@ -174,9 +180,10 @@ _STYLE_RULES = {
                     lambda v: _dimensions(v, _BOX, maximum=_PADDING_MAXIMUM)),
     # 음수 여백은 받지 않는다. 뒤 상자를 앞 글자 위로 옮겨, flex 항목·inline-block처럼 통째로 그려지는 상자의 배경이나
     # 그림이 앞 글자를 덮을 수 있다. 2026-11-30까지 저장한 실제 본문 1,075건에 음수 여백은 없었다.
-    **dict.fromkeys(('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline',
-                     'margin-block'),
+    **dict.fromkeys(('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'),
                     lambda v: _dimensions(v, _BOX, keywords=('auto',))),
+    # 논리 여백은 값 2개까지만 유효하다. 3·4개면 브라우저가 선언을 버리는데 내어쓰기 여유로 세면 안 된다.
+    **dict.fromkeys(('margin-inline', 'margin-block'), lambda v: _dimensions(v, _BOX, keywords=('auto',), count=2)),
     # 간격은 실제 값(글자 -1.4pt~0, 낱말 0px) 가까이만 받는다. 큰 음수는 글자를 한 자리에 겹친다.
     'letter-spacing': lambda v: v == 'normal' or _dimensions(v, _BOX, _SPACING, count=1, maximum=_SPACING_MAXIMUM),
     'word-spacing': lambda v: v == 'normal' or _dimensions(v, _BOX, _WORD_SPACING, count=1, maximum=_SPACING_MAXIMUM),
@@ -297,6 +304,9 @@ _FONT_SIZE_ATTR_PX = {'1': 10, '2': 13, '3': 16, '4': 18, '5': 24, '6': 32, '7':
 # 줄 높이가 글자 크기의 이 비율보다 작으면 줄이 많이 겹쳐 뒤 줄 배경이 앞 줄을 덮는다. 실제 본문 735건의 최솟값은
 # 0.65(시청 202708: 130% 줄 높이 문단 안 24pt 제목)이고 그다음은 1.2 이상이다.
 _LINE_OVERLAP = 0.6
+_ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False}
+_TEXT_FONT_MINIMUM = 10  # px. 글자가 있는 곳의 실제 크기 하한(실제 최솟값 10pt≈13.3px)
+_CLIP_RUN = 40  # 잘림 상자 안에서 공백 없이 이어지는 글자 수 상한. 넘치면 줄을 못 바꿔 상자 밖으로 나간다.
 
 
 def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str, float]]) -> tuple:
@@ -312,11 +322,13 @@ def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str,
             level = 3 + number if match[1] == '+' else 3 - number if match[1] == '-' else number
             font = _FONT_SIZE_ATTR_PX[str(min(max(level, 1), 7))]
     value = style.get('font-size')
-    if value in _FONT_WORDS_PX:
+    if value == 'inherit':
+        font = parent[0]  # 제목·<font size> 기본 크기보다 inherit가 앞선다.
+    elif value in _FONT_WORDS_PX:
         font = _FONT_WORDS_PX[value]
     elif value == 'larger':
         font = parent[0] * 1.2
-    elif value and value != 'inherit':
+    elif value:
         match = _DIMENSION.fullmatch(value)
         if match:
             number, unit = float(match[2]), match[3] or 'px'
@@ -376,7 +388,8 @@ def _layout_unsafe(tag: str, attrs: dict) -> bool:
         for edge in (('margin', 'margin-left', 'margin-inline'), ('padding', 'padding-left', 'padding-inline')):
             if sum(name in style for name in edge) > 1:
                 return True
-        room = [_length(_left_edge(style, name)) for name in ('margin', 'padding')]
+        clips = style.get('overflow', 'visible') != 'visible'  # margin은 잘림 상자 밖이라 여유가 아니다.
+        room = [_length(_left_edge(style, name)) for name in (('padding',) if clips else ('margin', 'padding'))]
         if sum(length[0] for length in room if length and length[1] == indent[1]) < -indent[0]:
             return True
     if 'face' in attrs and _symbol_font(attrs['face'] or ''):
@@ -435,8 +448,9 @@ class _NoticeParser(PinnedHTMLParser):
         self.require_view = require_view
         self.view_actions = []
         self.tags = []
-        self.flex_depths = []  # 열린 flex 상자의 깊이. 그 안의 overflow 상자는 폭 0까지 줄어 글자가 잘린다.
-        self.metrics = []  # (깊이, 글자 크기·줄 높이). 상속된 줄 높이가 큰 글자보다 작아 줄이 겹치는지 본다.
+        # (깊이, 상태) 목록. 상태는 글자 크기·줄 높이(줄 겹침), flex 안 여부(overflow 상자가 폭 0으로 줄어듦), 잘림 상자 안
+        # 여부(넘친 글자가 잘림), 상속된 음수 들여쓰기 여부다. 상속되는 값을 요소마다 이어서 계산한다.
+        self.layout = []
         self.found_board = False
         self.notice_ids = set()
         self.parts = {}
@@ -530,19 +544,41 @@ class _NoticeParser(PinnedHTMLParser):
                  # 줄바꿈만 하는 빈 요소는 표 앞으로 옮겨져도 글자 순서를 바꾸지 않는다(실제 도서관 공지 202365).
                  and tag not in ('br', 'wbr')
                  and not (tag == 'input' and (attrs.get('type') or '').lower() == 'hidden'))
-                    or (self.flex_depths and style.get('overflow', 'visible') != 'visible')):
+                    or self.unsafe_layout(tag, attrs, style)):
                 raise ValueError(_HIDDEN_ERROR.format(self.label))
-            metrics = _metrics(tag, attrs, style, self.metrics[-1][1] if self.metrics else (16, ('factor', 1.2)))
-            if _lines_overlap(metrics):
-                raise ValueError(_HIDDEN_ERROR.format(self.label))
+            state = self.next_state(tag, attrs, style)
         if tag not in _VOID_TAGS:
             self.tags.append(tag)
             if tag in _HIDDEN_TAGS:
                 self.hidden_depth += 1
             elif not self.hidden_depth:
-                if _declarations(attrs.get('style') or '').get('display') in ('flex', 'inline-flex'):
-                    self.flex_depths.append(len(self.tags))
-                self.metrics.append((len(self.tags), metrics))
+                self.layout.append((len(self.tags), state))
+
+    def state(self) -> dict:
+        return self.layout[-1][1] if self.layout else _ROOT_STATE
+
+    def unsafe_layout(self, tag: str, attrs: dict, style: dict) -> bool:
+        """부모에게서 이어받은 상태와 함께 보아야 하는 잘림·덮기를 거부한다."""
+        parent = self.state()
+        clips = style.get('overflow', 'visible') != 'visible'
+        if clips and (parent['in_flex'] or style.get('display') in ('flex', 'inline-flex')):
+            return True  # flex 항목은 폭 0까지 줄고, flex 상자는 줄을 바꾸지 않아 항목이 넘친다.
+        if clips and parent['indent'] and 'text-indent' not in style:
+            return True  # 상속된 음수 들여쓰기가 이 상자의 첫 줄을 왼쪽 밖으로 민다.
+        if (parent['clip'] or clips) and (
+                'keep-all' in (style.get('word-break', ''), style.get('-ms-word-break', ''))
+                or (tag in ('table', 'td', 'th', 'col', 'colgroup') and (attrs.get('width') or '').isdigit()
+                    and int(attrs['width']) > 500)):
+            return True  # 잘림 상자 안에서 줄을 바꾸지 않거나 넓은 표는 상자 밖으로 나간다.
+        return _lines_overlap(_metrics(tag, attrs, style, (parent['font'], parent['line'])))
+
+    def next_state(self, tag: str, attrs: dict, style: dict) -> dict:
+        parent = self.state()
+        font, line = _metrics(tag, attrs, style, (parent['font'], parent['line']))
+        indent = _length(style['text-indent']) if 'text-indent' in style else None
+        return {'font': font, 'line': line, 'in_flex': parent['in_flex'] or style.get('display') in ('flex', 'inline-flex'),
+                'clip': parent['clip'] or style.get('overflow', 'visible') != 'visible',
+                'indent': parent['indent'] if indent is None else indent[0] < 0}
 
     def handle_endtag(self, tag):
         if not self.tags:
@@ -582,10 +618,19 @@ class _NoticeParser(PinnedHTMLParser):
             if len(self.tags) == self.section_depth:
                 self.section = None
         self.tags.pop()
-        while self.flex_depths and self.flex_depths[-1] > len(self.tags):
-            self.flex_depths.pop()
-        while self.metrics and self.metrics[-1][0] > len(self.tags):
-            self.metrics.pop()
+        while self.layout and self.layout[-1][0] > len(self.tags):
+            self.layout.pop()
+
+    def unsafe_text(self, data: str) -> bool:
+        """방향 글자(화면 순서가 뒤집힘), 표 구조 바로 아래 글자(표 앞으로 옮겨짐), 아주 작게 그려지는 글자, 잘림 상자 안에서
+        줄을 바꿀 수 없는 긴 글자열을 거부한다."""
+        if any(ch in _BIDI_MARKS or unicodedata.bidirectional(ch) in _BIDI_CLASSES for ch in data):
+            return True
+        if not data.strip(' \t\n\r\f\xa0\u200b'):
+            return False
+        state = self.state()
+        return (self.tags[-1] in _TABLE_CHILDREN or state['font'] < _TEXT_FONT_MINIMUM
+                or (state['clip'] and re.search(f'[^ \t\n\r\f]{{{_CLIP_RUN},}}', data) is not None))
 
     def close_optional(self, tags):
         while self.tags[-1] in tags:
@@ -598,9 +643,7 @@ class _NoticeParser(PinnedHTMLParser):
             raise ValueError(_HIDDEN_ERROR.format(self.label))
         if self.script is not None and not self.tags and self.hidden_depth == 1:
             self.script.append(data)
-        if self.tags and not self.hidden_depth and (
-                _BIDI_CONTROLS.search(data) or (self.tags[-1] in _TABLE_CHILDREN and data.strip())):
-            # 방향 제어 문자는 화면 순서를 뒤집고, 표 구조 바로 아래 글자는 브라우저가 표 앞으로 옮긴다.
+        if self.tags and not self.hidden_depth and self.unsafe_text(data):
             raise ValueError(_HIDDEN_ERROR.format(self.label))
         if self.section and not self.hidden_depth:
             self.parts[self.section].append(data)
