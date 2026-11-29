@@ -384,6 +384,10 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="line-height:12px"><span style="font-size:60px">숨김</span></div>',
             '<h1 style="line-height:12px">숨김</h1>', '<div style="line-height:12px"><font size="7">숨김</font></div>',
             '<div style="font-size:99px; line-height:12px; overflow:hidden">숨김</div>',
+            # 자동 보안 검토(2026-11-30): <font size> 부호·공백 표기와 <font face> 기호 글꼴
+            '<div style="line-height:12px"><font size="+4">숨김</font></div>',
+            '<div style="line-height:12px"><font size=" 7">숨김</font></div>',
+            '<p><font face="Wingdings">숨김</font></p>', '<p><font face="Arial, \'Web dings\', Webdings">숨김</font></p>',
             # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
             '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
             '<p style="word-spacing:-0.5em">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',

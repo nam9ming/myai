@@ -220,8 +220,7 @@ _STYLE_RULES = {
     'flex-direction': lambda v: v == 'column',
     'gap': lambda v: v == '10px',
     # 글꼴 이름은 함수·이스케이프 없이 글자만 받는다.
-    'font-family': lambda v: bool(re.fullmatch(r'[\w\s\'",.-]+', v)) and not any(
-        ' '.join(name.strip().strip('\'"').split()) in _SYMBOL_FONTS for name in v.split(',')),
+    'font-family': lambda v: bool(re.fullmatch(r'[\w\s\'",.-]+', v)) and not _symbol_font(v),
     # 아래 속성은 값이 낱말 하나일 때만 받는다. 낱말 값으로는 글자를 감추지 못한다.
     **dict.fromkeys(('text-align', 'vertical-align', 'font-style', 'font-variant-ligatures', 'font-variant-caps',
                      'font-variant-numeric', 'font-variant-east-asian', 'font-variant-alternates',
@@ -304,8 +303,13 @@ def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str,
     """(글자 크기 px, 줄 높이). 줄 높이는 ('factor', 배수) 또는 ('abs', px)로 둔다."""
     font, line = parent
     font *= _TAG_FONT_SCALE.get(tag, 1)
-    if tag == 'font' and attrs.get('size') in _FONT_SIZE_ATTR_PX:
-        font = _FONT_SIZE_ATTR_PX[attrs['size']]
+    if tag == 'font' and 'size' in attrs:
+        # 브라우저처럼 읽는다: 앞뒤 공백을 떼고, 부호가 있으면 3에서 더하거나 빼며, 1~7로 자른다.
+        match = re.match(r'[\t\n\f\r ]*([+-]?)([0-9]+)', attrs['size'] or '')
+        if match:
+            number = int(match[2][:3])
+            level = 3 + number if match[1] == '+' else 3 - number if match[1] == '-' else number
+            font = _FONT_SIZE_ATTR_PX[str(min(max(level, 1), 7))]
     value = style.get('font-size')
     if value in _FONT_WORDS_PX:
         font = _FONT_WORDS_PX[value]
@@ -332,6 +336,11 @@ def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str,
 def _lines_overlap(metrics: tuple) -> bool:
     font, (kind, value) = metrics
     return (value * font if kind == 'factor' else value) < _LINE_OVERLAP * font
+
+
+def _symbol_font(value: str) -> bool:
+    """글꼴 목록(인라인 font-family·<font face>)에 기호 글꼴이 있는지 본다. 따옴표를 떼고 공백을 하나로 모은다."""
+    return any(' '.join(name.strip().strip('\'"').split()).lower() in _SYMBOL_FONTS for name in value.split(','))
 
 
 def _left_edge(style: dict, name: str) -> str:
@@ -369,6 +378,8 @@ def _layout_unsafe(tag: str, attrs: dict) -> bool:
         room = [_length(_left_edge(style, name)) for name in ('margin', 'padding')]
         if sum(length[0] for length in room if length and length[1] == indent[1]) < -indent[0]:
             return True
+    if 'face' in attrs and _symbol_font(attrs['face'] or ''):
+        return True
     align = (attrs.get('align') or '').lower()
     if 'align' in attrs and (tag in ('table', 'img') or align not in ('left', 'center', 'justify')):
         return True
