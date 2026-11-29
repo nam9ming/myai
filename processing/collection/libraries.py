@@ -67,12 +67,12 @@ _HIDDEN_ERROR = '{} 본문 영역에 화면 표시를 확정할 수 없는 숨�
 _MARKUP_ERROR = '{} 페이지에 브라우저와 해석이 갈리는 태그·주석·스크립트 표기가 있습니다.'
 # 본문 영역은 아래 허용 목록만 받는다. 2026-11-27 실제 본문 128쪽에서 쓰인 태그·속성·스타일을 바탕으로,
 # 화면에 그대로 보이는 일반 문서 요소만 더했다. 목록 밖 표기는 숨김 여부를 추정하지 않고 거부한다.
-_BODY_TAGS = frozenset('a abbr address article aside b bdi bdo big blockquote br caption center cite code col colgroup '
+_BODY_TAGS = frozenset('a abbr address article aside b bdi big blockquote br caption center cite code col colgroup '
                        'dd del details dfn div dl dt em figcaption figure font footer form h1 h2 h3 h4 h5 h6 header '
                        'hr i img input ins kbd label li main mark nav ol p pre q s samp script section small span '
                        'strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var wbr'.split())
 _BODY_ATTRS = frozenset('abbr action align alt bgcolor border cellpadding cellspacing cite class color colspan datetime '
-                        'dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
+                        'contenteditable dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
                         'scope size span src start style summary target title type valign value width'.split())
 # 저절로 실행되는 onerror는 img의 이 값 하나만 받는다. 2026-11-29까지 저장한 게시판 페이지의 onerror 17건
 # (문화도시 안성 경로 8쪽)이 모두 img의 이 값이었다. 공백·대소문자가 다른 값과 다른 태그의 onerror는 거부한다.
@@ -156,15 +156,18 @@ _BOX = {'px': 0, 'pt': 0, 'em': 0, 'rem': 0, '%': 0}
 _STYLE_RULES = {
     **dict.fromkeys(('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-radius'),
                     lambda v: _dimensions(v, _BOX)),
+    # 음수 여백은 받지 않는다. 뒤 상자를 앞 글자 위로 옮겨, flex 항목·inline-block처럼 통째로 그려지는 상자의 배경이나
+    # 그림이 앞 글자를 덮을 수 있다. 2026-11-30까지 저장한 실제 본문 1,075건에 음수 여백은 없었다.
     **dict.fromkeys(('margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline',
                      'margin-block'),
-                    lambda v: _dimensions(v, _BOX, _INDENT, keywords=('auto',))),
+                    lambda v: _dimensions(v, _BOX, keywords=('auto',))),
     # 간격은 실제 값(글자 -1.4pt~0, 낱말 0px) 가까이만 받는다. 큰 음수는 글자를 한 자리에 겹친다.
     'letter-spacing': lambda v: v == 'normal' or _dimensions(v, _BOX, _SPACING, count=1, maximum=_SPACING_MAXIMUM),
     'word-spacing': lambda v: v == 'normal' or _dimensions(v, _BOX, _WORD_SPACING, count=1, maximum=_SPACING_MAXIMUM),
     'text-indent': lambda v: _dimensions(v, _BOX, _INDENT, count=1, maximum=_INDENT),
-    **dict.fromkeys(('width', 'height', 'max-width', 'max-height'),
-                    lambda v: v in ('auto', 'none') or _dimensions(v, _SIZE_MINIMUM, count=1)),
+    # 고정 높이·폭은 넘친 글자를 잘라 내거나(`overflow: hidden`) 끝 정렬과 함께 앞 글자 위로 넘치게 한다. 실제 본문에는
+    # `max-width` 720~800px만 있어 그 범위 근처(500px 이상)만 받는다.
+    'max-width': lambda v: v == 'none' or _dimensions(v, {'px': 500}, count=1),
     'line-height': lambda v: v in ('normal', 'inherit') or _dimensions(v, _LINE_HEIGHT_MINIMUM, count=1,
                                                           maximum={**_MAXIMUM, '%': 1000}),
     'font-size': lambda v: v in _FONT_SIZE_WORDS or _dimensions(v, _FONT_SIZE_MINIMUM, count=1),
@@ -187,6 +190,12 @@ _STYLE_RULES = {
     # 축제포털 실제 본문(2026-11-29)의 값이다. 모바일 글자 자동 확대만 끈다. `position`은 받지 않는다:
     # `relative` 요소는 일반 요소보다 나중에 그려져 음수 여백·배경색과 함께 앞 글자를 덮을 수 있다.
     'text-size-adjust': lambda v: v == 'none',
+    # 2026-11-30 시청·도서관 실제 본문의 값이다. 밑줄·인쇄 색상·세로 쌓기·간격만 바꾼다. 음수 여백·고정 높이·끝 정렬을
+    # 받지 않으므로 세로로 쌓은 상자가 서로 겹치지 않는다. 순서를 바꾸는 `column-reverse`·`order`와 다른 값은 거부한다.
+    'text-decoration': lambda v: v == 'underline',
+    'print-color-adjust': lambda v: v == 'exact',
+    'flex-direction': lambda v: v == 'column',
+    'gap': lambda v: v == '10px',
     # 글꼴 이름은 함수·이스케이프 없이 글자만 받는다.
     'font-family': lambda v: bool(re.fullmatch(r'[\w\s\'",.-]+', v)),
     # 아래 속성은 값이 낱말 하나일 때만 받는다. 낱말 값으로는 글자를 감추지 못한다.
@@ -195,7 +204,7 @@ _STYLE_RULES = {
                      'font-variant-position', 'font-variant-emoji', 'font-feature-settings', 'font-kerning',
                      'font-optical-sizing', 'font-variation-settings', 'font-language-override', 'font-size-adjust',
                      'font-stretch', 'text-transform', 'white-space', 'word-break', '-ms-word-break', 'float',
-                     'box-sizing', 'cursor', 'justify-content', 'align-items', 'text-autospace',
+                     'box-sizing', 'cursor', 'text-autospace',
                      'text-decoration-color', 'text-decoration-style', 'text-decoration-thickness'), _keyword),
 }
 
@@ -203,7 +212,8 @@ _STYLE_RULES = {
 def _style_allowed(style: str) -> bool:
     """인라인 스타일을 선언 단위로 읽어 허용 속성·값 형태만 받는다.
 
-    shortcut: 허용한 값끼리의 조합(글자색과 배경색이 같음, 고정 크기 상자의 넘침 잘림 등)은 해석하지 않는다.
+    shortcut: 글자색과 배경색이 같은 것처럼 색으로 감추는 조합은 해석하지 않는다. 겹치기·잘라 내기·순서 바꾸기에 쓰이는
+    음수 여백·고정 높이·폭·끝 정렬·글자 방향은 받지 않는다. 실제 본문에 새 조합이 나오면 이 목록을 다시 본다.
     """
     if '/*' in style or '\\' in style:
         return False
@@ -248,6 +258,10 @@ def _unsafe_body_tag(tag: str, attrs: dict, names: list[str]) -> bool:
             # 같은 name의 details는 하나만 열린다. 실제 본문의 name은 form·input에만 있었다.
             or ('name' in attrs and tag not in ('a', 'form', 'input'))
             or ('onerror' in attrs and (tag != 'img' or attrs['onerror'] != _IMG_ONERROR))
+            # 글자 방향을 바꾸면(`dir=rtl`, `bdo`) 화면 순서가 추출 순서와 반대가 된다. 실제 본문에는 `ltr`만 있었다.
+            or ('dir' in attrs and (attrs['dir'] or '').lower() != 'ltr')
+            # 편집 가능 표시는 화면 표시를 바꾸지 않는다. 실제 값 `true`만 받는다.
+            or ('contenteditable' in attrs and attrs['contenteditable'] != 'true')
             or (tag == 'script' and (names != ['src'] or not _BODY_SCRIPT.fullmatch(attrs['src'] or '')))
             or (tag == 'input' and (attrs.get('type') or '').lower() != 'hidden')
             or not _style_allowed(attrs.get('style') or ''))
