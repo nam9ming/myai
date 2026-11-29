@@ -572,7 +572,11 @@ class _NoticeParser(PinnedHTMLParser):
             return True  # 상속된 음수 들여쓰기가 이 상자의 첫 줄을 왼쪽 밖으로 민다.
         if (parent['clip'] or clips) and (
                 'keep-all' in (style.get('word-break', ''), style.get('-ms-word-break', ''))
-                or tag in ('table', 'tbody', 'tr', 'td', 'th', 'col', 'colgroup')):
+                or tag in ('table', 'tbody', 'tr', 'td', 'th', 'col', 'colgroup')
+                # 잘림 상자 안에서 display를 바꾸면 블록 태그가 줄을 끊지 않거나(긴 글자열 이어 세기를 피함) 표·flex처럼 줄을 안
+                # 바꾸는 상자가 된다. 잘림 상자 자신은 표·flex 꼴만 막는다(inline-block은 안에서 줄을 바꾼다).
+                or (parent['clip'] and style.get('display', 'block') != 'block')
+                or style.get('display') in ('table', 'table-row', 'table-cell')):
             # 잘림 상자 안에서 줄을 바꾸지 않거나, 표(칸이 많으면 폭 속성 없이도 넓어짐)는 상자 밖으로 나간다. 실제 카드 안 표는 0건이다.
             return True
         return _lines_overlap(_metrics(tag, attrs, style, (parent['font'], parent['line'])))
