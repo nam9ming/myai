@@ -372,6 +372,20 @@ def _symbol_font(value: str) -> bool:
     return any(' '.join(name.strip().strip('\'"').split()).lower() in _SYMBOL_FONTS for name in value.split(','))
 
 
+def _border_width(value: str) -> float | None:
+    """테두리 단축 값의 굵기(px). 길이·키워드(thin 1, medium 3, thick 5)가 없고 선 모양이 있으면 기본 medium이다."""
+    tokens = value.split()
+    for token in tokens:
+        if token in ('thin', 'medium', 'thick'):
+            return {'thin': 1.0, 'medium': 3.0, 'thick': 5.0}[token]
+        if _DIMENSION.fullmatch(token):
+            length = _length(token)
+            if length is None or length[1] not in ('px', 'pt'):
+                return None if length is None or length[0] else 0.0
+            return abs(length[0]) * (4 / 3 if length[1] == 'pt' else 1)
+    return 3.0 if any(token in _BORDER_STYLES and token not in ('none', 'hidden') for token in tokens) else 0.0
+
+
 def _horizontal_extent(style: dict) -> float | None:
     """좌우 margin·padding·테두리 폭의 합(px). 단축·개별·-inline을 모두 더해 크게 잡는다. px·pt 밖의 0 아닌 값이면 None."""
     total = 0.0
@@ -384,7 +398,11 @@ def _horizontal_extent(style: dict) -> float | None:
         inline = style.get(f'{name}-inline', '').split()
         values += inline * 2 if len(inline) == 1 else inline  # 값이 하나면 양쪽에 같은 값이 적용된다.
     for name in ('border', 'border-left', 'border-right'):
-        values += [token for token in style.get(name, '').split() if _DIMENSION.fullmatch(token)] * (2 if name == 'border' else 1)
+        if name in style:
+            width = _border_width(style[name])
+            if width is None:
+                return None
+            total += width * (2 if name == 'border' else 1)
     for value in values:
         if value == 'auto':
             continue
@@ -421,9 +439,9 @@ def _layout_unsafe(tag: str, attrs: dict) -> bool:
             if length is None or length[0] > {'px': 5, 'pt': 4}.get(length[1], 0):
                 return True
         for name in ('border', 'border-top', 'border-bottom'):
-            for token in style.get(name, '').split():
-                length = _length(token)
-                if length is not None and length[0] > {'px': 1, 'pt': 1}.get(length[1], 0):
+            if name in style:
+                width = _border_width(style[name])
+                if width is None or width > 1:
                     return True
     indent = _length(style.get('text-indent', '0px'))
     if indent is not None and indent[0] < 0:
