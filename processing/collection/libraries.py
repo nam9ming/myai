@@ -307,7 +307,8 @@ def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str,
         # 브라우저처럼 읽는다: 앞뒤 공백을 떼고, 부호가 있으면 3에서 더하거나 빼며, 1~7로 자른다.
         match = re.match(r'[\t\n\f\r ]*([+-]?)([0-9]+)', attrs['size'] or '')
         if match:
-            number = int(match[2][:3])
+            digits = match[2].lstrip('0') or '0'  # 앞자리 0을 떼야 `0007`이 7이 된다. 긴 수는 크게 본다.
+            number = 999 if len(digits) > 3 else int(digits)
             level = 3 + number if match[1] == '+' else 3 - number if match[1] == '-' else number
             font = _FONT_SIZE_ATTR_PX[str(min(max(level, 1), 7))]
     value = style.get('font-size')

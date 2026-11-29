@@ -291,6 +291,10 @@ class BoardNoticeTest(unittest.TestCase):
             with self.subTest(style=style):
                 self.assertEqual(parse_board_notice(_notice(body=f'<p style="{style}">내어쓴 문단</p>'), board="city",
                                                     notice_id="203043")["fields"]["description"], "내어쓴 문단")
+        # 작은 <font size>는 줄 높이를 넘지 않아 받는다(`-0000`은 3단계).
+        for size in ('1', '-0000', '-2'):
+            self.assertEqual(parse_board_notice(_notice(body=f'<div style="line-height:16px"><font size="{size}">작은 글</font></div>'),
+                                                board="city", notice_id="203043")["fields"]["description"], "작은 글")
         # 줄 높이 130% 문단 안의 큰 제목(실제 시청 202708, 줄 높이/글자 0.65)은 받는다.
         self.assertEqual(parse_board_notice(_notice(body='<p style="line-height:130%"><span style="font-size:24pt">제목</span></p>'),
                                             board="city", notice_id="203043")["fields"]["description"], "제목")
@@ -387,6 +391,9 @@ class BoardNoticeTest(unittest.TestCase):
             # 자동 보안 검토(2026-11-30): <font size> 부호·공백 표기와 <font face> 기호 글꼴
             '<div style="line-height:12px"><font size="+4">숨김</font></div>',
             '<div style="line-height:12px"><font size=" 7">숨김</font></div>',
+            '<div style="line-height:12px"><font size="0007">숨김</font></div>',
+            '<div style="line-height:12px"><font size="+0004">숨김</font></div>',
+            '<div style="line-height:12px"><font size="99999">숨김</font></div>',
             '<p><font face="Wingdings">숨김</font></p>', '<p><font face="Arial, \'Web dings\', Webdings">숨김</font></p>',
             # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
             '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
