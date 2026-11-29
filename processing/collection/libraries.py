@@ -87,6 +87,8 @@ _SYMBOL_FONTS = frozenset(('webdings', 'wingdings', 'wingdings 2', 'wingdings 3'
 # AN(아랍-인도 숫자)도 숫자 묶음의 화면 순서를 뒤집는다.
 _BIDI_CLASSES = frozenset(('R', 'AL', 'AN', 'RLE', 'LRE', 'RLO', 'LRO', 'PDF', 'RLI', 'LRI', 'FSI', 'PDI'))
 _BIDI_MARKS = frozenset('\u200e\u200f\u061c')
+# 미배정 문자도 이 범위에서는 브라우저가 오른쪽에서 왼쪽으로 본다(DerivedBidiClass 기본값). 파이썬 버전과 무관하게 막는다.
+_RTL_RANGES = ((0x0590, 0x08FF), (0xFB1D, 0xFDFF), (0xFE70, 0xFEFF), (0x10800, 0x10FFF), (0x1E800, 0x1EFFF))
 _BODY_ATTRS = frozenset('abbr action align alt bgcolor border cellpadding cellspacing cite class color colspan datetime '
                         'contenteditable dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
                         'scope size span src start style summary target title type valign value width'.split())
@@ -451,6 +453,7 @@ class _NoticeParser(PinnedHTMLParser):
         # (깊이, 상태) 목록. 상태는 글자 크기·줄 높이(줄 겹침), flex 안 여부(overflow 상자가 폭 0으로 줄어듦), 잘림 상자 안
         # 여부(넘친 글자가 잘림), 상속된 음수 들여쓰기 여부다. 상속되는 값을 요소마다 이어서 계산한다.
         self.layout = []
+        self.clip_run = ''  # 잘림 상자 안에서 아직 끊기지 않은 끝 글자열
         self.found_board = False
         self.notice_ids = set()
         self.parts = {}
@@ -538,6 +541,8 @@ class _NoticeParser(PinnedHTMLParser):
         if self.section == 'description' and tag == 'img' and not self.hidden_depth:
             self.review_flags.add('inline_image')
         if not self.hidden_depth:
+            if tag in _BLOCK_TAGS:
+                self.clip_run = ''
             style = _declarations(attrs.get('style') or '')
             parent = self.tags[-1]
             if ((parent in _TABLE_CHILDREN and tag not in _TABLE_CHILDREN[parent]
@@ -567,9 +572,9 @@ class _NoticeParser(PinnedHTMLParser):
             return True  # 상속된 음수 들여쓰기가 이 상자의 첫 줄을 왼쪽 밖으로 민다.
         if (parent['clip'] or clips) and (
                 'keep-all' in (style.get('word-break', ''), style.get('-ms-word-break', ''))
-                or (tag in ('table', 'td', 'th', 'col', 'colgroup') and (attrs.get('width') or '').isdigit()
-                    and int(attrs['width']) > 500)):
-            return True  # 잘림 상자 안에서 줄을 바꾸지 않거나 넓은 표는 상자 밖으로 나간다.
+                or tag in ('table', 'tbody', 'tr', 'td', 'th', 'col', 'colgroup')):
+            # 잘림 상자 안에서 줄을 바꾸지 않거나, 표(칸이 많으면 폭 속성 없이도 넓어짐)는 상자 밖으로 나간다. 실제 카드 안 표는 0건이다.
+            return True
         return _lines_overlap(_metrics(tag, attrs, style, (parent['font'], parent['line'])))
 
     def next_state(self, tag: str, attrs: dict, style: dict) -> dict:
@@ -624,13 +629,19 @@ class _NoticeParser(PinnedHTMLParser):
     def unsafe_text(self, data: str) -> bool:
         """방향 글자(화면 순서가 뒤집힘), 표 구조 바로 아래 글자(표 앞으로 옮겨짐), 아주 작게 그려지는 글자, 잘림 상자 안에서
         줄을 바꿀 수 없는 긴 글자열을 거부한다."""
-        if any(ch in _BIDI_MARKS or unicodedata.bidirectional(ch) in _BIDI_CLASSES for ch in data):
+        if any(ch in _BIDI_MARKS or unicodedata.bidirectional(ch) in _BIDI_CLASSES
+               or any(low <= ord(ch) <= high for low, high in _RTL_RANGES) for ch in data):
             return True
+        state = self.state()
+        if state['clip']:
+            # 인라인 태그·주석으로 나뉜 조각도 이어 센다. 공백·블록 경계·br에서만 끊긴다.
+            run = self.clip_run + data
+            self.clip_run = re.split('[ \t\n\r\f]', run)[-1]
+            if re.search(f'[^ \t\n\r\f]{{{_CLIP_RUN},}}', run):
+                return True
         if not data.strip(' \t\n\r\f\xa0\u200b'):
             return False
-        state = self.state()
-        return (self.tags[-1] in _TABLE_CHILDREN or state['font'] < _TEXT_FONT_MINIMUM
-                or (state['clip'] and re.search(f'[^ \t\n\r\f]{{{_CLIP_RUN},}}', data) is not None))
+        return self.tags[-1] in _TABLE_CHILDREN or state['font'] < _TEXT_FONT_MINIMUM
 
     def close_optional(self, tags):
         while self.tags[-1] in tags:

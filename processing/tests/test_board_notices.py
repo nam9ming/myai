@@ -409,6 +409,11 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="overflow:hidden; max-width:500px"><table width="999"><tr><td>칸</td><td>숨김</td></tr></table></div>',
             '<p style="overflow:hidden; word-break:keep-all">숨김</p>',
             '<div style="overflow:hidden">' + '가' * 40 + '숨김</div>',
+            '<div style="overflow:hidden">' + '<span>가</span>' * 40 + '숨김</div>',
+            '<div style="overflow:hidden">' + '가<!--x-->' * 40 + '숨김</div>',
+            '<div style="overflow:hidden"><table><tr>' + '<td>칸</td>' * 30 + '<td>숨김</td></tr></table></div>',
+            # 미배정이어도 오른쪽에서 왼쪽 범위인 문자(U+07FB, NKo 블록)
+            '<p>\u07fb 숨김</p>', '<p>\u08c9 숨김</p>',
             '<div style="display:flex; overflow:hidden; max-width:500px"><span>가</span><span>숨김</span></div>',
             '<p><bdi>숨김</bdi></p>', '<p>문의 \u200f031 678 2114 숨김</p>', '<p>금액 \u061c1 000 숨김</p>',
             '<p>\u05d0 031 숨김</p>', '<p>문의 \u0660\u0663\u0661 \u0666\u0667\u0668 숨김</p>',
