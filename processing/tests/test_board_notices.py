@@ -330,6 +330,17 @@ class BoardNoticeTest(unittest.TestCase):
             '<p style="text-decoration: line-through">숨김</p>', '<p style="print-color-adjust: economy">숨김</p>',
             '<div style="display:flex; flex-direction: column-reverse"><p>둘</p><p>하나</p></div>',
             '<div style="display:flex; gap: 9999px"><p>밀린 문구</p></div>', '<div contenteditable="plaintext-only">숨김</div>',
+            # 독립 검토(2026-11-30)가 재현한 덮기·역순: 음수 여백, 고정 높이·끝 정렬, 좁은 폭, 글자 방향
+            '<div style="display:flex"><div style="max-width:900px">가린 글</div>'
+            '<div style="margin-left:-90px; background-color:#ffffff">덮개</div></div>',
+            '<div style="display:flex; flex-direction:column; gap:10px"><div>가린 글</div>'
+            '<div style="margin-top:-30px; background-color:#ffffff">덮개</div></div>',
+            '<p><span style="display:inline-block">가린 글</span>'
+            '<span style="display:inline-block; margin-left:-5em; background-color:#ffffff">덮개</span></p>',
+            '<div>가린 글</div><div style="display:flex; height:10px; align-items:flex-end"><div>덮개</div></div>',
+            '<div style="display:flex; flex-direction:column; justify-content:flex-end"><div>숨김</div></div>',
+            '<p style="max-width:100px; overflow:hidden">잘린 글</p>', '<p style="width:10px; overflow:hidden">잘린 글</p>',
+            '<p><bdo dir="rtl">12월 31일</bdo></p>', '<div dir="rtl" style="display:flex"><span>하나</span><span>둘</span></div>',
             # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
             '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
             '<p style="word-spacing:-0.5em">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
