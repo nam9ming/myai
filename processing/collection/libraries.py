@@ -603,6 +603,12 @@ class _NoticeParser(PinnedHTMLParser):
                     or self.unsafe_layout(tag, attrs, style)):
                 raise ValueError(_HIDDEN_ERROR.format(self.label))
             state = self.next_state(tag, attrs, style)
+            parent_state = self.state()
+            if parent_state['clip'] and tag in _INLINE_TAGS:
+                # 같은 줄 인라인 요소의 좌우 여백은 끊기지 않은 글자열 폭에 더해진다(줄을 바꿀 자리에서만 다시 센다).
+                self.clip_width += _horizontal_extent(style) or 0.0
+                if self.clip_width > parent_state['avail'] - parent_state['first_indent']:
+                    raise ValueError(_HIDDEN_ERROR.format(self.label))
         if tag not in _VOID_TAGS:
             self.tags.append(tag)
             if tag in _HIDDEN_TAGS:
