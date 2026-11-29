@@ -320,7 +320,8 @@ _UA_INDENT = {'blockquote': 80, 'figure': 80, 'ul': 40, 'ol': 40, 'menu': 40, 'd
 _CLIP_MINIMUM = 50
 _CLIP_INLINE_EXTENT = 40  # 잘림 상자 안 인라인 요소의 좌우 margin·padding·테두리 합 상한(px)
 _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
-               'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False, 'opacity': 1.0, 'first_indent': 0.0}
+               'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False, 'opacity': 1.0, 'first_indent': 0.0,
+               'line_box': True}
 _OPACITY_MINIMUM = 0.8  # 조상까지 곱한 실제 불투명도 하한(0.95는 네 겹까지)
 # 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
 _CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
@@ -612,9 +613,9 @@ class _NoticeParser(PinnedHTMLParser):
         if self.section == 'description' and tag == 'img' and not self.hidden_depth:
             self.review_flags.add('inline_image')
         if not self.hidden_depth:
-            if tag in _LINE_BOXES:
-                self.clip_width = 0.0
             style = _declarations(attrs.get('style') or '')
+            if tag in _LINE_BOXES or style.get('display') in ('block', 'list-item'):
+                self.clip_width = 0.0
             parent = self.tags[-1]
             if ((parent in _TABLE_CHILDREN and tag not in _TABLE_CHILDREN[parent]
                  # 줄바꿈만 하는 빈 요소는 표 앞으로 옮겨져도 글자 순서를 바꾸지 않는다(실제 도서관 공지 202365).
@@ -689,7 +690,8 @@ class _NoticeParser(PinnedHTMLParser):
                 'spacing': self.spacing(style, font, parent),
                 'avail': self.avail(tag, style, parent), 'in_cell': parent['in_cell'] or tag in ('td', 'th'),
                 'opacity': parent['opacity'] * float(style.get('opacity', '1')),
-                'first_indent': self.first_indent(style, font, parent)}
+                'first_indent': self.first_indent(style, font, parent),
+                'line_box': tag in _LINE_BOXES or style.get('display') in ('block', 'list-item')}
 
     @staticmethod
     def first_indent(style: dict, font: float, parent: dict) -> float:
@@ -739,8 +741,6 @@ class _NoticeParser(PinnedHTMLParser):
             return
         if tag in _VOID_TAGS:
             return
-        if tag in _LINE_BOXES:
-            self.clip_width = 0.0  # 블록이 끝나면 다음 글자는 새 줄에서 시작한다.
         if self.section == 'description' and not self.hidden_depth:
             optional = {'p'}
             if tag in ('ul', 'ol', 'menu'):
@@ -773,7 +773,8 @@ class _NoticeParser(PinnedHTMLParser):
                 self.section = None
         self.tags.pop()
         while self.layout and self.layout[-1][0] > len(self.tags):
-            self.layout.pop()
+            if self.layout.pop()[1]['line_box']:
+                self.clip_width = 0.0  # 블록(계산된 display 포함)이 끝나면 다음 글자는 새 줄에서 시작한다.
 
     def unsafe_text(self, data: str) -> bool:
         """방향 글자(화면 순서가 뒤집힘), 표 구조 바로 아래 글자(표 앞으로 옮겨짐), 아주 작게 그려지는 글자, 잘림 상자 안에서
