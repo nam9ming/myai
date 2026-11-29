@@ -232,6 +232,16 @@ class NewKindD03Test(unittest.TestCase):
                 prepare(self.raw_review("reference", "garbage", ["2"], url), "garbage-tampered", self.private)
         finally:
             listing.write_bytes(original)
+        # 파싱에 실패한 쪽은 원본이 남아 있어도 고를 수 없다(2쪽의 최근 등록일이 1쪽과 달라 수집이 그 쪽에서 멈춤).
+        changed = {1: garbage.page(1), 2: garbage.page(2, registered="2026-11-03")}
+        with (patch.object(reference_tables, "sleep"),
+              patch.object(reference_tables, "fetch_garbage_robots", return_value=garbage.MAINTENANCE),
+              patch.object(reference_tables, "fetch_garbage_page", side_effect=lambda number: changed[number].encode())):
+            reference_tables.capture_reference("garbage-schedule", "changed", self.private / reference_tables.REFERENCE_SECTION)
+        self.assertTrue((self.private / reference_tables.REFERENCE_SECTION / "changed" / "list-2.html").exists())
+        with self.assertRaisesRegex(ValueError, "파싱이 완료된"):
+            prepare(self.raw_review("reference", "changed", ["2"], url), "garbage-unparsed", self.private)
+        prepare(self.raw_review("reference", "changed", ["1"], url), "garbage-parsed-page", self.private)
 
     def test_road_closure_pages_are_api_inputs(self):
         closures = test_road_closures
