@@ -312,7 +312,9 @@ _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': Fa
 # 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
 _CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
 _TEXT_FONT_MINIMUM = 10  # px. 글자가 있는 곳의 실제 크기 하한(실제 최솟값 10pt≈13.3px)
-_CLIP_RUN = 40  # 잘림 상자 안에서 줄을 바꿀 자리 없이 이어지는 글자(영문·숫자·기호) 수 상한. 넘치면 상자 밖으로 나간다.
+# 잘림 상자 안에서 줄을 바꿀 자리 없이 이어지는 글자열(영문·숫자·기호)의 예상 폭 상한(글자 수×글자 크기 px). 넘치면 상자 밖으로
+# 나간다. 16px 글자 37자쯤이다. shortcut: 상자가 이보다 좁게 놓이는 경우(좁은 칸 안의 카드 등)는 폭을 계산하지 않는다.
+_CLIP_WIDTH = 600
 
 
 def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str, float]]) -> tuple:
@@ -457,7 +459,7 @@ class _NoticeParser(PinnedHTMLParser):
         # (깊이, 상태) 목록. 상태는 글자 크기·줄 높이(줄 겹침), flex 안 여부(overflow 상자가 폭 0으로 줄어듦), 잘림 상자 안
         # 여부(넘친 글자가 잘림), 상속된 음수 들여쓰기 여부다. 상속되는 값을 요소마다 이어서 계산한다.
         self.layout = []
-        self.clip_run = ''  # 잘림 상자 안에서 아직 끊기지 않은 끝 글자열
+        self.clip_width = 0.0  # 잘림 상자 안에서 아직 끊기지 않은 끝 글자열의 예상 폭(px)
         self.found_board = False
         self.notice_ids = set()
         self.parts = {}
@@ -555,7 +557,7 @@ class _NoticeParser(PinnedHTMLParser):
             self.review_flags.add('inline_image')
         if not self.hidden_depth:
             if tag in _BLOCK_TAGS:
-                self.clip_run = ''
+                self.clip_width = 0.0
             style = _declarations(attrs.get('style') or '')
             parent = self.tags[-1]
             if ((parent in _TABLE_CHILDREN and tag not in _TABLE_CHILDREN[parent]
@@ -624,6 +626,8 @@ class _NoticeParser(PinnedHTMLParser):
             return
         if tag in _VOID_TAGS:
             return
+        if tag in _BLOCK_TAGS:
+            self.clip_width = 0.0  # 블록이 끝나면 다음 글자는 새 줄에서 시작한다.
         if self.section == 'description' and not self.hidden_depth:
             optional = {'p'}
             if tag in ('ul', 'ol', 'menu'):
@@ -666,11 +670,11 @@ class _NoticeParser(PinnedHTMLParser):
             return True
         state = self.state()
         if state['clip']:
-            # 인라인 태그·주석으로 나뉜 조각도 이어 센다. 공백·블록 경계·br에서만 끊긴다.
-            run = self.clip_run + data
-            pieces = re.split(_CLIP_BREAKS, run)
-            self.clip_run = pieces[-1]
-            if any(len(piece) >= _CLIP_RUN for piece in pieces):
+            # 인라인 태그·주석으로 나뉜 조각도 이어 센다. 공백·블록 경계·br에서만 끊긴다. 폭은 글자 수×현재 글자 크기다.
+            widths = [len(piece) * state['font'] for piece in re.split(_CLIP_BREAKS, data)]
+            widths[0] += self.clip_width
+            self.clip_width = widths[-1]
+            if max(widths) > _CLIP_WIDTH:
                 return True
         if all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data):
             return False  # 공백(전각 공백 포함)·서식 문자(ZWSP·BOM·SHY 등)만이면 그려지는 글자가 없다.
