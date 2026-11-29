@@ -412,6 +412,8 @@ class BoardNoticeTest(unittest.TestCase):
             '<p style="overflow:hidden; word-break:keep-all">숨김</p>',
             '<div style="overflow:hidden">' + 'a' * 40 + '숨김</div>',
             '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
+            *(f'<div style="word-break:keep-all"><p style="{reset}; overflow:hidden">' + '가' * 20 + '숨김</p></div>'
+              for reset in ('word-break:inherit', 'word-break:unset', 'word-break:foo', '-ms-word-break:normal')),
             '<div style="overflow:hidden">' + '<span>a</span>' * 40 + '숨김</div>',
             '<div style="overflow:hidden">' + 'a<!--x-->' * 40 + '숨김</div>',
             '<div style="overflow:hidden"><table><tr>' + '<td>칸</td>' * 30 + '<td>숨김</td></tr></table></div>',

@@ -586,8 +586,13 @@ class _NoticeParser(PinnedHTMLParser):
 
     @staticmethod
     def keep_all(style: dict, parent: dict) -> bool:
-        declared = [style[name] for name in ('word-break', '-ms-word-break') if name in style]
-        return 'keep-all' in declared if declared else parent['keep_all']
+        """keep-all은 어느 속성에 있어도 켠다. 끄는 것은 표준 word-break의 알려진 값뿐이다. inherit·unset·모르는 값은
+        브라우저가 부모 값을 이어 쓰고, -ms-word-break는 Chrome이 읽지 않는다."""
+        if 'keep-all' in (style.get('word-break'), style.get('-ms-word-break')):
+            return True
+        if style.get('word-break') in ('normal', 'break-all', 'break-word', 'auto-phrase'):
+            return False
+        return parent['keep_all']
 
     def next_state(self, tag: str, attrs: dict, style: dict) -> dict:
         parent = self.state()
