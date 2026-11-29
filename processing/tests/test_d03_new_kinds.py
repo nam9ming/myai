@@ -10,14 +10,15 @@ import unittest
 from unittest.mock import patch
 
 from processing.collection import (
-    arthall_batch, edu_course_batch, gosi_batch, library_program_batch, reference_tables, sports_batch, youth_batch,
+    arthall_batch, edu_course_batch, gosi_batch, library_program_batch, reference_tables, road_closures, sports_batch,
+    youth_batch,
 )
 from processing.collection.d03 import prepare
 from processing.collection.d03_sources import capture_assets
 from processing.collection.official_web import SourceHTTPError
 from processing.tests import (
     test_arthall, test_edu_courses, test_gosi_notices, test_library_programs, test_reference_garbage, test_reference_tables,
-    test_sports_notices,
+    test_road_closures, test_sports_notices,
     test_youth_policy,
 )
 
@@ -185,15 +186,77 @@ class NewKindD03Test(unittest.TestCase):
         finally:
             listing.write_bytes(original)
 
-    def test_garbage_schedule_capture_is_not_a_reference_input(self):
-        # 수거요일은 여러 쪽 원본이라 아직 연결하지 않았다. 형식 오류(KeyError)가 아니라 거부로 끝나야 한다.
+    def raw_review(self, kind, name, assets, url):
+        """수집 이름·원본 키·원문 주소를 직접 정한 검토 JSON(같은 원본 키를 여러 문서에 쓸 수 있다)."""
+        self.count += 1
+        documents = [{
+            "asset": key, "official_url": url, "document_id": f"40000000-0000-4000-8000-{self.count:06d}{index:06d}",
+            "document_version_id": f"50000000-0000-4000-8000-{self.count:06d}{index:06d}", "version_no": 1,
+            "publisher": "안성시", "title": "사람이 검토한 합성 제목", "published_date": None, "official_number": None,
+            "collected_at": None, "cleaned_text": "사람이 검토한 합성 본문", "redaction_log": [],
+        } for index, key in enumerate(assets)]
+        path = self.private / f"review-{self.count}.json"
+        path.write_text(json.dumps({"archive_kind": kind, "archive_name": name, "data_kind": "synthetic",
+                                    "documents": documents}, ensure_ascii=False))
+        return path
+
+    def test_garbage_schedule_pages_are_reference_inputs(self):
         garbage = test_reference_garbage
         with (patch.object(reference_tables, "sleep"),
               patch.object(reference_tables, "fetch_garbage_robots", return_value=garbage.MAINTENANCE),
               patch.object(reference_tables, "fetch_garbage_page", side_effect=lambda number: garbage.page(number).encode())):
             reference_tables.capture_reference("garbage-schedule", "garbage", self.private / reference_tables.REFERENCE_SECTION)
-        with self.assertRaisesRegex(ValueError, "수거요일"):
-            capture_assets(self.private, "reference", "garbage", {"garbage-schedule"})
+        url = reference_tables.GARBAGE_URL
+        self.assertEqual(prepare(self.raw_review("reference", "garbage", ["1", "3"], url), "garbage-ok", self.private)
+                         ["documents"], 2)
+        documents = self.prepared("garbage-ok")
+        capture = json.loads((self.private / reference_tables.REFERENCE_SECTION / "garbage" / "capture.json").read_bytes())
+        for document, entry in zip(documents, (capture["pages"][0], capture["pages"][2])):
+            self.assertEqual((document["raw_asset_path"], document["raw_sha256"], document["collection_method"],
+                              document["official_url"], document["collected_at"]),
+                             (f"{reference_tables.REFERENCE_SECTION}/garbage/{entry['file']}", entry["sha256"],
+                              "official-web-garbage-schedule", url, entry["fetched_at"].replace("+00:00", "Z")))
+        # 쪽은 모두 같은 주소라 주소 중복 대조에서 빠진다. 같은 쪽을 새 문서 ID로 다시 준비할 수 있다(쪽은 해시로 구분).
+        prepare(self.raw_review("reference", "garbage", ["1"], url), "garbage-again", self.private)
+        listing = self.private / reference_tables.REFERENCE_SECTION / "garbage" / "list-2.html"
+        original = listing.read_bytes()
+        for review in (self.raw_review("reference", "garbage", ["library-hours"], url),
+                       self.raw_review("reference", "garbage", ["4"], url),
+                       self.raw_review("reference", "garbage", ["1", "1"], url),
+                       self.raw_review("reference", "garbage", ["1"], url + "&x=1")):
+            with self.subTest(review=review.name), self.assertRaises(ValueError):
+                prepare(review, f"garbage-bad-{self.count}", self.private)
+        listing.write_bytes(original + b" ")
+        try:
+            with self.assertRaises(ValueError):
+                prepare(self.raw_review("reference", "garbage", ["2"], url), "garbage-tampered", self.private)
+        finally:
+            listing.write_bytes(original)
+
+    def test_road_closure_pages_are_api_inputs(self):
+        closures = test_road_closures
+        root = self.private / road_closures.CLOSURE_SECTION
+        responses = [closures.page([closures.item(), closures.item(limtPlanSeq="2")]), closures.page([], total=0)]
+        with patch.object(road_closures, "sleep"), patch.object(road_closures, "fetch_page", side_effect=responses):
+            road_closures.collect_road_closures("0010", "closures", root, closures.KEY, closures.DATES)
+            road_closures.collect_road_closures("0010", "empty", root, closures.KEY, closures.DATES)
+        record = json.loads((root / "closures" / "closures.json").read_bytes())
+        url = record["responses"][0]["source_url"]
+        # 한 응답 쪽에 안성 구간이 여러 건이면 그 쪽이 여러 문서의 원본이 된다.
+        self.assertEqual(prepare(self.raw_review("road_closures", "closures", ["1", "1"], url), "closures-ok",
+                                 self.private)["documents"], 2)
+        documents = self.prepared("closures-ok")
+        self.assertEqual({(d["raw_asset_path"], d["collection_method"], d["official_url"]) for d in documents},
+                         {(f"{road_closures.CLOSURE_SECTION}/closures/page-1.json", "ex-openapi-road-closures", url)})
+        prepared = (self.private / "collection-d03" / "closures-ok" / "source-import.json").read_text(encoding="utf-8")
+        self.assertNotIn(closures.KEY, prepared)
+        self.assertNotIn(closures.ENCODED_KEY, prepared)
+        # 0건이라 완료되지 않은 묶음, 없는 쪽, 다른 주소는 거부한다.
+        for review in (self.raw_review("road_closures", "empty", ["1"], url),
+                       self.raw_review("road_closures", "closures", ["2"], url),
+                       self.raw_review("road_closures", "closures", ["1"], url + "&x=1")):
+            with self.subTest(review=review.name), self.assertRaises(ValueError):
+                prepare(review, f"closures-bad-{self.count}", self.private)
 
     def test_sports_robots_unavailable_record_is_accepted(self):
         private = self.private / "unavailable"
