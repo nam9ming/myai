@@ -302,6 +302,7 @@ class BoardNoticeTest(unittest.TestCase):
                            ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글'),
                            # 잘림 상자 안이라도 블록이 끝나면 새 줄이라 이어 세지 않는다(자동 리뷰 지적).
                            ('<div style="overflow:hidden"><p>' + 'a' * 15 + '</p>' + 'b' * 15 + '</div>', 'a' * 15 + '\n' + 'b' * 15),
+                           ('<div style="overflow:hidden"><section>' + 'a' * 20 + '</section><section>' + 'b' * 20 + '</section></div>', 'a' * 20 + 'b' * 20),
                            ('<span style="opacity:0.95"><span style="opacity:0.95">두 겹</span></span>', '두 겹'),
                            ('<div style="overflow:hidden"><span style="padding:2px 10px; margin-right:6px">배지</span>본문</div>', '배지본문'),
                            # 12px·9pt 본문 안 위첨자·작은 글자는 브라우저에서 10px이다. BOM·전각 공백 빈 줄도 받는다.

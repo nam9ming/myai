@@ -32,6 +32,8 @@ _TABLE_SECTIONS = {'thead', 'tbody', 'tfoot'}
 _PARAGRAPH_BREAKS = frozenset('address article aside blockquote center details dialog dir div dl fieldset figcaption figure '
                               'footer form h1 h2 h3 h4 h5 h6 header hgroup hr listing main menu nav ol p plaintext pre search '
                               'section summary table ul xmp'.split())
+# 새 줄에서 시작하는 블록 경계. 잘림 상자 안 이어 세기를 여기서 끊는다(잘림 상자 안에서는 display를 바꿀 수 없다).
+_LINE_BOXES = _BLOCK_TAGS | _PARAGRAPH_BREAKS | {'li', 'dd', 'dt'}
 
 
 def parse_library_csv(text: str) -> list[dict]:
@@ -610,7 +612,7 @@ class _NoticeParser(PinnedHTMLParser):
         if self.section == 'description' and tag == 'img' and not self.hidden_depth:
             self.review_flags.add('inline_image')
         if not self.hidden_depth:
-            if tag in _BLOCK_TAGS:
+            if tag in _LINE_BOXES:
                 self.clip_width = 0.0
             style = _declarations(attrs.get('style') or '')
             parent = self.tags[-1]
@@ -737,7 +739,7 @@ class _NoticeParser(PinnedHTMLParser):
             return
         if tag in _VOID_TAGS:
             return
-        if tag in _BLOCK_TAGS:
+        if tag in _LINE_BOXES:
             self.clip_width = 0.0  # 블록이 끝나면 다음 글자는 새 줄에서 시작한다.
         if self.section == 'description' and not self.hidden_depth:
             optional = {'p'}
