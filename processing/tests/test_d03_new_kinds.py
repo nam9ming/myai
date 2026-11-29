@@ -258,6 +258,8 @@ class NewKindD03Test(unittest.TestCase):
         documents = self.prepared("closures-ok")
         self.assertEqual({(d["raw_asset_path"], d["collection_method"], d["official_url"]) for d in documents},
                          {(f"{road_closures.CLOSURE_SECTION}/closures/page-1.json", "ex-openapi-road-closures", url)})
+        # API 응답 쪽은 주소 중복 대조 대상이 아니라 다른 준비에서 같은 쪽을 다시 써도 된다(포털·파일데이터 API와 같다).
+        prepare(self.raw_review("road_closures", "closures", ["1"], url), "closures-again", self.private)
         prepared = (self.private / "collection-d03" / "closures-ok" / "source-import.json").read_text(encoding="utf-8")
         self.assertNotIn(closures.KEY, prepared)
         self.assertNotIn(closures.ENCODED_KEY, prepared)
