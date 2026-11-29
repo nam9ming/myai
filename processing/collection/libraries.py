@@ -308,13 +308,15 @@ _FONT_SIZE_ATTR_PX = {'1': 10, '2': 13, '3': 16, '4': 18, '5': 24, '6': 32, '7':
 # 줄 높이가 글자 크기의 이 비율보다 작으면 줄이 많이 겹쳐 뒤 줄 배경이 앞 줄을 덮는다. 실제 본문 735건의 최솟값은
 # 0.65(시청 202708: 130% 줄 높이 문단 안 24pt 제목)이고 그다음은 1.2 이상이다.
 _LINE_OVERLAP = 0.6
-_ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False}
+_ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
+               'spacing': 0.0}
 # 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
 _CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
 _TEXT_FONT_MINIMUM = 10  # px. 글자가 있는 곳의 실제 크기 하한(실제 최솟값 10pt≈13.3px)
-# 잘림 상자 안에서 줄을 바꿀 자리 없이 이어지는 글자열(영문·숫자·기호)의 예상 폭 상한(글자 수×글자 크기 px). 넘치면 상자 밖으로
-# 나간다. 16px 글자 37자쯤이다. shortcut: 상자가 이보다 좁게 놓이는 경우(좁은 칸 안의 카드 등)는 폭을 계산하지 않는다.
-_CLIP_WIDTH = 600
+# 잘림 상자 안에서 줄을 바꿀 자리 없이 이어지는 글자열(영문·숫자·기호)의 예상 폭 상한. 글자마다 1em에 양수 자간을 더해 센다.
+# 허용 목록이 만들 수 있는 가장 좁은 내용 폭(max-width 500px − 좌우 padding 100px 미만)인 300px로 잡는다(16px이면 18자).
+# shortcut: 상자가 바깥 요소 때문에 이보다 좁게 놓이는 경우(좁은 칸 안의 카드 등)는 계산하지 않는다.
+_CLIP_WIDTH = 300
 
 
 def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str, float]]) -> tuple:
@@ -614,7 +616,20 @@ class _NoticeParser(PinnedHTMLParser):
         return {'font': font, 'line': line, 'in_flex': parent['in_flex'] or style.get('display') in ('flex', 'inline-flex'),
                 'clip': parent['clip'] or style.get('overflow', 'visible') != 'visible',
                 'indent': parent['indent'] if indent is None else indent[0] < 0,
-                'keep_all': self.keep_all(style, parent)}
+                'keep_all': self.keep_all(style, parent),
+                'spacing': self.spacing(style, font, parent)}
+
+    @staticmethod
+    def spacing(style: dict, font: float, parent: dict) -> float:
+        """상속되는 양수 자간(px). 음수는 폭을 줄이므로 0으로 둔다."""
+        value = style.get('letter-spacing')
+        if value is None or value == 'inherit':
+            return parent['spacing']
+        length = _length(value) if value != 'normal' else (0, 'px')
+        if length is None:
+            return parent['spacing']
+        number, unit = length
+        return max(0.0, {'px': number, 'pt': number * 4 / 3, 'em': number * font, 'rem': number * 16}.get(unit, 0.0))
 
     def handle_endtag(self, tag):
         if not self.tags:
@@ -671,7 +686,7 @@ class _NoticeParser(PinnedHTMLParser):
         state = self.state()
         if state['clip']:
             # 인라인 태그·주석으로 나뉜 조각도 이어 센다. 공백·블록 경계·br에서만 끊긴다. 폭은 글자 수×현재 글자 크기다.
-            widths = [len(piece) * state['font'] for piece in re.split(_CLIP_BREAKS, data)]
+            widths = [len(piece) * (state['font'] + state['spacing']) for piece in re.split(_CLIP_BREAKS, data)]
             widths[0] += self.clip_width
             self.clip_width = widths[-1]
             if max(widths) > _CLIP_WIDTH:

@@ -301,7 +301,7 @@ class BoardNoticeTest(unittest.TestCase):
                            ('<h1 style="font-size:inherit; line-height:16px">제목</h1>', '제목'),
                            ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글'),
                            # 잘림 상자 안이라도 블록이 끝나면 새 줄이라 이어 세지 않는다(자동 리뷰 지적).
-                           ('<div style="overflow:hidden"><p>' + 'a' * 20 + '</p>' + 'b' * 20 + '</div>', 'a' * 20 + '\n' + 'b' * 20),
+                           ('<div style="overflow:hidden"><p>' + 'a' * 15 + '</p>' + 'b' * 15 + '</div>', 'a' * 15 + '\n' + 'b' * 15),
                            # 12px·9pt 본문 안 위첨자·작은 글자는 브라우저에서 10px이다. BOM·전각 공백 빈 줄도 받는다.
                            ('<p style="font-size:12px">면적 100m<sup>2</sup></p>', '면적 100m2'),
                            ('<p style="font-size:9pt">표 안 글<sup>※</sup></p>', '표 안 글※'),
@@ -419,6 +419,8 @@ class BoardNoticeTest(unittest.TestCase):
             '<p style="overflow:hidden; word-break:keep-all">숨김</p>',
             '<div style="overflow:hidden">' + 'a' * 40 + '숨김</div>',
             '<div style="overflow:hidden; font-size:100px">WWWWWWW숨김</div>',
+            '<div style="overflow:hidden; max-width:500px; padding:0 99px">' + 'W' * 19 + '숨김</div>',
+            '<div style="overflow:hidden; letter-spacing:20px">' + 'W' * 9 + '숨김</div>',
             '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
             *(f'<div style="word-break:keep-all"><p style="{reset}; overflow:hidden">' + '가' * 20 + '숨김</p></div>'
               for reset in ('word-break:inherit', 'word-break:unset', 'word-break:foo', '-ms-word-break:normal')),
