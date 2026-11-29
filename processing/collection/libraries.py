@@ -88,7 +88,7 @@ _SYMBOL_FONTS = frozenset(('webdings', 'wingdings', 'wingdings 2', 'wingdings 3'
 _BIDI_CLASSES = frozenset(('R', 'AL', 'AN', 'RLE', 'LRE', 'RLO', 'LRO', 'PDF', 'RLI', 'LRI', 'FSI', 'PDI'))
 _BIDI_MARKS = frozenset('\u200e\u200f\u061c')
 # 미배정 문자도 이 범위에서는 브라우저가 오른쪽에서 왼쪽으로 본다(DerivedBidiClass 기본값). 파이썬 버전과 무관하게 막는다.
-_RTL_RANGES = ((0x0590, 0x08FF), (0xFB1D, 0xFDFF), (0xFE70, 0xFEFF), (0x10800, 0x10FFF), (0x1E800, 0x1EFFF))
+_RTL_RANGES = ((0x0590, 0x08FF), (0xFB1D, 0xFDFF), (0xFE70, 0xFEFE), (0x10800, 0x10FFF), (0x1E800, 0x1EFFF))  # U+FEFF(BOM)는 BN
 _BODY_ATTRS = frozenset('abbr action align alt bgcolor border cellpadding cellspacing cite class color colspan datetime '
                         'contenteditable dir face headers height href id lang method name onclick onerror open rel reversed rowspan '
                         'scope size span src start style summary target title type valign value width'.split())
@@ -300,8 +300,8 @@ def _vertical_padding(style: dict) -> list[str]:
 
 # 줄 높이는 상속되므로 요소마다 실제 글자 크기와 줄 높이를 이어서 계산한다. 페이지 CSS는 알 수 없어 16px·normal에서 시작한다.
 _FONT_WORDS_PX = {'medium': 16, 'large': 18, 'x-large': 24, 'xx-large': 32}
-_TAG_FONT_SCALE = {'h1': 2, 'h2': 1.5, 'h3': 1.17, 'h5': 0.83, 'h6': 0.67, 'big': 1.2, 'small': 0.83, 'sub': 0.83,
-                   'sup': 0.83}
+_TAG_FONT_SCALE = {'h1': 2, 'h2': 1.5, 'h3': 1.17, 'h5': 0.83, 'h6': 0.67, 'big': 1.2, 'small': 1 / 1.2, 'sub': 1 / 1.2,
+                   'sup': 1 / 1.2}  # small·sub·sup는 브라우저의 smaller(1/1.2)다.
 _FONT_SIZE_ATTR_PX = {'1': 10, '2': 13, '3': 16, '4': 18, '5': 24, '6': 32, '7': 48}
 # 줄 높이가 글자 크기의 이 비율보다 작으면 줄이 많이 겹쳐 뒤 줄 배경이 앞 줄을 덮는다. 실제 본문 735건의 최솟값은
 # 0.65(시청 202708: 130% 줄 높이 문단 안 24pt 제목)이고 그다음은 1.2 이상이다.
@@ -511,6 +511,15 @@ class _NoticeParser(PinnedHTMLParser):
                 optional = _CELLS | _TABLE_SECTIONS | {'tr'}
             if tag in _PARAGRAPH_BREAKS or optional:
                 self.close_optional(optional | {'p'})
+            # 브라우저는 사이에 열린 인라인을 건너뛰어 p·li를 닫거나 a 안의 a·제목 안의 제목을 닫는다. 이 파서의 스택은 그대로라
+            # 글자 크기·줄 높이·들여쓰기 상속이 달라지므로 그런 꼴은 거부한다(저장 원본 0건).
+            headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
+            if ((tag in _PARAGRAPH_BREAKS and 'p' in self.tags[self.section_depth:])
+                    or (tag == 'li' and self.tags[-1] not in ('ul', 'ol', 'menu'))
+                    or (tag in ('dt', 'dd') and self.tags[-1] != 'dl')
+                    or (tag == 'a' and 'a' in self.tags[self.section_depth:])
+                    or (tag in headings and self.tags[-1] in headings)):
+                raise ValueError(_HIDDEN_ERROR.format(self.label))
 
         if not self.hidden_depth:
             if len(self.tags) == 1 and tag == 'dl' and 'view_file' in classes:
@@ -626,6 +635,9 @@ class _NoticeParser(PinnedHTMLParser):
             if tag == 'table':
                 optional.update(_TABLE_SECTIONS)
             if self.tags[-1] != tag:
+                if tag in _INLINE_TAGS:
+                    # 브라우저는 사이에 p 같은 블록이 열려 있으면 이 종료 태그를 무시해 뒤 내용이 인라인 안에 남는다.
+                    raise ValueError(_HIDDEN_ERROR.format(self.label))
                 self.close_optional(optional - {tag})
         if self.tags[-1] != tag:
             raise ValueError(self.label + ' HTML 구조가 올바르지 않습니다.')
@@ -658,8 +670,8 @@ class _NoticeParser(PinnedHTMLParser):
             self.clip_run = pieces[-1]
             if any(len(piece) >= _CLIP_RUN for piece in pieces):
                 return True
-        if not data.strip(' \t\n\r\f\xa0\u200b'):
-            return False
+        if all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data):
+            return False  # 공백(전각 공백 포함)·서식 문자(ZWSP·BOM·SHY 등)만이면 그려지는 글자가 없다.
         return self.tags[-1] in _TABLE_CHILDREN or state['font'] < _TEXT_FONT_MINIMUM
 
     def close_optional(self, tags):

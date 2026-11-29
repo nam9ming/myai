@@ -300,6 +300,11 @@ class BoardNoticeTest(unittest.TestCase):
                            ('<p><span style="letter-spacing: -1.4pt; font-size: 18.0pt">공사 안내</span></p>', '공사 안내'),
                            ('<h1 style="font-size:inherit; line-height:16px">제목</h1>', '제목'),
                            ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글'),
+                           # 12px·9pt 본문 안 위첨자·작은 글자는 브라우저에서 10px이다. BOM·전각 공백 빈 줄도 받는다.
+                           ('<p style="font-size:12px">면적 100m<sup>2</sup></p>', '면적 100m2'),
+                           ('<p style="font-size:9pt">표 안 글<sup>※</sup></p>', '표 안 글※'),
+                           ('<p>\ufeff안내 문구</p>', '\ufeff안내 문구'),
+                           ('<p style="font-size:5pt">&#12288;</p><p>본문</p>', '본문'),
                            # 기본 줄바꿈에서 한글은 글자 사이에서 줄을 바꾸므로 공백 없는 긴 한글도 받는다(자동 리뷰 지적).
                            ('<div style="overflow: hidden"><p>' + '가' * 60 + '</p></div>', '가' * 60)):
             with self.subTest(body=body):
@@ -414,6 +419,12 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
             *(f'<div style="word-break:keep-all"><p style="{reset}; overflow:hidden">' + '가' * 20 + '숨김</p></div>'
               for reset in ('word-break:inherit', 'word-break:unset', 'word-break:foo', '-ms-word-break:normal')),
+            # 마지막 독립 검증(2026-11-30): 브라우저의 암묵적 닫힘·무시되는 종료 태그로 상속 검사를 우회
+            '<div style="font-size:4px"><p><span style="font-size:16px">안내<p>숨김</span></p></div>',
+            '<ul style="font-size:4px"><li><span style="font-size:16px">항목<li>숨김</li></span></li></ul>',
+            '<div style="font-size:4px"><a href="#"><span style="font-size:16px">링크<a href="#">숨김</a></span></a></div>',
+            '<div style="font-size:4px"><h2><h1>숨김</h1></h2></div>', '<p><li>숨김</li></p>', '<dd>숨김</dd>',
+            '<div><span style="font-size:4px"><p>&nbsp;</span>숨김</div>',
             '<div style="overflow:hidden">' + '<span>a</span>' * 40 + '숨김</div>',
             '<div style="overflow:hidden">' + 'a<!--x-->' * 40 + '숨김</div>',
             '<div style="overflow:hidden"><table><tr>' + '<td>칸</td>' * 30 + '<td>숨김</td></tr></table></div>',
