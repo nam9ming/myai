@@ -428,6 +428,8 @@ class BoardNoticeTest(unittest.TestCase):
             # 잘림 상자 바깥 조상의 좌우 여백도 쓸 수 있는 폭을 줄인다(자동 보안 검토).
             '<div style="padding:0 99px"><div style="overflow:hidden">' + 'W' * 19 + '숨김</div></div>',
             '<div style="margin:0 2em"><div style="overflow:hidden">숨김</div></div>',
+            '<blockquote><blockquote><blockquote><div style="overflow:hidden">' + 'W' * 17 + '숨김</div></blockquote></blockquote></blockquote>',
+            '<ul><li><ul><li><div style="overflow:hidden">' + 'W' * 27 + '숨김</div></li></ul></li></ul>',
             '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
             *(f'<div style="word-break:keep-all"><p style="{reset}; overflow:hidden">' + '가' * 20 + '숨김</p></div>'
               for reset in ('word-break:inherit', 'word-break:unset', 'word-break:foo', '-ms-word-break:normal')),

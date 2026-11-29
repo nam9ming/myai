@@ -313,6 +313,8 @@ _LINE_OVERLAP = 0.6
 # 다른 칸과 폭을 나누는 표 칸 아래나 px·pt 밖의 값은 폭을 모른다(None). 잘림 상자는 폭을 아는 곳에만 받고, 줄을 바꿀 자리
 # 없이 이어지는 글자열(영문·숫자·기호)은 글자마다 1em에 양수 자간을 더한 폭이 쓸 수 있는 폭을 넘으면 잘린다.
 _CLIP_BASE = 500
+# 브라우저 기본 좌우 들여쓰기(px). 인라인 스타일로 바꿔도 그대로 빼 폭을 좁게(안전한 쪽으로) 잡는다.
+_UA_INDENT = {'blockquote': 80, 'figure': 80, 'ul': 40, 'ol': 40, 'menu': 40, 'dir': 40, 'dd': 40}
 _CLIP_MINIMUM = 50
 _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
                'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False}
@@ -666,7 +668,7 @@ class _NoticeParser(PinnedHTMLParser):
         limit = _length(style['max-width']) if style.get('max-width', 'none') != 'none' else None
         if limit is not None and limit[1] == 'px':
             width = min(width, limit[0])
-        return width - extent
+        return width - extent - _UA_INDENT.get(tag, 0)
 
     @staticmethod
     def spacing(style: dict, font: float, parent: dict) -> float:
