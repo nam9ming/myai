@@ -17,6 +17,7 @@ from .libraries import board_parser_version, parse_board_notice
 from .official_web import BOARDS, DETAIL_MAX_BYTES, ROAD_STATES, board_detail_url, detail_url, road_detail_url
 from .odcloud import ODCLOUD_SECTION, read_odcloud_snapshot
 from .portal import read_portal_snapshot
+from .road_closures import CLOSURE_SECTION, read_road_closure_snapshot
 from .road_works import PARSER_VERSION as ROAD_PARSER_VERSION, parse_road_detail
 
 
@@ -170,6 +171,8 @@ def _web_assets(private_root: Path, kind: str, name: str, asset_keys: set[str]) 
 _API_ARCHIVES = {
     "portal": (PORTAL_SECTION, read_portal_snapshot, "포털 API", "data-go-kr-api"),
     "odcloud": (ODCLOUD_SECTION, read_odcloud_snapshot, "파일데이터 API", "data-go-kr-odcloud-api"),
+    # 읽기 함수는 완료(`complete`)된 묶음만 받는다. 응답 주소에는 인증 키가 없다.
+    "road_closures": (CLOSURE_SECTION, read_road_closure_snapshot, "고속도로 차단 계획 API", "ex-openapi-road-closures"),
 }
 
 
@@ -256,11 +259,17 @@ def _with_listing(read, missing: str, listing_method: str):
 
 
 def _reference_page(private_root: Path, name: str, _keys: set[str]) -> dict[str, dict]:
-    """기준표 수집 하나는 페이지 하나라 원본 키는 수집 기록의 기준표 이름(`library-hours`)이다."""
+    """이용시간 기준표는 페이지 하나라 원본 키가 기준표 이름(`library-hours`)이다. 수거요일은 쪽마다 원본이 있어
+    파싱된 쪽의 번호(`1`…)가 원본 키다."""
     section = reference_tables.REFERENCE_SECTION
     _, receipt = reference_tables.read_reference_capture(private_root / section, name)
-    if receipt["page"] != "library-hours":  # 수거요일은 여러 쪽 원본이라 아직 연결하지 않았다.
-        raise ValueError("생활쓰레기 수거요일 기준표는 아직 D03에 연결하지 않았습니다.")
+    if receipt["page"] == reference_tables.GARBAGE:
+        # 2쪽부터는 같은 주소에 POST로 받아 원문 주소로는 쪽을 구분할 수 없다. 그래서 주소 중복 대조에서 빼는 등록
+        # 방식을 쓰고, 쪽은 원본 경로·해시로 구분한다.
+        return {str(entry["page"]): {"raw_asset_path": (Path(section) / name / entry["file"]).as_posix(),
+                                     "raw_sha256": entry["sha256"], "official_url": entry["source_url"],
+                                     "collected_at": entry["fetched_at"], "collection_method": GARBAGE_METHOD}
+                for entry in receipt["pages"] if entry["status"] == "parsed"}
     return {receipt["page"]: {"raw_asset_path": (Path(section) / name / "page.html").as_posix(),
                               "raw_sha256": receipt["raw"]["sha256"], "official_url": receipt["source_url"],
                               "collected_at": receipt["fetched_at"]}}
@@ -268,6 +277,7 @@ def _reference_page(private_root: Path, name: str, _keys: set[str]) -> dict[str,
 
 LISTING_METHOD = "official-web-library-program-listing"
 YOUTH_LISTING_METHOD = "official-web-youth-policy-listing"
+GARBAGE_METHOD = "official-web-garbage-schedule"
 # 수집기의 읽기 함수가 원본 해시와 현재 파서 결과를 먼저 대조한다. 함수가 돌려준 기록의 원본·주소·수신 시각만 쓴다.
 _READ_ARCHIVES = {
     "course": ("official-web-edu-course", edu_course_batch.read_course_batch),
