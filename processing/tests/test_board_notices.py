@@ -270,10 +270,10 @@ class BoardNoticeTest(unittest.TestCase):
         self.assertEqual(parse_library_media(library, notice_id="203043"), [])
         page_script = '<script>var x = "<div hidden>"; /*<!-- Al Chat -- >*/</script><template><p hidden>틀</p></template>'
         shown = page_script + _notice(
-            body='<p>본문</p><!-- 정상 주석 --><!----><details open><summary>요약</summary>내용</details>'
+            body='<p>본문</p><!-- 정상 주석 --><!---->'
                  '<script src="/dwr/engine.js"></script><p style="color:red">강조</p>'
                  '<p style="opacity:0.95; font-size:16px; display:inline-block; font-family:\'맑은 고딕\';'
-                 ' text-indent:-31.4pt; letter-spacing:-0.57px; background-color: rgba(0,0,0,0.1);'
+                 ' text-indent:-31.4pt; margin-left:31.4pt; letter-spacing:-0.57px; background-color: rgba(0,0,0,0.1);'
                  ' max-width:800px; overflow:hidden">글꼴</p>'
                  '<p style="overflow-wrap: break-word; text-wrap: pretty; margin-inline: 0px; margin-block: 0.75rem;'
                  ' white-space-collapse: collapse">붙여 넣은 서식</p>'
@@ -283,7 +283,10 @@ class BoardNoticeTest(unittest.TestCase):
                  '<p>&lt;!-- 예시 문구</p><!-- 메모 -- ><p>숨은 내용</p> --><p>끝</p>') + (
             '<svg><title>마이크 권한이 필요합니다.</title></svg>')
         self.assertEqual(parse_board_notice(shown, board="city", notice_id="203043")["fields"]["description"],
-                         "본문\n요약내용\n강조\n글꼴\n붙여 넣은 서식\n축제 서식\n밑줄\n<!-- 예시 문구\n끝")
+                         "본문\n강조\n글꼴\n붙여 넣은 서식\n축제 서식\n밑줄\n<!-- 예시 문구\n끝")
+        # 표 바로 아래 줄바꿈은 받는다(실제 도서관 공지 202365). 글자는 칸 안의 것만 남는다.
+        self.assertEqual(parse_board_notice(_notice(body='<table><br><tr><td>칸</td></tr></table>'), board="city",
+                                            notice_id="203043")["fields"]["description"].split(), ["칸"])
 
     def test_comment_rules_do_not_depend_on_python_patch_version(self):
         """3.13.5와 3.14는 `--!>`·`-- >`·`<!-->`에서 주석을 닫는지가 달랐다. 결과가 같도록 종료 규칙을 고정한다."""
@@ -341,6 +344,27 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="display:flex; flex-direction:column; justify-content:flex-end"><div>숨김</div></div>',
             '<p style="max-width:100px; overflow:hidden">잘린 글</p>', '<p style="width:10px; overflow:hidden">잘린 글</p>',
             '<p><bdo dir="rtl">12월 31일</bdo></p>', '<div dir="rtl" style="display:flex"><span>하나</span><span>둘</span></div>',
+            # 두 번째 독립 검토(2026-11-30)가 재현한 잘림·덮기·역순
+            '<div style="overflow:hidden;white-space:nowrap"><span>앞</span><span style="padding-left:99px">숨김</span></div>',
+            '<div style="overflow:hidden;line-height:5px"><span>숨김</span></div>',
+            '<div style="display:flex"><span style="overflow:hidden">숨김</span><span>보이는 글</span></div>',
+            '<div style="display:flex"><div><div style="overflow:auto">숨김</div></div></div>',
+            '<p style="font-size:99px;line-height:5px;text-indent:-4.9em"><span>숨김</span></p>',
+            '<p style="text-indent:-30pt">숨김</p>', '<p style="text-indent:-30pt; margin-left:10pt">숨김</p>',
+            '<p><span>가린 글</span></p><p><span style="padding:60px 600px 0px 0px;background-color:white">숨김</span></p>',
+            '<p><span style="border-top:9px solid white">숨김</span></p>',
+            '<span style="float:left">가린 글</span><div style="opacity:0.99;background-color:white">숨김</div>',
+            '<span style="opacity:0.5">숨김</span>', '<span style="font-size:4px">숨김</span>',
+            '<span style="font-size:0.3em">숨김</span>', '<span style="font-size:smaller">숨김</span>',
+            '<span style="font-size:10px;letter-spacing:-2.9px">숨김</span>',
+            '<table><tbody><tr><td>둘</td></tr></tbody><thead><tr><td>숨김</td></tr></thead></table>',
+            '<table><caption align="bottom">숨김</caption><tr><td>칸</td></tr></table>',
+            '<p><span style="float:right">가능</span><span style="float:right">숨김</span></p>',
+            '<table align="right"><tr><td>숨김</td></tr></table>', '<p align="right">숨김</p>',
+            '<details open><p>앞</p><summary>숨김</summary></details>',
+            '<table><tr>숨김<td>칸</td></tr></table>', '<table><tr><p>숨김</p><td>칸</td></tr></table>',
+            '<p style="font-family: Webdings">숨김</p>', '<p>\u202e숨김</p>', '<p style="padding-left:999px">숨김</p>',
+            '<p style="white-space:nowrap">숨김</p>', '<div style="overflow:hidden"><pre>숨김</pre></div>',
             # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
             '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
             '<p style="word-spacing:-0.5em">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
@@ -368,7 +392,7 @@ class BoardNoticeTest(unittest.TestCase):
                          "뒤")
         self.assertEqual(description(_notice(body='<p>앞</p></ div><p>뒤</p>')), "앞\n뒤")
         self.assertEqual(description(_notice(body='<p title="a"class="b">본문</p>')), "본문")
-        self.assertEqual(description(_notice(body='<p style="display:inline !important; opacity:0.5">본문</p>')), "본문")
+        self.assertEqual(description(_notice(body='<p style="display:inline !important; opacity:0.95">본문</p>')), "본문")
         old_script = '<script><!-- document.write(\'<script src=x><\\/script>\'); //--></script>'
         self.assertEqual(description(old_script + _notice(body='<p>본문</p>')), "본문")
         for prefix in ('<title>제목 <!-- a --!></title>', '<textarea><!--</textarea>', '<iframe><!--></iframe>',
