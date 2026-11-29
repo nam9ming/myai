@@ -421,6 +421,10 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="overflow:hidden; font-size:100px">WWWWWWW숨김</div>',
             '<div style="overflow:hidden; max-width:500px; padding:0 99px">' + 'W' * 19 + '숨김</div>',
             '<div style="overflow:hidden; letter-spacing:20px">' + 'W' * 9 + '숨김</div>',
+            '<div style="overflow:hidden; font-size:99px; padding:0 5.9em">W숨김</div>',
+            '<div style="overflow:hidden"><div style="padding:0 99px"><div style="padding:0 99px">' + 'W' * 10 + '숨김</div></div></div>',
+            '<div style="overflow:hidden; padding-left:10%">숨김</div>',
+            '<table><tr><td><div style="overflow:hidden">숨김</div></td></tr></table>',
             '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
             *(f'<div style="word-break:keep-all"><p style="{reset}; overflow:hidden">' + '가' * 20 + '숨김</p></div>'
               for reset in ('word-break:inherit', 'word-break:unset', 'word-break:foo', '-ms-word-break:normal')),

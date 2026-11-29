@@ -309,14 +309,15 @@ _FONT_SIZE_ATTR_PX = {'1': 10, '2': 13, '3': 16, '4': 18, '5': 24, '6': 32, '7':
 # 0.65(시청 202708: 130% 줄 높이 문단 안 24pt 제목)이고 그다음은 1.2 이상이다.
 _LINE_OVERLAP = 0.6
 _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
-               'spacing': 0.0}
+               'spacing': 0.0, 'avail': None, 'in_cell': False}
 # 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
 _CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
 _TEXT_FONT_MINIMUM = 10  # px. 글자가 있는 곳의 실제 크기 하한(실제 최솟값 10pt≈13.3px)
-# 잘림 상자 안에서 줄을 바꿀 자리 없이 이어지는 글자열(영문·숫자·기호)의 예상 폭 상한. 글자마다 1em에 양수 자간을 더해 센다.
-# 허용 목록이 만들 수 있는 가장 좁은 내용 폭(max-width 500px − 좌우 padding 100px 미만)인 300px로 잡는다(16px이면 18자).
-# shortcut: 상자가 바깥 요소 때문에 이보다 좁게 놓이는 경우(좁은 칸 안의 카드 등)는 계산하지 않는다.
-_CLIP_WIDTH = 300
+# 잘림 상자 안의 쓸 수 있는 폭. 잘림 상자는 가장 좁게 잡아 500px(max-width 하한)에서 시작하고, 자신과 안쪽 요소의 좌우
+# margin·padding·테두리(px·pt만, em·rem·%는 계산할 수 없어 거부)를 뺀다. 줄을 바꿀 자리 없이 이어지는 글자열(영문·숫자·기호)은
+# 글자마다 1em에 양수 자간을 더한 폭이 이 폭을 넘으면 잘린다. shortcut: 표 칸 안의 잘림 상자는 폭을 알 수 없어 거부한다.
+_CLIP_BASE = 500
+_CLIP_MINIMUM = 50
 
 
 def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str, float]]) -> tuple:
@@ -364,6 +365,33 @@ def _lines_overlap(metrics: tuple) -> bool:
 def _symbol_font(value: str) -> bool:
     """글꼴 목록(인라인 font-family·<font face>)에 기호 글꼴이 있는지 본다. 따옴표를 떼고 공백을 하나로 모은다."""
     return any(' '.join(name.strip().strip('\'"').split()).lower() in _SYMBOL_FONTS for name in value.split(','))
+
+
+def _horizontal_extent(style: dict) -> float | None:
+    """좌우 margin·padding·테두리 폭의 합(px). 단축·개별·-inline을 모두 더해 크게 잡는다. px·pt 밖의 0 아닌 값이면 None."""
+    total = 0.0
+    values = []
+    for name in ('margin', 'padding'):
+        tokens = style.get(name, '').split()
+        if tokens:
+            values += [tokens[{1: 0, 2: 1, 3: 1, 4: 1}[len(tokens)]], tokens[{1: 0, 2: 1, 3: 1, 4: 3}[len(tokens)]]]
+        values += [style[f'{name}-{side}'] for side in ('left', 'right') if f'{name}-{side}' in style]
+        values += style.get(f'{name}-inline', '').split()
+    for name in ('border', 'border-left', 'border-right'):
+        values += [token for token in style.get(name, '').split() if _DIMENSION.fullmatch(token)] * (2 if name == 'border' else 1)
+    for value in values:
+        if value == 'auto':
+            continue
+        length = _length(value)
+        if length is None:
+            return None
+        number, unit = length
+        if unit not in ('px', 'pt'):
+            if number:
+                return None
+            continue
+        total += abs(number) * (4 / 3 if unit == 'pt' else 1)
+    return total
 
 
 def _left_edge(style: dict, name: str) -> str:
@@ -587,6 +615,13 @@ class _NoticeParser(PinnedHTMLParser):
             return True  # flex 항목은 폭 0까지 줄고, flex 상자는 줄을 바꾸지 않아 항목이 넘친다.
         if clips and parent['indent'] and 'text-indent' not in style:
             return True  # 상속된 음수 들여쓰기가 이 상자의 첫 줄을 왼쪽 밖으로 민다.
+        if clips and parent['in_cell']:
+            return True  # 표 칸 안의 잘림 상자는 폭을 알 수 없다.
+        if parent['clip'] or clips:
+            extent = _horizontal_extent(style)
+            base = parent['avail'] if parent['clip'] else _CLIP_BASE
+            if extent is None or base - extent < _CLIP_MINIMUM:
+                return True  # 쓸 수 있는 폭을 계산할 수 없거나 너무 좁다.
         if (parent['clip'] or clips) and (
                 # 줄을 낱말 단위로만 바꾸면(keep-all, 조상에서 상속돼도) 긴 한글 낱말이 상자 밖으로 나간다.
                 self.keep_all(style, parent)
@@ -617,7 +652,15 @@ class _NoticeParser(PinnedHTMLParser):
                 'clip': parent['clip'] or style.get('overflow', 'visible') != 'visible',
                 'indent': parent['indent'] if indent is None else indent[0] < 0,
                 'keep_all': self.keep_all(style, parent),
-                'spacing': self.spacing(style, font, parent)}
+                'spacing': self.spacing(style, font, parent),
+                'avail': self.avail(style, parent), 'in_cell': parent['in_cell'] or tag in ('td', 'th')}
+
+    @staticmethod
+    def avail(style: dict, parent: dict) -> float | None:
+        if not parent['clip'] and style.get('overflow', 'visible') == 'visible':
+            return None
+        base = parent['avail'] if parent['clip'] else _CLIP_BASE
+        return base - (_horizontal_extent(style) or 0.0)
 
     @staticmethod
     def spacing(style: dict, font: float, parent: dict) -> float:
@@ -689,7 +732,7 @@ class _NoticeParser(PinnedHTMLParser):
             widths = [len(piece) * (state['font'] + state['spacing']) for piece in re.split(_CLIP_BREAKS, data)]
             widths[0] += self.clip_width
             self.clip_width = widths[-1]
-            if max(widths) > _CLIP_WIDTH:
+            if max(widths) > state['avail']:
                 return True
         if all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data):
             return False  # 공백(전각 공백 포함)·서식 문자(ZWSP·BOM·SHY 등)만이면 그려지는 글자가 없다.
