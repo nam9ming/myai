@@ -785,8 +785,12 @@ class _NoticeParser(PinnedHTMLParser):
             widths = [len(piece) * (state['font'] + state['spacing']) for piece in re.split(_CLIP_BREAKS, data)]
             widths[0] += self.clip_width
             self.clip_width = widths[-1]
-            if max(widths) > state['avail'] - state['first_indent']:  # 들여쓴 첫 줄은 그만큼 좁다.
+            room = state['avail'] - state['first_indent']  # 들여쓴 첫 줄은 그만큼 좁다.
+            if max(widths) > room:
                 return True
+            if (state['font'] + state['spacing'] > room
+                    and not all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data)):
+                return True  # 줄을 바꿀 수 있는 한글이라도 글자 하나가 상자보다 넓으면 잘린다.
         if all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data):
             return False  # 공백(전각 공백 포함)·서식 문자(ZWSP·BOM·SHY 등)만이면 그려지는 글자가 없다.
         return self.tags[-1] in _TABLE_CHILDREN or state['font'] < _TEXT_FONT_MINIMUM
