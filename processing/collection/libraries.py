@@ -308,16 +308,17 @@ _FONT_SIZE_ATTR_PX = {'1': 10, '2': 13, '3': 16, '4': 18, '5': 24, '6': 32, '7':
 # 줄 높이가 글자 크기의 이 비율보다 작으면 줄이 많이 겹쳐 뒤 줄 배경이 앞 줄을 덮는다. 실제 본문 735건의 최솟값은
 # 0.65(시청 202708: 130% 줄 높이 문단 안 24pt 제목)이고 그다음은 1.2 이상이다.
 _LINE_OVERLAP = 0.6
+# 쓸 수 있는 폭. 본문 영역을 보수적으로 500px로 보고(shortcut: 페이지 CSS·좁은 화면은 모른다) 모든 요소에서 좌우
+# margin·padding·테두리를 빼고 max-width로 줄인다. inline-block·float는 내용만큼 넓어지되 이 폭까지라 같은 값을 쓰고,
+# 다른 칸과 폭을 나누는 표 칸 아래나 px·pt 밖의 값은 폭을 모른다(None). 잘림 상자는 폭을 아는 곳에만 받고, 줄을 바꿀 자리
+# 없이 이어지는 글자열(영문·숫자·기호)은 글자마다 1em에 양수 자간을 더한 폭이 쓸 수 있는 폭을 넘으면 잘린다.
+_CLIP_BASE = 500
+_CLIP_MINIMUM = 50
 _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
-               'spacing': 0.0, 'avail': None, 'in_cell': False}
+               'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False}
 # 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
 _CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
 _TEXT_FONT_MINIMUM = 10  # px. 글자가 있는 곳의 실제 크기 하한(실제 최솟값 10pt≈13.3px)
-# 잘림 상자 안의 쓸 수 있는 폭. 잘림 상자는 가장 좁게 잡아 500px(max-width 하한)에서 시작하고, 자신과 안쪽 요소의 좌우
-# margin·padding·테두리(px·pt만, em·rem·%는 계산할 수 없어 거부)를 뺀다. 줄을 바꿀 자리 없이 이어지는 글자열(영문·숫자·기호)은
-# 글자마다 1em에 양수 자간을 더한 폭이 이 폭을 넘으면 잘린다. shortcut: 표 칸 안의 잘림 상자는 폭을 알 수 없어 거부한다.
-_CLIP_BASE = 500
-_CLIP_MINIMUM = 50
 
 
 def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str, float]]) -> tuple:
@@ -615,13 +616,10 @@ class _NoticeParser(PinnedHTMLParser):
             return True  # flex 항목은 폭 0까지 줄고, flex 상자는 줄을 바꾸지 않아 항목이 넘친다.
         if clips and parent['indent'] and 'text-indent' not in style:
             return True  # 상속된 음수 들여쓰기가 이 상자의 첫 줄을 왼쪽 밖으로 민다.
-        if clips and parent['in_cell']:
-            return True  # 표 칸 안의 잘림 상자는 폭을 알 수 없다.
         if parent['clip'] or clips:
-            extent = _horizontal_extent(style)
-            base = parent['avail'] if parent['clip'] else _CLIP_BASE
-            if extent is None or base - extent < _CLIP_MINIMUM:
-                return True  # 쓸 수 있는 폭을 계산할 수 없거나 너무 좁다.
+            avail = self.avail(tag, style, parent)
+            if avail is None or avail < _CLIP_MINIMUM:
+                return True  # 잘림 상자 안팎의 쓸 수 있는 폭을 계산할 수 없거나 너무 좁다.
         if (parent['clip'] or clips) and (
                 # 줄을 낱말 단위로만 바꾸면(keep-all, 조상에서 상속돼도) 긴 한글 낱말이 상자 밖으로 나간다.
                 self.keep_all(style, parent)
@@ -653,14 +651,22 @@ class _NoticeParser(PinnedHTMLParser):
                 'indent': parent['indent'] if indent is None else indent[0] < 0,
                 'keep_all': self.keep_all(style, parent),
                 'spacing': self.spacing(style, font, parent),
-                'avail': self.avail(style, parent), 'in_cell': parent['in_cell'] or tag in ('td', 'th')}
+                'avail': self.avail(tag, style, parent), 'in_cell': parent['in_cell'] or tag in ('td', 'th')}
 
     @staticmethod
-    def avail(style: dict, parent: dict) -> float | None:
-        if not parent['clip'] and style.get('overflow', 'visible') == 'visible':
+    def avail(tag: str, style: dict, parent: dict) -> float | None:
+        """이 요소 안에서 쓸 수 있는 폭(px). 폭이 내용에 따라 정해지거나 계산할 수 없으면 None."""
+        if parent['avail'] is None or tag in ('td', 'th', 'table') or style.get('display') in (
+                'table', 'table-cell', 'table-row'):
             return None
-        base = parent['avail'] if parent['clip'] else _CLIP_BASE
-        return base - (_horizontal_extent(style) or 0.0)
+        extent = _horizontal_extent(style)
+        if extent is None:
+            return None
+        width = parent['avail']
+        limit = _length(style['max-width']) if style.get('max-width', 'none') != 'none' else None
+        if limit is not None and limit[1] == 'px':
+            width = min(width, limit[0])
+        return width - extent
 
     @staticmethod
     def spacing(style: dict, font: float, parent: dict) -> float:
