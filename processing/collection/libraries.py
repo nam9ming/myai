@@ -28,8 +28,10 @@ _BLOCK_TAGS = frozenset('br div h1 h2 h3 h4 h5 h6 li p table tr'.split())
 _HIDDEN_TAGS = frozenset(('script', 'style', 'template'))
 _CELLS = {'td', 'th'}
 _TABLE_SECTIONS = {'thead', 'tbody', 'tfoot'}
-_PARAGRAPH_BREAKS = frozenset('address article aside blockquote div dl fieldset footer form '
-                              'h1 h2 h3 h4 h5 h6 header hr menu nav ol p pre section table ul'.split())
+# HTML 명세에서 열린 p를 닫는 시작 태그(button 범위). li·dd·dt는 아래 선택적 닫힘에서 따로 다룬다.
+_PARAGRAPH_BREAKS = frozenset('address article aside blockquote center details dialog dir div dl fieldset figcaption figure '
+                              'footer form h1 h2 h3 h4 h5 h6 header hgroup hr listing main menu nav ol p plaintext pre search '
+                              'section summary table ul xmp'.split())
 
 
 def parse_library_csv(text: str) -> list[dict]:
@@ -514,7 +516,7 @@ class _NoticeParser(PinnedHTMLParser):
             # 브라우저는 사이에 열린 인라인을 건너뛰어 p·li를 닫거나 a 안의 a·제목 안의 제목을 닫는다. 이 파서의 스택은 그대로라
             # 글자 크기·줄 높이·들여쓰기 상속이 달라지므로 그런 꼴은 거부한다(저장 원본 0건).
             headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
-            if ((tag in _PARAGRAPH_BREAKS and 'p' in self.tags[self.section_depth:])
+            if ((tag in _PARAGRAPH_BREAKS | {'li', 'dd', 'dt'} and 'p' in self.tags[self.section_depth:])
                     or (tag == 'li' and self.tags[-1] not in ('ul', 'ol', 'menu'))
                     or (tag in ('dt', 'dd') and self.tags[-1] != 'dl')
                     or (tag == 'a' and 'a' in self.tags[self.section_depth:])
