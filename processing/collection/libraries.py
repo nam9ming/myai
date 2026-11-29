@@ -221,7 +221,7 @@ _STYLE_RULES = {
     'gap': lambda v: v == '10px',
     # 글꼴 이름은 함수·이스케이프 없이 글자만 받는다.
     'font-family': lambda v: bool(re.fullmatch(r'[\w\s\'",.-]+', v)) and not any(
-        name.strip(' \'"') in _SYMBOL_FONTS for name in v.split(',')),
+        ' '.join(name.strip().strip('\'"').split()) in _SYMBOL_FONTS for name in v.split(',')),
     # 아래 속성은 값이 낱말 하나일 때만 받는다. 낱말 값으로는 글자를 감추지 못한다.
     **dict.fromkeys(('text-align', 'vertical-align', 'font-style', 'font-variant-ligatures', 'font-variant-caps',
                      'font-variant-numeric', 'font-variant-east-asian', 'font-variant-alternates',
@@ -290,12 +290,66 @@ def _vertical_padding(style: dict) -> list[str]:
     return vertical + [style[name] for name in ('padding-top', 'padding-bottom') if name in style]
 
 
+# 줄 높이는 상속되므로 요소마다 실제 글자 크기와 줄 높이를 이어서 계산한다. 페이지 CSS는 알 수 없어 16px·normal에서 시작한다.
+_FONT_WORDS_PX = {'medium': 16, 'large': 18, 'x-large': 24, 'xx-large': 32}
+_TAG_FONT_SCALE = {'h1': 2, 'h2': 1.5, 'h3': 1.17, 'h5': 0.83, 'h6': 0.67, 'big': 1.2, 'small': 0.83, 'sub': 0.83,
+                   'sup': 0.83}
+_FONT_SIZE_ATTR_PX = {'1': 10, '2': 13, '3': 16, '4': 18, '5': 24, '6': 32, '7': 48}
+# 줄 높이가 글자 크기의 이 비율보다 작으면 줄이 많이 겹쳐 뒤 줄 배경이 앞 줄을 덮는다. 실제 본문 735건의 최솟값은
+# 0.65(시청 202708: 130% 줄 높이 문단 안 24pt 제목)이고 그다음은 1.2 이상이다.
+_LINE_OVERLAP = 0.6
+
+
+def _metrics(tag: str, attrs: dict, style: dict, parent: tuple[float, tuple[str, float]]) -> tuple:
+    """(글자 크기 px, 줄 높이). 줄 높이는 ('factor', 배수) 또는 ('abs', px)로 둔다."""
+    font, line = parent
+    font *= _TAG_FONT_SCALE.get(tag, 1)
+    if tag == 'font' and attrs.get('size') in _FONT_SIZE_ATTR_PX:
+        font = _FONT_SIZE_ATTR_PX[attrs['size']]
+    value = style.get('font-size')
+    if value in _FONT_WORDS_PX:
+        font = _FONT_WORDS_PX[value]
+    elif value == 'larger':
+        font = parent[0] * 1.2
+    elif value and value != 'inherit':
+        match = _DIMENSION.fullmatch(value)
+        if match:
+            number, unit = float(match[2]), match[3] or 'px'
+            font = {'px': number, 'pt': number * 4 / 3, 'em': number * parent[0], 'rem': number * 16,
+                    '%': number / 100 * parent[0]}[unit]
+    value = style.get('line-height')
+    if value == 'normal':
+        line = ('factor', 1.2)
+    elif value and value != 'inherit':
+        match = _DIMENSION.fullmatch(value)
+        if match:
+            number, unit = float(match[2]), match[3]
+            line = ('factor', number) if not unit else ('abs', {
+                'px': number, 'pt': number * 4 / 3, 'em': number * font, 'rem': number * 16, '%': number / 100 * font}[unit])
+    return font, line
+
+
+def _lines_overlap(metrics: tuple) -> bool:
+    font, (kind, value) = metrics
+    return (value * font if kind == 'factor' else value) < _LINE_OVERLAP * font
+
+
+def _left_edge(style: dict, name: str) -> str:
+    """왼쪽 margin·padding 값. 개별(`-left`)·단축·`-inline` 중 하나만 있다고 보고(둘 이상이면 앞에서 거부) 읽는다."""
+    if f'{name}-left' in style:
+        return style[f'{name}-left']
+    if f'{name}-inline' in style:
+        return style[f'{name}-inline'].split()[0]  # 왼쪽에서 오른쪽으로 쓰는 글에서 시작 쪽이 왼쪽이다.
+    tokens = style.get(name, '').split()
+    return tokens[{1: 0, 2: 1, 3: 1, 4: 3}[len(tokens)]] if tokens else '0px'
+
+
 def _layout_unsafe(tag: str, attrs: dict) -> bool:
     """값 하나하나는 허용 범위여도 요소 종류와 함께 보면 글자를 덮거나 옮기는 경우를 거부한다."""
     style = _declarations(attrs.get('style') or '')
     if style.get('float', 'none') != 'none' and tag != 'img':
         return True
-    if tag in _INLINE_TAGS:
+    if tag in _INLINE_TAGS or style.get('display') == 'inline':
         for value in _vertical_padding(style):
             length = _length(value)
             if length is None or length[0] > {'px': 5, 'pt': 4}.get(length[1], 0):
@@ -307,10 +361,12 @@ def _layout_unsafe(tag: str, attrs: dict) -> bool:
                     return True
     indent = _length(style.get('text-indent', '0px'))
     if indent is not None and indent[0] < 0:
-        # 내어쓰기: 같은 요소의 왼쪽 margin·padding이 들여쓰기보다 작으면 첫 줄이 상자 밖으로 나간다.
-        tokens = style.get('margin', '').split()
-        margin = style.get('margin-left') or (tokens[{1: 0, 2: 1, 3: 1, 4: 3}[len(tokens)]] if tokens else '0px')
-        room = [_length(v) for v in (margin, style.get('padding-left', '0px'))]
+        # 내어쓰기: 같은 요소의 왼쪽 margin·padding이 들여쓰기보다 작으면 첫 줄이 상자 밖으로 나간다. 왼쪽 가장자리를
+        # 둘 이상의 속성이 정하면 뒤 선언이 앞을 덮는 순서를 추정하지 않고 거부한다.
+        for edge in (('margin', 'margin-left', 'margin-inline'), ('padding', 'padding-left', 'padding-inline')):
+            if sum(name in style for name in edge) > 1:
+                return True
+        room = [_length(_left_edge(style, name)) for name in ('margin', 'padding')]
         if sum(length[0] for length in room if length and length[1] == indent[1]) < -indent[0]:
             return True
     align = (attrs.get('align') or '').lower()
@@ -368,6 +424,7 @@ class _NoticeParser(PinnedHTMLParser):
         self.view_actions = []
         self.tags = []
         self.flex_depths = []  # 열린 flex 상자의 깊이. 그 안의 overflow 상자는 폭 0까지 줄어 글자가 잘린다.
+        self.metrics = []  # (깊이, 글자 크기·줄 높이). 상속된 줄 높이가 큰 글자보다 작아 줄이 겹치는지 본다.
         self.found_board = False
         self.notice_ids = set()
         self.parts = {}
@@ -463,12 +520,17 @@ class _NoticeParser(PinnedHTMLParser):
                  and not (tag == 'input' and (attrs.get('type') or '').lower() == 'hidden'))
                     or (self.flex_depths and style.get('overflow', 'visible') != 'visible')):
                 raise ValueError(_HIDDEN_ERROR.format(self.label))
+            metrics = _metrics(tag, attrs, style, self.metrics[-1][1] if self.metrics else (16, ('factor', 1.2)))
+            if _lines_overlap(metrics):
+                raise ValueError(_HIDDEN_ERROR.format(self.label))
         if tag not in _VOID_TAGS:
             self.tags.append(tag)
             if tag in _HIDDEN_TAGS:
                 self.hidden_depth += 1
-            elif not self.hidden_depth and _declarations(attrs.get('style') or '').get('display') in ('flex', 'inline-flex'):
-                self.flex_depths.append(len(self.tags))
+            elif not self.hidden_depth:
+                if _declarations(attrs.get('style') or '').get('display') in ('flex', 'inline-flex'):
+                    self.flex_depths.append(len(self.tags))
+                self.metrics.append((len(self.tags), metrics))
 
     def handle_endtag(self, tag):
         if not self.tags:
@@ -510,6 +572,8 @@ class _NoticeParser(PinnedHTMLParser):
         self.tags.pop()
         while self.flex_depths and self.flex_depths[-1] > len(self.tags):
             self.flex_depths.pop()
+        while self.metrics and self.metrics[-1][0] > len(self.tags):
+            self.metrics.pop()
 
     def close_optional(self, tags):
         while self.tags[-1] in tags:

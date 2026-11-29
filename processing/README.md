@@ -482,6 +482,7 @@ python3.13 -B -m processing.collection.media inspect --board festival --web-id 2
   - 덮기: `line-height` 하한을 글자 크기 이상(단위 없는 1, 12px, 9pt, 100%)으로, 인라인 요소의 세로 `padding`은 5px·테두리는 1px까지만(실제 3px·0px) 받는다. `opacity`는 1과 실제 값 0.95만, `float`는 그림에만 받는다(쌓임 맥락이 float 글자를 덮지 않게).
   - 크기: 글자 크기 하한을 10px·8pt로 올리고 1보다 작은 상대 크기(`em`·`%`·`smaller`·`small` 등)를 거부한다. 음수 `letter-spacing`은 1.5px·1pt 미만(실제 -1px·-0.4pt)만 받는다.
   - 순서: `thead`·`tfoot`·`caption`·`details`·`summary`를 받지 않고, 표 구조(`table`·`tbody`·`tr`·`colgroup`) 바로 아래의 글자와 다른 태그(줄바꿈 `br`·`wbr`과 숨은 `input` 밖)를 거부한다. `align`은 `left`·`center`·`justify`만, 표·그림에는 받지 않는다. 방향 제어 문자(U+202A~U+202E, U+2066~U+2069)와 기호 글꼴(Webdings 등)도 거부한다.
+  - 상속: 줄 높이는 상속되므로 요소마다 글자 크기(`h1`·`<font size>`·`em`·`%` 포함)와 줄 높이를 이어서 계산해, 줄 높이가 글자 크기의 0.6배보다 작으면 거부한다(실제 최솟값 0.65, 그다음 1.2). 내어쓰기의 왼쪽 여백은 개별·단축·`-inline` 속성으로 읽고, 같은 가장자리를 둘 이상의 속성이 정하면 적용 순서를 추정하지 않고 거부한다. `display: inline`인 블록 태그도 인라인 세로 여백 한도를 따른다. 기호 글꼴 이름은 공백을 하나로 모아 비교한다.
   - 실제 상세 1,104건(11-30 다시 받은 묶음 포함)을 develop과 비교해 결과가 모두 같았다(3.13·3.14). 표 바로 아래 `br`이 있던 도서관 공지 202365는 줄바꿈만 하므로 받도록 했다. 색으로 감추는 조합은 여전히 shortcut 범위다.
 - D03: 게시판 번호가 시청과 같은 16이라 `_board_notice`는 축제포털 글을 시청·도서관·읍면동·문화도시와 한 번호 공간에서 대조한다. 같은 `bIdx`를 다른 게시판 주소로 다시 준비하면 거부한다(`test_festival_board.py`의 `FestivalDuplicateTest`).
 

@@ -284,6 +284,16 @@ class BoardNoticeTest(unittest.TestCase):
             '<svg><title>마이크 권한이 필요합니다.</title></svg>')
         self.assertEqual(parse_board_notice(shown, board="city", notice_id="203043")["fields"]["description"],
                          "본문\n강조\n글꼴\n붙여 넣은 서식\n축제 서식\n밑줄\n<!-- 예시 문구\n끝")
+        # 내어쓰기는 왼쪽 여백을 개별·단축·inline 속성 어느 것으로 줘도 받는다(자동 리뷰 지적).
+        for style in ('text-indent:-24pt; padding:0 0 0 24pt', 'text-indent:-24pt; margin:0pt 0px 0pt 24pt',
+                      'text-indent:-24pt; padding-left:24pt', 'text-indent:-24pt; margin-inline:24pt 0',
+                      'text-indent:-24pt; margin-left:12pt; padding-left:12pt'):
+            with self.subTest(style=style):
+                self.assertEqual(parse_board_notice(_notice(body=f'<p style="{style}">내어쓴 문단</p>'), board="city",
+                                                    notice_id="203043")["fields"]["description"], "내어쓴 문단")
+        # 줄 높이 130% 문단 안의 큰 제목(실제 시청 202708, 줄 높이/글자 0.65)은 받는다.
+        self.assertEqual(parse_board_notice(_notice(body='<p style="line-height:130%"><span style="font-size:24pt">제목</span></p>'),
+                                            board="city", notice_id="203043")["fields"]["description"], "제목")
         # 표 바로 아래 줄바꿈은 받는다(실제 도서관 공지 202365). 글자는 칸 안의 것만 남는다.
         self.assertEqual(parse_board_notice(_notice(body='<table><br><tr><td>칸</td></tr></table>'), board="city",
                                             notice_id="203043")["fields"]["description"].split(), ["칸"])
@@ -365,6 +375,15 @@ class BoardNoticeTest(unittest.TestCase):
             '<table><tr>숨김<td>칸</td></tr></table>', '<table><tr><p>숨김</p><td>칸</td></tr></table>',
             '<p style="font-family: Webdings">숨김</p>', '<p>\u202e숨김</p>', '<p style="padding-left:999px">숨김</p>',
             '<p style="white-space:nowrap">숨김</p>', '<div style="overflow:hidden"><pre>숨김</pre></div>',
+            # 자동 보안 검토(2026-11-30): 적용 순서·display·글꼴 이름 공백·상속된 줄 높이
+            '<p style="margin-left:31.4pt; margin:0; text-indent:-31.4pt">숨김</p>',
+            '<p style="padding-left:30pt; padding-inline:0; text-indent:-30pt">숨김</p>',
+            '<p>가린 글</p><div style="display:inline; padding:60px 0px 0px 0px; background-color:white">숨김</div>',
+            '<p style="font-family: Wingdings   2">숨김</p>', '<p style="font-family: \'  Webdings\'">숨김</p>',
+            '<div style="font-size:60px; line-height:12px">숨김<br>덮개</div>',
+            '<div style="line-height:12px"><span style="font-size:60px">숨김</span></div>',
+            '<h1 style="line-height:12px">숨김</h1>', '<div style="line-height:12px"><font size="7">숨김</font></div>',
+            '<div style="font-size:99px; line-height:12px; overflow:hidden">숨김</div>',
             # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
             '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
             '<p style="word-spacing:-0.5em">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
