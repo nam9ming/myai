@@ -332,6 +332,14 @@ class BoardNoticeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "본문 영역을 확인할 수 없습니다"):
             parse_board_notice(swallowed, board="city", notice_id="203043")
 
+    def test_default_indents_cover_every_allowed_tag(self):
+        """허용 태그를 늘릴 때 브라우저 기본 좌우 들여쓰기를 빠뜨리지 않도록, 기본 들여쓰기가 없다고 확인한 태그 밖은 표에 있어야 한다."""
+        from processing.collection import libraries
+        no_indent = set('a abbr address article aside b big br center cite code col colgroup del dfn div dl dt em '
+                        'figcaption font footer form h1 h2 h3 h4 h5 h6 header hr i img input ins kbd label li main mark nav '
+                        'p q s samp script section small span strike strong sub sup table tbody td th tr tt u var wbr'.split())
+        self.assertEqual(libraries._BODY_TAGS - no_indent, set(libraries._UA_INDENT) & libraries._BODY_TAGS)
+
     def test_body_markup_outside_the_allowlist_is_rejected(self):
         """본문 영역은 허용한 태그·속성·인라인 스타일만 받는다. 목록 밖 표기는 숨김 여부를 추정하지 않는다."""
         bodies = [
