@@ -615,8 +615,8 @@ class _NoticeParser(PinnedHTMLParser):
             self.review_flags.add('inline_image')
         if not self.hidden_depth:
             style = _declarations(attrs.get('style') or '')
-            if tag in _LINE_BOXES or style.get('display') in ('block', 'list-item'):
-                self.clip_width = 0.0
+            if tag in _LINE_BOXES or tag == 'wbr' or style.get('display') in ('block', 'list-item'):
+                self.clip_width = 0.0  # 블록 경계와 wbr(줄을 바꿀 수 있는 자리)에서 다시 센다.
             parent = self.tags[-1]
             if ((parent in _TABLE_CHILDREN and tag not in _TABLE_CHILDREN[parent]
                  # 줄바꿈만 하는 빈 요소는 표 앞으로 옮겨져도 글자 순서를 바꾸지 않는다(실제 도서관 공지 202365).

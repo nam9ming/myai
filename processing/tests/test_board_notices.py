@@ -302,6 +302,7 @@ class BoardNoticeTest(unittest.TestCase):
                            ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글'),
                            # 잘림 상자 안이라도 블록이 끝나면 새 줄이라 이어 세지 않는다(자동 리뷰 지적).
                            ('<div style="overflow:hidden"><p>' + 'a' * 15 + '</p>' + 'b' * 15 + '</div>', 'a' * 15 + '\n' + 'b' * 15),
+                           ('<div style="overflow:hidden">' + 'W' * 30 + '<wbr>' + 'W' * 30 + '</div>', 'W' * 60),
                            ('<div style="overflow:hidden"><span style="display:block">' + 'a' * 20 + '</span><span style="display:block">'
                             + 'b' * 20 + '</span></div>', 'a' * 20 + 'b' * 20),
                            ('<div style="overflow:hidden"><section>' + 'a' * 20 + '</section><section>' + 'b' * 20 + '</section></div>', 'a' * 20 + 'b' * 20),
