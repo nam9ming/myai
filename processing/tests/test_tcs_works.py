@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from processing.collection import tcs_works as tcs
 
-# 합성 행. 레퍼런스 예제와 같은 13열이며 실제 신고 자료가 아니다.
+# 합성 행. 시공사가 붙은 13열이며 실제 신고 자료가 아니다. 12열은 `row()[:12]`다.
 
 
 def row(number=1, police="합성", road="합성로", control="", name="합성 공사", builder="합성건설", code="9999"):
@@ -47,11 +47,10 @@ class ParseTest(unittest.TestCase):
         records, rejected = tcs.parse_tcs_csv(csv_bytes(row(road=' 합성로 1, "2"개소', control="")).decode())
         self.assertEqual(rejected, [])
         record = records[0]
-        self.assertEqual(record["columns"][7:9], ["0900", "1800"])
+        self.assertEqual([record["fields"]["constFromTime"], record["fields"]["constToTime"]], ["0900", "1800"])
         self.assertEqual(record["fields"]["constRoad"], ' 합성로 1, "2"개소')
         self.assertIsNone(record["fields"]["trafficControl"])
         self.assertEqual(record["unknown"], {"anouncePol": "not_in_layout", "trafficControl": "empty"})
-        self.assertNotIn("0900", record["fields"].values())
 
     def test_rejects_rows_with_reasons_and_bad_files(self):
         shifted = row(2)
@@ -68,15 +67,28 @@ class ParseTest(unittest.TestCase):
         for entry, (_, reason) in zip(rejected, expected):
             self.assertTrue(entry["reason"].startswith(reason), entry["reason"])
         self.assertEqual(rejected[1]["columns"], shifted)
-        with self.assertRaisesRegex(ValueError, "따옴표"):
-            tcs.parse_tcs_csv('a,"b\r\n')
 
-    def test_line_is_where_multiline_record_starts(self):
-        text = "\r\n" + csv_bytes(row(1), row(2, road="합성로\r\n2구간"), row(2)).decode()
-        records, rejected = tcs.parse_tcs_csv(text)
+    def test_real_header_and_optional_builder_column(self):
+        # 실제 CSV처럼 머리글 뒤 12열 행과 시공사가 붙은 13열 행이 섞인다.
+        records, rejected = tcs.parse_tcs_csv(csv_bytes(tcs.HEADER, row(1)[:12], row(2)).decode())
+        self.assertEqual(rejected, [])
         self.assertEqual([r["line"] for r in records], [2, 3])
-        self.assertEqual(records[1]["fields"]["constRoad"], "합성로\r\n2구간")
-        self.assertEqual([r["line"] for r in rejected], [5])
+        self.assertIsNone(records[0]["fields"]["builderName"])
+        self.assertEqual(records[0]["unknown"], {"anouncePol": "not_in_layout", "builderName": "not_in_row",
+                                                 "trafficControl": "empty"})
+        self.assertEqual(records[1]["fields"]["builderName"], "합성건설")
+        with self.assertRaisesRegex(ValueError, "머리글"):
+            tcs.parse_tcs_csv(csv_bytes(["seq", "poliName"], row(1)).decode())
+
+    def test_each_line_is_one_record(self):
+        # 실제 CSV처럼 시공사 따옴표가 닫히지 않아도 그 줄만 거부하고 다음 행은 읽는다.
+        unclosed = ",".join(row(2)[:12]) + ',"합성건설(주), (유)합성'
+        text = "\r\n".join(["", *csv_bytes(row(1)).decode().split("\r\n")[:1], unclosed]) + "\r\n"
+        text += csv_bytes(row(3), row(4, road="합성로\r\n2구간"), row(4)).decode()
+        records, rejected = tcs.parse_tcs_csv(text)
+        self.assertEqual([r["line"] for r in records], [2, 4, 7])
+        self.assertEqual([(r["line"], r["reason"][:5]) for r in rejected], [(3, "따옴표·구"), (5, "따옴표·구"), (6, "열 수가 ")])
+        self.assertEqual(rejected[0]["text"], unclosed)
 
     def test_anseong_selection_uses_road_and_police_only(self):
         rows = [row(1, road="경기도 안성시 공도읍 합성로"), row(2, police="안성"), row(3, road="무주군 안성면 합성로"),
