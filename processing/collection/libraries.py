@@ -579,6 +579,7 @@ class _NoticeParser(PinnedHTMLParser):
                     or (tag == 'li' and self.tags[-1] not in ('ul', 'ol', 'menu'))
                     or (tag in ('dt', 'dd') and self.tags[-1] != 'dl')
                     or (tag == 'a' and 'a' in self.tags[self.section_depth:])
+                    or (tag == 'form' and 'form' in self.tags)  # 브라우저는 안쪽 form 시작 태그를 무시한다.
                     or (tag in headings and self.tags[-1] in headings)):
                 raise ValueError(_HIDDEN_ERROR.format(self.label))
 

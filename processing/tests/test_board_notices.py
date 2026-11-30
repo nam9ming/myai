@@ -461,6 +461,7 @@ class BoardNoticeTest(unittest.TestCase):
             '<ul style="font-size:4px"><li><span style="font-size:16px">항목<li>숨김</li></span></li></ul>',
             '<div style="font-size:4px"><a href="#"><span style="font-size:16px">링크<a href="#">숨김</a></span></a></div>',
             '<div style="font-size:4px"><h2><h1>숨김</h1></h2></div>', '<p><li>숨김</li></p>', '<dd>숨김</dd>',
+            '<div style="font-size:4px"><form><form style="font-size:16px">숨김</form></form></div>',
             *(f'<div style="font-size:4px"><p><span style="font-size:16px">안내<{tag}>숨김</{tag}></span></p></div>'
               for tag in ('center', 'main', 'figure', 'figcaption')),
             '<div><span style="font-size:4px"><p>&nbsp;</span>숨김</div>',
