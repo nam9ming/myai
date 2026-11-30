@@ -85,14 +85,32 @@ def _row(columns: list[str]) -> tuple[dict | None, str | None]:
     return {"columns": columns, "fields": fields, "unknown": unknown}, None
 
 
+def _unclosed_builder(line: str) -> bool:
+    """앞 12열이 온전한 행이고 끝의 시공사 열만 따옴표를 열고 닫지 않은 줄인지 본다(실제 CSV의 깨진 줄 모양)."""
+    head, quote, builder = line.rpartition(',"')
+    if not quote or not builder or '"' in builder:
+        return False
+    try:
+        columns = next(csv.reader([head], strict=True))
+    except csv.Error:
+        return False
+    return len(columns) == len(HEADER) and _row(columns)[0] is not None
+
+
 def parse_tcs_csv(text: str) -> tuple[list[dict], list[dict]]:
     """한 줄을 한 행으로 읽는다. 맞지 않는 행은 원문과 사유를 `rejected`에 남긴다.
 
     실제 CSV에는 시공사 열 따옴표를 닫지 않은 줄이 있다. 따옴표가 줄을 넘는다고 보면 뒤 행들이 한 값으로 묶이므로
-    따옴표 안 줄바꿈은 받지 않는다(실제 CSV에 없었음). 그런 값은 조각 줄마다 거부된다.
+    그 모양의 줄만 따로 거부한다. 따옴표 수가 홀수인 다른 줄은 여러 줄 값의 조각일 수 있어 행 경계를 믿을 수 없으므로
+    파일 전체를 실패로 남긴다. 여러 줄 값은 닫는 조각이 이 모양일 수 없어 함께 실패한다(실제 CSV에 없었음).
     """
     records, rejected, seen = [], [], set()
     for number, line in enumerate(re.split(r"\r\n|\r|\n", text), 1):
+        if line.count('"') % 2:
+            if not _unclosed_builder(line):
+                raise ValueError(f"TCS CSV {number}행의 따옴표가 닫히지 않아 행 경계를 확인할 수 없습니다.")
+            rejected.append({"line": number, "reason": "시공사 열의 따옴표가 닫히지 않았습니다.", "text": line})
+            continue
         try:
             columns = next(csv.reader([line], strict=True))
         except csv.Error:

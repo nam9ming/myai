@@ -83,12 +83,21 @@ class ParseTest(unittest.TestCase):
     def test_each_line_is_one_record(self):
         # 실제 CSV처럼 시공사 따옴표가 닫히지 않아도 그 줄만 거부하고 다음 행은 읽는다.
         unclosed = ",".join(row(2)[:12]) + ',"합성건설(주), (유)합성'
-        text = "\r\n".join(["", *csv_bytes(row(1)).decode().split("\r\n")[:1], unclosed]) + "\r\n"
-        text += csv_bytes(row(3), row(4, road="합성로\r\n2구간"), row(4)).decode()
+        text = "\r\n" + csv_bytes(row(1)).decode() + unclosed + "\r\n" + csv_bytes(row(3), row(3), row(4)).decode()
+        text += ",".join(row(5)) + ',"a"b\r\n'
         records, rejected = tcs.parse_tcs_csv(text)
-        self.assertEqual([r["line"] for r in records], [2, 4, 7])
-        self.assertEqual([(r["line"], r["reason"][:5]) for r in rejected], [(3, "따옴표·구"), (5, "따옴표·구"), (6, "열 수가 ")])
+        self.assertEqual([r["line"] for r in records], [2, 4, 6])
+        self.assertEqual([(r["line"], r["reason"][:5]) for r in rejected], [(3, "시공사 열"), (5, "같은 일련"), (7, "따옴표·구")])
         self.assertEqual(rejected[0]["text"], unclosed)
+
+    def test_multiline_values_fail_the_file(self):
+        # 여러 줄 값 안의 정상 행 모양 줄을 행으로 받으면 안 된다. 시공사 열이면 첫 줄은 깨진 줄 모양이어도
+        # 닫는 조각 줄이 그 모양일 수 없어 파일 전체가 실패한다.
+        inner = ",".join(row(9, road="경기도 안성시 합성로")[:12])
+        for values, line in (({"road": f"합성로\r\n{inner}\r\n2구간"}, 2), ({"builder": f"합성건설\r\n{inner}\r\n2"}, 4),
+                             ({"builder": "합성건설\r\n2"}, 3)):
+            with self.subTest(values=values), self.assertRaisesRegex(ValueError, f"CSV {line}행의 따옴표"):
+                tcs.parse_tcs_csv(csv_bytes(row(1), row(2, **values)).decode())
 
     def test_anseong_selection_uses_road_and_police_only(self):
         rows = [row(1, road="경기도 안성시 공도읍 합성로"), row(2, police="안성"), row(3, road="무주군 안성면 합성로"),
