@@ -270,10 +270,10 @@ class BoardNoticeTest(unittest.TestCase):
         self.assertEqual(parse_library_media(library, notice_id="203043"), [])
         page_script = '<script>var x = "<div hidden>"; /*<!-- Al Chat -- >*/</script><template><p hidden>틀</p></template>'
         shown = page_script + _notice(
-            body='<p>본문</p><!-- 정상 주석 --><!----><details open><summary>요약</summary>내용</details>'
+            body='<p>본문</p><!-- 정상 주석 --><!---->'
                  '<script src="/dwr/engine.js"></script><p style="color:red">강조</p>'
                  '<p style="opacity:0.95; font-size:16px; display:inline-block; font-family:\'맑은 고딕\';'
-                 ' text-indent:-31.4pt; letter-spacing:-0.57px; background-color: rgba(0,0,0,0.1);'
+                 ' text-indent:-31.4pt; padding-left:31.4pt; letter-spacing:-0.57px; background-color: rgba(0,0,0,0.1);'
                  ' max-width:800px; overflow:hidden">글꼴</p>'
                  '<p style="overflow-wrap: break-word; text-wrap: pretty; margin-inline: 0px; margin-block: 0.75rem;'
                  ' white-space-collapse: collapse">붙여 넣은 서식</p>'
@@ -283,7 +283,47 @@ class BoardNoticeTest(unittest.TestCase):
                  '<p>&lt;!-- 예시 문구</p><!-- 메모 -- ><p>숨은 내용</p> --><p>끝</p>') + (
             '<svg><title>마이크 권한이 필요합니다.</title></svg>')
         self.assertEqual(parse_board_notice(shown, board="city", notice_id="203043")["fields"]["description"],
-                         "본문\n요약내용\n강조\n글꼴\n붙여 넣은 서식\n축제 서식\n밑줄\n<!-- 예시 문구\n끝")
+                         "본문\n강조\n글꼴\n붙여 넣은 서식\n축제 서식\n밑줄\n<!-- 예시 문구\n끝")
+        # 내어쓰기는 왼쪽 여백을 개별·단축·inline 속성 어느 것으로 줘도 받는다(자동 리뷰 지적).
+        for style in ('text-indent:-24pt; padding:0 0 0 24pt', 'text-indent:-24pt; margin:0pt 0px 0pt 24pt',
+                      'text-indent:-24pt; padding-left:24pt', 'text-indent:-24pt; margin-inline:24pt 0',
+                      'text-indent:-24pt; margin-left:12pt; padding-left:12pt'):
+            with self.subTest(style=style):
+                self.assertEqual(parse_board_notice(_notice(body=f'<p style="{style}">내어쓴 문단</p>'), board="city",
+                                                    notice_id="203043")["fields"]["description"], "내어쓴 문단")
+        # 작은 <font size>는 줄 높이를 넘지 않아 받는다(`-0000`은 3단계).
+        for size in ('1', '-0000', '-2'):
+            self.assertEqual(parse_board_notice(_notice(body=f'<div style="line-height:16px"><font size="{size}">작은 글</font></div>'),
+                                                board="city", notice_id="203043")["fields"]["description"], "작은 글")
+        # 실제 HWP 빈 줄 문단(5pt &nbsp;)과 -1.4pt 자간 제목, inherit 크기 제목은 받는다(세 번째 독립 검토·자동 리뷰).
+        for body, text in (('<p style="font-size: 5.0pt; line-height: 140%">&nbsp;</p><p>본문</p>', '본문'),
+                           ('<p><span style="letter-spacing: -1.4pt; font-size: 18.0pt">공사 안내</span></p>', '공사 안내'),
+                           ('<h1 style="font-size:inherit; line-height:16px">제목</h1>', '제목'),
+                           ('<div style="border-radius: 8px; overflow: hidden"><p>카드 안 글</p></div>', '카드 안 글'),
+                           # 잘림 상자 안이라도 블록이 끝나면 새 줄이라 이어 세지 않는다(자동 리뷰 지적).
+                           ('<div style="overflow:hidden"><p>' + 'a' * 15 + '</p>' + 'b' * 15 + '</div>', 'a' * 15 + '\n' + 'b' * 15),
+                           ('<div style="overflow:hidden">' + 'W' * 30 + '<wbr>' + 'W' * 30 + '</div>', 'W' * 60),
+                           ('<div style="overflow:hidden"><span style="display:block">' + 'a' * 20 + '</span><span style="display:block">'
+                            + 'b' * 20 + '</span></div>', 'a' * 20 + 'b' * 20),
+                           ('<div style="overflow:hidden"><section>' + 'a' * 20 + '</section><section>' + 'b' * 20 + '</section></div>', 'a' * 20 + 'b' * 20),
+                           ('<span style="opacity:0.95"><span style="opacity:0.95">두 겹</span></span>', '두 겹'),
+                           ('<div style="overflow:hidden"><span style="padding:2px 10px; margin-right:6px">배지</span>본문</div>', '배지본문'),
+                           # 12px·9pt 본문 안 위첨자·작은 글자는 브라우저에서 10px이다. BOM·전각 공백 빈 줄도 받는다.
+                           ('<p style="font-size:12px">면적 100m<sup>2</sup></p>', '면적 100m2'),
+                           ('<p style="font-size:9pt">표 안 글<sup>※</sup></p>', '표 안 글※'),
+                           ('<p>\ufeff안내 문구</p>', '\ufeff안내 문구'),
+                           ('<p style="font-size:5pt">&#12288;</p><p>본문</p>', '본문'),
+                           # 기본 줄바꿈에서 한글은 글자 사이에서 줄을 바꾸므로 공백 없는 긴 한글도 받는다(자동 리뷰 지적).
+                           ('<div style="overflow: hidden"><p>' + '가' * 60 + '</p></div>', '가' * 60)):
+            with self.subTest(body=body):
+                self.assertEqual(parse_board_notice(_notice(body=body), board="city", notice_id="203043")["fields"]
+                                 ["description"].strip(), text)
+        # 줄 높이 130% 문단 안의 큰 제목(실제 시청 202708, 줄 높이/글자 0.65)은 받는다.
+        self.assertEqual(parse_board_notice(_notice(body='<p style="line-height:130%"><span style="font-size:24pt">제목</span></p>'),
+                                            board="city", notice_id="203043")["fields"]["description"], "제목")
+        # 표 바로 아래 줄바꿈은 받는다(실제 도서관 공지 202365). 글자는 칸 안의 것만 남는다.
+        self.assertEqual(parse_board_notice(_notice(body='<table><br><tr><td>칸</td></tr></table>'), board="city",
+                                            notice_id="203043")["fields"]["description"].split(), ["칸"])
 
     def test_comment_rules_do_not_depend_on_python_patch_version(self):
         """3.13.5와 3.14는 `--!>`·`-- >`·`<!-->`에서 주석을 닫는지가 달랐다. 결과가 같도록 종료 규칙을 고정한다."""
@@ -297,6 +337,14 @@ class BoardNoticeTest(unittest.TestCase):
         swallowed = '<!-- x -- >' + _notice() + '-->'
         with self.assertRaisesRegex(ValueError, "본문 영역을 확인할 수 없습니다"):
             parse_board_notice(swallowed, board="city", notice_id="203043")
+
+    def test_default_indents_cover_every_allowed_tag(self):
+        """허용 태그를 늘릴 때 브라우저 기본 좌우 들여쓰기를 빠뜨리지 않도록, 기본 들여쓰기가 없다고 확인한 태그 밖은 표에 있어야 한다."""
+        from processing.collection import libraries
+        no_indent = set('a abbr address article aside b big br center cite code col colgroup del dfn div dl dt em '
+                        'figcaption font footer form h1 h2 h3 h4 h5 h6 header hr i img input ins kbd label li main mark nav '
+                        'p q s samp script section small span strike strong sub sup table tbody td th tr tt u var wbr'.split())
+        self.assertEqual(libraries._BODY_TAGS - no_indent, set(libraries._UA_INDENT) & libraries._BODY_TAGS)
 
     def test_body_markup_outside_the_allowlist_is_rejected(self):
         """본문 영역은 허용한 태그·속성·인라인 스타일만 받는다. 목록 밖 표기는 숨김 여부를 추정하지 않는다."""
@@ -341,6 +389,97 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="display:flex; flex-direction:column; justify-content:flex-end"><div>숨김</div></div>',
             '<p style="max-width:100px; overflow:hidden">잘린 글</p>', '<p style="width:10px; overflow:hidden">잘린 글</p>',
             '<p><bdo dir="rtl">12월 31일</bdo></p>', '<div dir="rtl" style="display:flex"><span>하나</span><span>둘</span></div>',
+            # 두 번째 독립 검토(2026-11-30)가 재현한 잘림·덮기·역순
+            '<div style="overflow:hidden;white-space:nowrap"><span>앞</span><span style="padding-left:99px">숨김</span></div>',
+            '<div style="overflow:hidden;line-height:5px"><span>숨김</span></div>',
+            '<div style="display:flex"><span style="overflow:hidden">숨김</span><span>보이는 글</span></div>',
+            '<div style="display:flex"><div><div style="overflow:auto">숨김</div></div></div>',
+            '<p style="font-size:99px;line-height:5px;text-indent:-4.9em"><span>숨김</span></p>',
+            '<p style="text-indent:-30pt">숨김</p>', '<p style="text-indent:-30pt; margin-left:10pt">숨김</p>',
+            '<p><span>가린 글</span></p><p><span style="padding:60px 600px 0px 0px;background-color:white">숨김</span></p>',
+            '<p><span style="border-top:9px solid white">숨김</span></p>',
+            '<span style="float:left">가린 글</span><div style="opacity:0.99;background-color:white">숨김</div>',
+            '<span style="opacity:0.5">숨김</span>', '<span style="font-size:4px">숨김</span>',
+            '<span style="font-size:0.3em">숨김</span>', '<span style="font-size:smaller">숨김</span>',
+            '<span style="font-size:10px;letter-spacing:-2.9px">숨김</span>',
+            '<table><tbody><tr><td>둘</td></tr></tbody><thead><tr><td>숨김</td></tr></thead></table>',
+            '<table><caption align="bottom">숨김</caption><tr><td>칸</td></tr></table>',
+            '<p><span style="float:right">가능</span><span style="float:right">숨김</span></p>',
+            '<table align="right"><tr><td>숨김</td></tr></table>', '<p align="right">숨김</p>',
+            '<details open><p>앞</p><summary>숨김</summary></details>',
+            '<table><tr>숨김<td>칸</td></tr></table>', '<table><tr><p>숨김</p><td>칸</td></tr></table>',
+            '<p style="font-family: Webdings">숨김</p>', '<p>\u202e숨김</p>', '<p style="padding-left:999px">숨김</p>',
+            '<p style="white-space:nowrap">숨김</p>', '<div style="overflow:hidden"><pre>숨김</pre></div>',
+            # 자동 보안 검토(2026-11-30): 적용 순서·display·글꼴 이름 공백·상속된 줄 높이
+            '<p style="margin-left:31.4pt; margin:0; text-indent:-31.4pt">숨김</p>',
+            '<p style="padding-left:30pt; padding-inline:0; text-indent:-30pt">숨김</p>',
+            '<p>가린 글</p><div style="display:inline; padding:60px 0px 0px 0px; background-color:white">숨김</div>',
+            '<p style="font-family: Wingdings   2">숨김</p>', '<p style="font-family: \'  Webdings\'">숨김</p>',
+            '<div style="font-size:60px; line-height:12px">숨김<br>덮개</div>',
+            '<div style="line-height:12px"><span style="font-size:60px">숨김</span></div>',
+            '<h1 style="line-height:12px">숨김</h1>', '<div style="line-height:12px"><font size="7">숨김</font></div>',
+            '<div style="font-size:99px; line-height:12px; overflow:hidden">숨김</div>',
+            # 자동 보안 검토(2026-11-30): <font size> 부호·공백 표기와 <font face> 기호 글꼴
+            '<div style="line-height:12px"><font size="+4">숨김</font></div>',
+            '<div style="line-height:12px"><font size=" 7">숨김</font></div>',
+            '<div style="line-height:12px"><font size="0007">숨김</font></div>',
+            '<div style="line-height:12px"><font size="+0004">숨김</font></div>',
+            '<div style="line-height:12px"><font size="99999">숨김</font></div>',
+            # 세 번째 독립 검토(2026-11-30): 잘림 상자와 내어쓰기·flex·넓은 표·긴 글자열, bdi·방향 표시 문자, 장식 글꼴
+            '<p style="text-indent:-30pt; margin-left:30pt; overflow:hidden">숨김 문구</p>',
+            '<div style="text-indent:-40px; padding-left:40px"><div style="overflow:hidden">숨김 문구</div></div>',
+            '<div style="overflow:hidden"><p style="text-indent:-59px; margin-inline:59px 0px 0px">숨김</p></div>',
+            '<div style="overflow:hidden; max-width:500px"><table width="999"><tr><td>칸</td><td>숨김</td></tr></table></div>',
+            '<p style="overflow:hidden; word-break:keep-all">숨김</p>',
+            '<div style="overflow:hidden">' + 'a' * 40 + '숨김</div>',
+            '<div style="overflow:hidden; font-size:100px">WWWWWWW숨김</div>',
+            '<div style="overflow:hidden; max-width:500px; padding:0 99px">' + 'W' * 19 + '숨김</div>',
+            '<div style="overflow:hidden; letter-spacing:20px">' + 'W' * 9 + '숨김</div>',
+            '<div style="overflow:hidden; font-size:99px; padding:0 5.9em">W숨김</div>',
+            '<div style="overflow:hidden"><div style="padding:0 99px"><div style="padding:0 99px">' + 'W' * 10 + '숨김</div></div></div>',
+            '<div style="overflow:hidden; padding-left:10%">숨김</div>',
+            '<table><tr><td><div style="overflow:hidden">숨김</div></td></tr></table>',
+            # 잘림 상자 바깥 조상의 좌우 여백도 쓸 수 있는 폭을 줄인다(자동 보안 검토).
+            '<div style="padding:0 99px"><div style="overflow:hidden">' + 'W' * 19 + '숨김</div></div>',
+            '<div style="margin:0 2em"><div style="overflow:hidden">숨김</div></div>',
+            # 자동 리뷰: 반투명 중첩, 양수 들여쓰기가 첫 줄 폭을 줄임
+            '<span style="opacity:0.95">' * 5 + '숨김' + '</span>' * 5,
+            '<div style="overflow:hidden">' + '<span style="padding-left:99px">가</span>' * 6 + '숨김</div>',
+            '<div style="overflow:hidden">' + '<span style="padding:0 19px">a</span>' * 10 + '숨김</div>',
+            '<p><span style="border-top:thick solid white">숨김</span></p>', '<p><span style="border:solid white">숨김</span></p>',
+            '<div style="overflow:hidden">' + '<span style="border:thick solid">a</span>' * 20 + '숨김</div>',
+            '<div style="overflow:hidden; margin-inline:90px">' + 'W' * 21 + '숨김</div>',
+            '<div style="overflow:hidden; font-size:600px">숨김</div>',
+            '<div style="overflow:hidden; word-spacing:19px">' + '&nbsp;' * 24 + '숨김</div>',
+            '<div style="overflow:hidden; font-size:100px; text-indent:99px">WWWWW숨김</div>',
+            '<blockquote><blockquote><blockquote><div style="overflow:hidden">' + 'W' * 17 + '숨김</div></blockquote></blockquote></blockquote>',
+            '<ul><li><ul><li><div style="overflow:hidden">' + 'W' * 27 + '숨김</div></li></ul></li></ul>',
+            '<div style="word-break:keep-all"><p style="overflow:hidden; font-size:32px">' + '가' * 20 + '숨김</p></div>',
+            *(f'<div style="word-break:keep-all"><p style="{reset}; overflow:hidden">' + '가' * 20 + '숨김</p></div>'
+              for reset in ('word-break:inherit', 'word-break:unset', 'word-break:foo', '-ms-word-break:normal')),
+            # 마지막 독립 검증(2026-11-30): 브라우저의 암묵적 닫힘·무시되는 종료 태그로 상속 검사를 우회
+            '<div style="font-size:4px"><p><span style="font-size:16px">안내<p>숨김</span></p></div>',
+            '<ul style="font-size:4px"><li><span style="font-size:16px">항목<li>숨김</li></span></li></ul>',
+            '<div style="font-size:4px"><a href="#"><span style="font-size:16px">링크<a href="#">숨김</a></span></a></div>',
+            '<div style="font-size:4px"><h2><h1>숨김</h1></h2></div>', '<p><li>숨김</li></p>', '<dd>숨김</dd>',
+            '<div style="font-size:4px"><form><form style="font-size:16px">숨김</form></form></div>',
+            *(f'<div style="font-size:4px"><p><span style="font-size:16px">안내<{tag}>숨김</{tag}></span></p></div>'
+              for tag in ('center', 'main', 'figure', 'figcaption')),
+            '<div><span style="font-size:4px"><p>&nbsp;</span>숨김</div>',
+            '<div style="overflow:hidden">' + '<span>a</span>' * 40 + '숨김</div>',
+            '<div style="overflow:hidden">' + 'a<!--x-->' * 40 + '숨김</div>',
+            '<div style="overflow:hidden"><table><tr>' + '<td>칸</td>' * 30 + '<td>숨김</td></tr></table></div>',
+            '<div style="overflow:hidden">' + '<p style="display:inline">가가</p>' * 25 + '숨김</div>',
+            '<div style="overflow:hidden"><div style="display:table"><div style="display:table-cell">숨김</div></div></div>',
+            '<div style="overflow:hidden"><div style="display:flex"><span>숨김</span></div></div>',
+            # 미배정이어도 오른쪽에서 왼쪽 범위인 문자(U+07FB, NKo 블록)
+            '<p>\u07fb 숨김</p>', '<p>\u08c9 숨김</p>',
+            '<div style="display:flex; overflow:hidden; max-width:500px"><span>가</span><span>숨김</span></div>',
+            '<p><bdi>숨김</bdi></p>', '<p>문의 \u200f031 678 2114 숨김</p>', '<p>금액 \u061c1 000 숨김</p>',
+            '<p>\u05d0 031 숨김</p>', '<p>문의 \u0660\u0663\u0661 \u0666\u0667\u0668 숨김</p>',
+            '<p style="font-family:\'Bodoni Ornaments\'">숨김</p>',
+            '<p style="font-size:5pt">숨김</p>', '<p><small><small><small>숨김</small></small></small></p>',
+            '<p><font face="Wingdings">숨김</font></p>', '<p><font face="Arial, \'Web dings\', Webdings">숨김</font></p>',
             # 위치 지정 요소는 나중에 그려져 음수 여백·배경색으로 앞 글자를 덮을 수 있다.
             '<p>가린 글</p><div style="position:relative; margin-top:-1em; background-color:#ffffff">덮개</div>',
             '<p style="word-spacing:-0.5em">숨김</p>', '<p style="-webkit-text-stroke-width:4.9px">숨김</p>',
@@ -368,7 +507,7 @@ class BoardNoticeTest(unittest.TestCase):
                          "뒤")
         self.assertEqual(description(_notice(body='<p>앞</p></ div><p>뒤</p>')), "앞\n뒤")
         self.assertEqual(description(_notice(body='<p title="a"class="b">본문</p>')), "본문")
-        self.assertEqual(description(_notice(body='<p style="display:inline !important; opacity:0.5">본문</p>')), "본문")
+        self.assertEqual(description(_notice(body='<p style="display:inline !important; opacity:0.95">본문</p>')), "본문")
         old_script = '<script><!-- document.write(\'<script src=x><\\/script>\'); //--></script>'
         self.assertEqual(description(old_script + _notice(body='<p>본문</p>')), "본문")
         for prefix in ('<title>제목 <!-- a --!></title>', '<textarea><!--</textarea>', '<iframe><!--></iframe>',
