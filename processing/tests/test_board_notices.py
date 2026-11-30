@@ -449,6 +449,7 @@ class BoardNoticeTest(unittest.TestCase):
             '<div style="overflow:hidden">' + '<span style="border:thick solid">a</span>' * 20 + '숨김</div>',
             '<div style="overflow:hidden; margin-inline:90px">' + 'W' * 21 + '숨김</div>',
             '<div style="overflow:hidden; font-size:600px">숨김</div>',
+            '<div style="overflow:hidden; word-spacing:19px">' + '&nbsp;' * 24 + '숨김</div>',
             '<div style="overflow:hidden; font-size:100px; text-indent:99px">WWWWW숨김</div>',
             '<blockquote><blockquote><blockquote><div style="overflow:hidden">' + 'W' * 17 + '숨김</div></blockquote></blockquote></blockquote>',
             '<ul><li><ul><li><div style="overflow:hidden">' + 'W' * 27 + '숨김</div></li></ul></li></ul>',

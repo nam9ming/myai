@@ -321,7 +321,7 @@ _CLIP_MINIMUM = 50
 _CLIP_INLINE_EXTENT = 40  # 잘림 상자 안 인라인 요소의 좌우 margin·padding·테두리 합 상한(px)
 _ROOT_STATE = {'font': 16, 'line': ('factor', 1.2), 'in_flex': False, 'clip': False, 'indent': False, 'keep_all': False,
                'spacing': 0.0, 'avail': float(_CLIP_BASE), 'in_cell': False, 'opacity': 1.0, 'first_indent': 0.0,
-               'line_box': True}
+               'line_box': True, 'word_spacing': 0.0}
 _OPACITY_MINIMUM = 0.8  # 조상까지 곱한 실제 불투명도 하한(0.95는 네 겹까지)
 # 줄을 바꿀 수 있는 자리. 공백과, word-break: normal에서 글자 사이에 줄을 바꾸는 한글·한자·가나다(keep-all은 잘림 상자에서 거부).
 _CLIP_BREAKS = '[ \t\n\r\f\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]'
@@ -688,6 +688,7 @@ class _NoticeParser(PinnedHTMLParser):
                 'indent': parent['indent'] if indent is None else indent[0] < 0,
                 'keep_all': self.keep_all(style, parent),
                 'spacing': self.spacing(style, font, parent),
+                'word_spacing': self.spacing(style, font, parent, 'word-spacing', 'word_spacing'),
                 'avail': self.avail(tag, style, parent), 'in_cell': parent['in_cell'] or tag in ('td', 'th'),
                 'opacity': parent['opacity'] * float(style.get('opacity', '1')),
                 'first_indent': self.first_indent(style, font, parent),
@@ -720,14 +721,14 @@ class _NoticeParser(PinnedHTMLParser):
         return width - extent - _UA_INDENT.get(tag, 0)
 
     @staticmethod
-    def spacing(style: dict, font: float, parent: dict) -> float:
-        """상속되는 양수 자간(px). 음수는 폭을 줄이므로 0으로 둔다."""
-        value = style.get('letter-spacing')
+    def spacing(style: dict, font: float, parent: dict, name: str = 'letter-spacing', key: str = 'spacing') -> float:
+        """상속되는 양수 자간·낱말 간격(px). 음수는 폭을 줄이므로 0으로 둔다."""
+        value = style.get(name)
         if value is None or value == 'inherit':
-            return parent['spacing']
+            return parent[key]
         length = _length(value) if value != 'normal' else (0, 'px')
         if length is None:
-            return parent['spacing']
+            return parent[key]
         number, unit = length
         return max(0.0, {'px': number, 'pt': number * 4 / 3, 'em': number * font, 'rem': number * 16}.get(unit, 0.0))
 
@@ -785,13 +786,15 @@ class _NoticeParser(PinnedHTMLParser):
         state = self.state()
         if state['clip']:
             # 인라인 태그·주석으로 나뉜 조각도 이어 센다. 공백·블록 경계·br에서만 끊긴다. 폭은 글자 수×현재 글자 크기다.
-            widths = [len(piece) * (state['font'] + state['spacing']) for piece in re.split(_CLIP_BREAKS, data)]
+            # 낱말 간격은 줄을 바꾸지 않는 공백(&nbsp;)에도 붙는다. 글자마다 더해 넓게 잡는다.
+            glyph = state['font'] + state['spacing'] + state['word_spacing']
+            widths = [len(piece) * glyph for piece in re.split(_CLIP_BREAKS, data)]
             widths[0] += self.clip_width
             self.clip_width = widths[-1]
             room = state['avail'] - state['first_indent']  # 들여쓴 첫 줄은 그만큼 좁다.
             if max(widths) > room:
                 return True
-            if (state['font'] + state['spacing'] > room
+            if (glyph > room
                     and not all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data)):
                 return True  # 줄을 바꿀 수 있는 한글이라도 글자 하나가 상자보다 넓으면 잘린다.
         if all(ch.isspace() or unicodedata.category(ch) == 'Cf' for ch in data):
