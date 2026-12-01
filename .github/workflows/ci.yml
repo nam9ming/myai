@@ -14,8 +14,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: check
+  # 시험을 두 작업으로 나눠 동시에 돌린다. 전체 시간은 둘 중 긴 쪽(backend)에 맞춰진다.
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: 린트
+        run: npm run lint
+
+      - name: 인프라 테스트·계약 예제 검증
+        run: npm test
+
+      - name: Python AI 계약·기록·계산·CLI 회귀 시험
+        run: python -m unittest discover -s processing/tests -v
+
+      - name: 합성 HTML 시제품 패키징
+        run: npm run build
+
+      - name: 빌드 산출물 보관
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ github.sha }}
+          path: dist
+          retention-days: 14
+          if-no-files-found: error
+
+  backend:
+    name: backend
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -34,10 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '20'
-
+      # Java 시험이 Python 처리 모듈을 하위 프로세스로 부른다.
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
@@ -50,15 +83,6 @@ jobs:
           cache-dependency-path: |
             backend/*.gradle
             backend/gradle/wrapper/gradle-wrapper.properties
-
-      - name: 린트
-        run: npm run lint
-
-      - name: 인프라 테스트·계약 예제 검증
-        run: npm test
-
-      - name: Python AI 계약·기록·계산·CLI 회귀 시험
-        run: python -m unittest discover -s processing/tests -v
 
       - name: PDF 텍스트 변환 도구 준비
         run: |
@@ -79,17 +103,6 @@ jobs:
           MYAI_MYSQL_TESTS: 'true'
         run: ./backend/gradlew -p backend test bootJar --no-daemon
 
-      - name: 합성 HTML 시제품 패키징
-        run: npm run build
-
-      - name: 빌드 산출물 보관
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist-${{ github.sha }}
-          path: dist
-          retention-days: 14
-          if-no-files-found: error
-
       - name: 백엔드 실행 JAR 보관
         uses: actions/upload-artifact@v7
         with:
@@ -105,6 +118,23 @@ jobs:
           path: backend/build/repro/citizen-api-v1/
           retention-days: 14
           if-no-files-found: error
+
+  # 브랜치 보호의 필수 검사 이름(check)을 유지한다. 두 작업이 모두 성공해야 통과한다.
+  check:
+    name: check
+    needs: [python, backend]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 시험 작업 결과 확인
+        env:
+          PYTHON_RESULT: ${{ needs.python.result }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+        run: |
+          echo "python=$PYTHON_RESULT backend=$BACKEND_RESULT"
+          test "$PYTHON_RESULT" = success
+          test "$BACKEND_RESULT" = success
 
   # develop에 들어간 커밋만, check가 통과한 뒤 맥미니(noctide.dev)에 올린다. deploy/noctide/README.md 참조.
   deploy:
