@@ -102,6 +102,11 @@ class GeocodeTest(unittest.TestCase):
         broken = {"provider": PROVIDER, "entries": [{"location_text": "온라인", "status": "unmatched", "geocoded_at": "어제"},
                                                     {"location_text": 3}, "문자열 행", {"location_text": "공도", "matched_name": 5}]}
         rows = build([{"locations": {"knowledge": "known", "value": ["온라인", "공도"]}}], fake({}), broken, NOW)["entries"]
+        # 행정동 이름이 문자열이 아닌 응답도 생성을 멈추지 않고 그 행만 채택하지 않는다.
+        odd = fake({("keyword.json", "안성맞춤아트홀"): {"documents": [
+            {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]},
+            ("region", 127.2632): {"documents": [{"region_type": "H", "code": "4155051000", "region_2depth_name": "안성시", "region_3depth_name": ["안성1동"]}]}})
+        self.assertEqual(build([{"locations": {"knowledge": "known", "value": "안성맞춤아트홀"}}], odd, None, NOW)["entries"][0]["status"], "outside")
         for bad_top in (["x"], "문자열", 3):  # 최상위가 객체가 아닌 이전 파일도 생성을 멈추지 않는다
             self.assertEqual(len(build([{"locations": {"knowledge": "known", "value": "온라인"}}], fake({}), bad_top, NOW)["entries"]), 1)
         self.assertEqual([(r["location_text"], r["geocoded_at"]) for r in rows], [("온라인", NOW()), ("공도", NOW())])
@@ -176,6 +181,21 @@ class GeocodeTest(unittest.TestCase):
         self.assertIn("안성시 평생학습관", variants("안성시 평생학습관 다목적실"))
         self.assertIn("공도도서관", variants("공도도서관 3층 다목적홀"))
         self.assertEqual(variants("고삼면행정복지센터 회의실(2층) 안성시 고삼면 고삼호수로 21")[0], "안성시 고삼면 고삼호수로 21")
+
+    def test_tables_and_sizes_match_the_java_importer(self):
+        import re as regex
+        from pathlib import Path
+        from processing.geocode import kakao
+        # Java 반입기와 Python 생성기의 행정동 대응표가 같아야 한다.
+        java = Path(__file__).resolve().parents[2] / "backend/src/main/java/kr/ac/myai/backend/service/CitizenNoticeService.java"
+        pairs = dict(regex.findall(r'Map\.entry\("([^"]+)", "(\d{10})"\)', java.read_text(encoding="utf-8")))
+        self.assertEqual(pairs, kakao.DISTRICT_CODES)
+        self.assertEqual(set(kakao.DISTRICTS), set(pairs))
+        # 누적한 크기가 실제로 쓰는 바이트와 같아야 한다.
+        result = build([{"locations": {"knowledge": "known", "value": ["온라인", "비대면", "가나다 😀"]}}], fake({}), None, NOW)
+        size = len(kakao.serialize({"schema_version": kakao.SCHEMA, "provider": kakao.PROVIDER, "entries": []}))
+        size += sum(len(kakao.serialize(e)) for e in result["entries"]) + max(0, len(result["entries"]) - 1)
+        self.assertEqual(size, len(kakao.serialize(result)))
 
 
 if __name__ == "__main__":

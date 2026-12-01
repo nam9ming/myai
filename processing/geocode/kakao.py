@@ -224,7 +224,8 @@ def locate(entry: dict, doc: dict, kind: str, name: str | None, address: str | N
         return entry
     regions = fetch("/v2/local/geo/coord2regioncode.json", {"x": lng, "y": lat}).get("documents", [])
     region = next((r for r in regions if r.get("region_type") == "H"), None)
-    if not region or region.get("region_2depth_name") != "안성시" or not str(region.get("code", "")).startswith("41550"):
+    if (not isinstance(region, dict) or region.get("region_2depth_name") != "안성시" or not isinstance(region.get("region_3depth_name"), str)
+            or not str(region.get("code", "")).startswith("41550")):
         entry["status"] = "outside"
         return entry
     entry.update(status="matched", latitude=lat, longitude=lng, region_code=str(region["code"]), region_name=region["region_3depth_name"],
@@ -297,7 +298,7 @@ def conform(entry: dict) -> dict | None:
         lat, lng = entry.get("latitude"), entry.get("longitude")
         code, region, kind = str(entry.get("region_code") or ""), entry.get("region_name"), entry.get("query_kind")
         ok = (isinstance(lat, (int, float)) and isinstance(lng, (int, float)) and 36.85 <= lat <= 37.25 and 127.05 <= lng <= 127.65
-              and round(lat, 7) == lat and round(lng, 7) == lng and DISTRICT_CODES.get(region) == code
+              and round(lat, 7) == lat and round(lng, 7) == lng and isinstance(region, str) and DISTRICT_CODES.get(region) == code
               and kind in ("address", "keyword"))
         if ok:
             out.update(latitude=lat, longitude=lng, region_code=code, region_name=region, query_kind=kind)
