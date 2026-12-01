@@ -27,7 +27,9 @@ SCHEMA = "citizen-geocode-v1"
 # 장소 원문은 보통 짧다. 이보다 긴 원문은 조회하지 않는다(정규식 탐색 시간을 입력 길이로 묶는다).
 MAX_TEXT = 300
 # 판정 규칙이 바뀌면 올린다. 이전 결과는 같은 규칙으로 만든 것만 다시 쓴다(provider에 함께 적는다).
-PROVIDER = "kakao-local/rules-2026-12-02h"
+PROVIDER = "kakao-local/rules-2026-12-02i"
+# 반입기(GeocodeImportService) 한도. 파일 전체가 거부되지 않도록 내보내기 전에 같은 한도로 맞춘다.
+MAX_ENTRIES, MAX_BYTES = 20_000, 8 * 1024 * 1024
 GENERIC = re.compile(r"^(온라인|비대면|미정|추후\s*안내|추후\s*공지|별도\s*안내|각\s*.+|관내\s*.+|전\s*지역|안성시(\s*전체|\s*전역|\s*일원)?|해당\s*없음|"
                      r"줌|zoom|유튜브|youtube|카카오톡|전화|우편|이메일|홈페이지)$", re.IGNORECASE)
 
@@ -262,11 +264,48 @@ def reusable(entry: dict) -> bool:
     return position == "inside" and entry.get("region_name") in DISTRICTS and str(entry.get("region_code", "")).startswith("41550")
 
 
+def conform(entry: dict) -> dict | None:
+    """반입기와 같은 규칙으로 한 행을 맞춘다. 원문을 못 받으면 None, 채택 좌표가 규칙에 안 맞으면 미매칭으로 낮춘다."""
+    text = entry.get("location_text")
+    if not isinstance(text, str) or not importable(text):
+        return None
+    status = entry.get("status") if entry.get("status") in ("matched", "unmatched", "outside", "ambiguous", "error") else "error"
+    out = {"location_text": text, "status": status, "latitude": None, "longitude": None, "region_code": None, "region_name": None,
+           "matched_name": fit(entry.get("matched_name")), "matched_address": fit(entry.get("matched_address")), "query_kind": None,
+           "geocoded_at": entry.get("geocoded_at") if isinstance(entry.get("geocoded_at"), str) else None}
+    if status == "matched":
+        lat, lng = entry.get("latitude"), entry.get("longitude")
+        code, region, kind = str(entry.get("region_code") or ""), entry.get("region_name"), entry.get("query_kind")
+        ok = (isinstance(lat, (int, float)) and isinstance(lng, (int, float)) and 36.85 <= lat <= 37.25 and 127.05 <= lng <= 127.65
+              and round(lat, 7) == lat and round(lng, 7) == lng and re.fullmatch(r"41550[0-9]{5}", code) is not None
+              and region in DISTRICTS and kind in ("address", "keyword"))
+        if ok:
+            out.update(latitude=lat, longitude=lng, region_code=code, region_name=region, query_kind=kind)
+        else:
+            out.update(status="unmatched", matched_name=None, matched_address=None)
+    if out["geocoded_at"] is None:
+        return None
+    return out
+
+
 def build(notices: list[dict], fetch: Fetch, previous: dict | None = None, now: Callable[[], str] | None = None) -> dict:
     """이전 결과 중 지금 규칙을 통과하는 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
     same_rules = (previous or {}).get("provider") == PROVIDER
     reuse = {e["location_text"]: e for e in (previous or {}).get("entries", []) if same_rules and reusable(e)}
     # 반입기가 받지 않는 원문(UTF-16 2,000단위 초과·제어 문자·공백만)은 파일에서 뺀다. 한 행 때문에 파일 전체가
     # 거부되지 않게 하며, 공개 API에서는 좌표 없는 장소(미해결)로 셈한다.
-    entries = [reuse.get(text) or geocode(text, fetch, now) for text in known_locations(notices) if importable(text)]
+    entries = []
+    size = len(json.dumps({"schema_version": SCHEMA, "provider": PROVIDER, "entries": []}, ensure_ascii=False).encode())
+    for text in known_locations(notices):
+        if not importable(text):
+            continue
+        row = conform(reuse.get(text) or geocode(text, fetch, now))
+        if row is None:
+            continue
+        row_size = len(json.dumps(row, ensure_ascii=False).encode()) + 2
+        # 반입 한도를 넘는 나머지 장소는 넣지 않는다(공개 API에서 미해결로 셈한다).
+        if len(entries) >= MAX_ENTRIES or size + row_size > MAX_BYTES:
+            break
+        entries.append(row)
+        size += row_size
     return {"schema_version": SCHEMA, "provider": PROVIDER, "entries": entries}

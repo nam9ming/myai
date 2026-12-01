@@ -87,6 +87,17 @@ class GeocodeTest(unittest.TestCase):
         edge = [{"locations": {"knowledge": "known", "value": ["가" * 1999 + "😀", "가" * 1998 + "😀", "줄\t바꿈", "  "]}}]
         kept = [e["location_text"] for e in build(edge, fake({}), None, NOW)["entries"]]
         self.assertEqual(kept, ["가" * 1998 + "😀"])
+        # 반입기 규칙에 안 맞는 채택 행(읍면동 이름 없음·코드 형식 오류)은 미매칭으로 낮추고, 같은 규칙 버전의 이전 행도 다시 맞춘다.
+        bad_region = fake({("keyword.json", "안성맞춤아트홀"): {"documents": [
+            {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]},
+            ("region", 127.2632): {"documents": [{"region_type": "H", "code": "41550X", "region_2depth_name": "안성시", "region_3depth_name": None}]}})
+        row = build([{"locations": {"knowledge": "known", "value": "안성맞춤아트홀"}}], bad_region, None, NOW)["entries"][0]
+        self.assertEqual((row["status"], row["latitude"], row["region_code"]), ("unmatched", None, None))
+        prior = {"provider": PROVIDER, "entries": [{"location_text": "온라인", "status": "unmatched", "latitude": None, "longitude": None,
+                  "region_code": None, "region_name": None, "matched_name": "이름\x07", "matched_address": None, "query_kind": None,
+                  "geocoded_at": "2026-12-02T00:00:00Z"}]}
+        again = build([{"locations": {"knowledge": "known", "value": "온라인"}}], fake({}), prior, NOW)["entries"][0]
+        self.assertEqual(again["matched_name"], "이름")
         # 긴 입력에서도 빨리 끝난다(되돌아가기 폭증 없음).
         import time
         started = time.monotonic()
