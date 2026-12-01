@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yeogi_it/core/browser.dart';
@@ -308,5 +309,32 @@ void main() {
     expect(find.text('비용: 5,000원'), findsOneWidget);
     expect(find.text('공개 목록에서 제외'), findsOneWidget);
     expect(find.text('내려간 합성 공지'), findsOneWidget);
+  });
+
+  test('동네 선택지는 장소 API가 주는 안성시 15개 읍면동을 모두 고를 수 있다', () {
+    // '기타 읍·면' 같은 묶음 선택지는 공지의 districts와 맞지 않아 그 동네 소식이 보이지 않는다.
+    final config = jsonDecode(
+      File('assets/prototype/notices.json').readAsStringSync(),
+    );
+    final districts = List<String>.from(config['districts']);
+    expect(districts.first, '안성시 전체');
+    expect(districts.toSet(), {
+      '안성시 전체',
+      '안성1동',
+      '안성2동',
+      '안성3동',
+      '공도읍',
+      '보개면',
+      '금광면',
+      '서운면',
+      '미양면',
+      '대덕면',
+      '양성면',
+      '원곡면',
+      '일죽면',
+      '죽산면',
+      '삼죽면',
+      '고삼면',
+    });
   });
 }
