@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# 프런트엔드 개발용 시민 API 서버. 일회용 MySQL에 합성 시민 공지 1건을 등록·승인·공개하고 public 서버를 띄운다.
+# 개발 DB(compose의 myai_dev)·실제 자료를 쓰지 않으며, 끝나면(Ctrl-C) 컨테이너와 임시 파일을 지운다.
+# 필요: Docker, Java 21, Python 3. 사용: backend/scripts/citizen-dev-server.sh  (PORT·CORS_ALLOWED_ORIGIN 선택)
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+PORT=${PORT:-8080}
+ORIGIN=${CORS_ALLOWED_ORIGIN:-http://localhost:5173}
+java21() { "$1" -version 2>&1 | grep -q 'version "21'; }
+JAVA=${JAVA_HOME:+$JAVA_HOME/bin/}java
+# JAVA_HOME이 다른 판(예: 17)이면 macOS의 Java 21을 찾는다.
+if ! java21 "$JAVA" && [ -x /usr/libexec/java_home ]; then
+  JAVA_HOME=$(/usr/libexec/java_home -v 21 2>/dev/null || true)
+  JAVA=${JAVA_HOME:+$JAVA_HOME/bin/}java
+fi
+java21 "$JAVA" || { echo "Java 21이 필요합니다(JAVA_HOME 확인)." >&2; exit 1; }
+[ -n "${JAVA_HOME:-}" ] && export JAVA_HOME  # Gradle(bootJar)도 같은 Java 21을 쓴다.
+JAR=backend/build/libs/myai-backend-0.1.0.jar
+[ -f "$JAR" ] || ./backend/gradlew -p backend bootJar
+
+WORK=$(mktemp -d)
+container=""
+server=""
+cleanup() {
+  [ -n "$server" ] && kill "$server" 2>/dev/null || true
+  [ -n "$container" ] && docker stop "$container" >/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+MYSQL_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+MYSQL_ROOT_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+export MYSQL_PASSWORD MYSQL_ROOT_PASSWORD
+container=$(docker run --rm -d -p 127.0.0.1::3306 -e MYSQL_DATABASE=myai_citizen_dev -e MYSQL_USER=myai_dev \
+  -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD mysql:8.4.13)
+for _ in $(seq 90); do
+  docker exec "$container" mysqladmin ping -h 127.0.0.1 --silent 2>/dev/null && break
+  sleep 1
+done
+sleep 5  # ping이 된 뒤에도 초기화 중 사용자 생성이 끝나지 않았을 수 있다.
+binding=$(docker port "$container" 3306/tcp)
+export DB_URL="jdbc:mysql://127.0.0.1:${binding##*:}/myai_citizen_dev?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8"
+export DB_USERNAME=myai_dev DB_PASSWORD="$MYSQL_PASSWORD"
+
+# 일회성 명령을 실행하고 결과 JSON을 돌려준다. 실패하면 결과와 로그 끝을 보여 주고 멈춘다.
+step() {
+  local out
+  if ! out=$("$JAVA" -jar "$JAR" --spring.profiles.active="$1" "${@:2}" 2>"$WORK/step.log"); then
+    echo "실패: $1" >&2; echo "$out" >&2; tail -5 "$WORK/step.log" >&2; exit 1
+  fi
+  printf '%s' "$out"
+}
+step local-import --myai.import.file=backend/examples/citizen-reviewed-import.json \
+  --myai.import.source-root=backend/examples --myai.import.actor=synthetic-reviewer >/dev/null
+approved=$(step local-publication --myai.publication.file=backend/examples/citizen-approve.json \
+  --myai.publication.source-root=backend/examples --myai.publication.actor=synthetic-reviewer \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["result"]["revision_id"])')
+# 공개 예제의 revision ID는 승인 전 자리표시자라 승인 결과로 바꿔 공개한다(backend/docs/citizen-publication.md).
+python3 - "$approved" > "$WORK/publish.json" <<'PY'
+import json, sys
+command = json.load(open("backend/examples/citizen-publish.json", encoding="utf-8"))
+command.update(action="publish", reason="프런트엔드 개발용 합성 공개본", revision_ids=[sys.argv[1]])
+print(json.dumps(command, ensure_ascii=False))
+PY
+step local-publication --myai.publication.file="$WORK/publish.json" \
+  --myai.publication.source-root=backend/examples --myai.publication.actor=synthetic-reviewer >/dev/null
+
+CORS_ALLOWED_ORIGIN="$ORIGIN" "$JAVA" -jar "$JAR" --server.port="$PORT" >"$WORK/server.log" 2>&1 &
+server=$!
+for _ in $(seq 90); do
+  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && break
+  kill -0 "$server" 2>/dev/null || { echo "서버가 시작되지 않았습니다." >&2; tail -20 "$WORK/server.log" >&2; exit 1; }
+  sleep 1
+done
+echo "시민 API 준비: http://localhost:$PORT/api/v1/citizen/notices (합성 공지 1건, CORS $ORIGIN). Ctrl-C로 종료."
+wait "$server"

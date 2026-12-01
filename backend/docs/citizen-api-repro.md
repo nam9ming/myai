@@ -34,6 +34,20 @@ Java 21, 저장소 Gradle Wrapper, Spring Boot 3.5.16, MySQL 8.4.13, Python 3.13
 
 이 시험은 전용 DB에 Flyway를 적용하고 시나리오별 합성 공개본을 만든다. `MYAI_MYSQL_TESTS=true`에서는 Gradle이 시험을 매번 실행한다. 위 명령을 다시 실행하면 새 DB와 새 결과 디렉터리가 생긴다. 서버·DB가 종료된 뒤에도 아래 파일을 읽을 수 있다.
 
+## 로컬 서버로 받기(프런트엔드 개발용)
+
+Docker·Java 21·Python 3만 있으면 저장소 루트에서 한 명령으로 합성 시민 공지가 공개된 서버를 띄운다. 기본 포트는 `PORT=8080`, 허용 출처는 `CORS_ALLOWED_ORIGIN=http://localhost:5173`이다.
+
+```bash
+backend/scripts/citizen-dev-server.sh
+```
+
+- 볼륨 없는 일회용 MySQL 8.4.13(`myai_citizen_dev`)에 기존 합성 예제(`citizen-reviewed-import.json`·`citizen-approve.json`·`citizen-publish.json`)를 등록→승인→공개한 뒤 public 서버를 띄운다. 공개 예제의 revision ID는 승인 전 자리표시자라 승인 결과로 바꿔 공개한다. compose의 개발 DB(`myai_dev`)와 실제 자료는 쓰지 않는다.
+- 준비 문구가 나오면 `GET http://localhost:8080/api/v1/citizen/notices`(목록)와 목록의 `snapshot_id`·`event_id`로 `GET /api/v1/citizen/notices/{event_id}?snapshot_id=…`(상세)를 받는다. Ctrl-C로 끝내면 서버·컨테이너·임시 파일을 지운다.
+- `JAVA_HOME`이 다른 판(예: 17)이면 macOS `java_home -v 21`로 Java 21을 찾는다. JAR이 없으면 `bootJar`로 만든다.
+- 2026-12-01 확인: 목록은 `citizen-api-v1`·`synthetic`·공지 1건(교육), 상세는 출처 1건·이력 `available`이었다. `Origin: http://localhost:5173` 사전 요청이 200이고 `Access-Control-Allow-Origin`이 그 출처였다. SIGTERM으로 끝낸 뒤 서버·컨테이너가 남지 않았다.
+- 한계: 합성 공지 1건뿐이다. 분야별·오류·교체·이력 응답은 아래 재현 묶음 파일을 쓴다. 검색·필터 query는 아직 422다. 실제 수집 자료는 사람 검토·공개 뒤에만 이 API에 나온다.
+
 ## 확인할 응답
 
 | 시나리오 | 건수 | 기대 결과 |

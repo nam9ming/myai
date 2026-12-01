@@ -12,4 +12,6 @@
 
 프로젝트 구현 후의 목표 명령 예: `flutter pub get`, `flutter run -d chrome --web-port 5173 --dart-define=API_BASE_URL=http://localhost:8080/api/v1`, `flutter build web`. 아직 현재 폴더에서 실행 가능하다는 뜻은 아닙니다.
 
+백엔드 시민 API는 `backend/scripts/citizen-dev-server.sh`로 합성 공지가 공개된 로컬 서버(기본 `http://localhost:8080/api/v1`, CORS `http://localhost:5173`)를 띄워 받거나, CI가 남기는 `citizen-api-repro-<SHA>` 응답 묶음을 내려받아 쓴다([재현 안내](../backend/docs/citizen-api-repro.md)). 검색·필터 query는 아직 지원하지 않는다.
+
 배포는 `build/web/` 전체를 사용하고 base href·API URL·브라우저 이력을 실제 경로에 맞춥니다. [과거 기록] `docs/reference/meeting-demo.html`과 기존 `npm run build` 산출물은 합성 HTML 참고자료이며 Flutter 소스·새 시제품 API 연결 결과가 아닙니다. [기술 구성](../docs/spec/08_기술구성과연결.md)을 함께 확인합니다.
