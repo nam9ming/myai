@@ -83,6 +83,10 @@ class GeocodeTest(unittest.TestCase):
         self.assertEqual(geocode("가" * 400, fake({}), NOW)["status"], "unmatched")  # 너무 긴 원문은 조회하지 않는다
         long_notice = [{"locations": {"knowledge": "known", "value": ["가" * 2001, "온라인"]}}]
         self.assertEqual([e["location_text"] for e in build(long_notice, fake({}), None, NOW)["entries"]], ["온라인"])  # 반입 한도 초과 원문은 뺀다
+        # 길이는 Java와 같이 UTF-16 단위로 센다: 한글 1,999자 + 😀(2단위) = 2,001 → 뺀다. 1,998자 + 😀 = 2,000 → 둔다.
+        edge = [{"locations": {"knowledge": "known", "value": ["가" * 1999 + "😀", "가" * 1998 + "😀", "줄\t바꿈", "  "]}}]
+        kept = [e["location_text"] for e in build(edge, fake({}), None, NOW)["entries"]]
+        self.assertEqual(kept, ["가" * 1998 + "😀"])
         # 긴 입력에서도 빨리 끝난다(되돌아가기 폭증 없음).
         import time
         started = time.monotonic()

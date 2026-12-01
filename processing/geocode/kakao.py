@@ -43,6 +43,27 @@ def http_fetch(key: str) -> Fetch:
     return fetch
 
 
+def utf16_len(text: str) -> int:
+    """Java 반입기와 같은 길이(UTF-16 코드 단위)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def importable(text: str) -> bool:
+    """반입기가 받는 장소 원문인지: 공백만이 아니고, 줄바꿈 외 제어 문자가 없고, UTF-16 2,000단위 이하."""
+    return bool(text.strip()) and utf16_len(text) <= 2000 and not any(
+        (ord(c) < 32 or 127 <= ord(c) < 160) and c != "\n" for c in text)
+
+
+def fit(text: str | None, limit: int = 255) -> str | None:
+    """반입기 한도(UTF-16 255단위)에 맞게 자르고 제어 문자는 공백으로 바꾼다. 비면 None."""
+    if not text:
+        return None
+    text = "".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text).strip()
+    while text and utf16_len(text) > limit:
+        text = text[:-1]
+    return text or None
+
+
 def in_anseong(address: str | None) -> bool:
     return bool(address) and re.match(r"^경기(도)?\s+안성시(\s|$)", address) is not None
 
@@ -205,7 +226,7 @@ def locate(entry: dict, doc: dict, kind: str, name: str | None, address: str | N
         entry["status"] = "outside"
         return entry
     entry.update(status="matched", latitude=lat, longitude=lng, region_code=str(region["code"]), region_name=region["region_3depth_name"],
-                 matched_name=(name or "")[:255] or None, matched_address=(address or "")[:255] or None, query_kind=kind)
+                 matched_name=fit(name), matched_address=fit(address), query_kind=kind)
     return entry
 
 
@@ -245,7 +266,7 @@ def build(notices: list[dict], fetch: Fetch, previous: dict | None = None, now: 
     """이전 결과 중 지금 규칙을 통과하는 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
     same_rules = (previous or {}).get("provider") == PROVIDER
     reuse = {e["location_text"]: e for e in (previous or {}).get("entries", []) if same_rules and reusable(e)}
-    # 반입기가 받는 원문 길이(2,000자)를 넘는 장소는 파일에서 뺀다. 한 행 때문에 파일 전체가 거부되지 않게 하며,
-    # 공개 API에서는 좌표 없는 장소(미해결)로 셈한다.
-    entries = [reuse.get(text) or geocode(text, fetch, now) for text in known_locations(notices) if len(text) <= 2000]
+    # 반입기가 받지 않는 원문(UTF-16 2,000단위 초과·제어 문자·공백만)은 파일에서 뺀다. 한 행 때문에 파일 전체가
+    # 거부되지 않게 하며, 공개 API에서는 좌표 없는 장소(미해결)로 셈한다.
+    entries = [reuse.get(text) or geocode(text, fetch, now) for text in known_locations(notices) if importable(text)]
     return {"schema_version": SCHEMA, "provider": PROVIDER, "entries": entries}
