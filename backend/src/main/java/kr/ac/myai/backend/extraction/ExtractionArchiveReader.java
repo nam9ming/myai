@@ -154,7 +154,7 @@ public class ExtractionArchiveReader {
                     && info.path("execution_mode").equals(receipt.path("execution_mode"))
                     && Set.of("extract-schema-v1", "extract-citizen-v1").contains(info.path("schema_version").asText()));
             if (info.path("schema_version").asText().equals("extract-citizen-v1")) require(
-                    info.path("execution_mode").asText().equals("manual_import") && receipt.path("format_version").asText().equals("extraction-archive-v1"));
+                    citizenExecution(info) && receipt.path("format_version").asText().equals("extraction-archive-v1"));
             require(info.path("attempts").isIntegralNumber() && info.path("attempts").asInt() == receipt.path("attempts").size());
             sealed(directory);
             for (String name : names) sealed(directory.resolve(name));
@@ -181,6 +181,13 @@ public class ExtractionArchiveReader {
         } catch (IOException ex) {
             throw new ExtractionException("EXTRACTION_IO_ERROR", null, true);
         }
+    }
+
+    /** 시민 추출은 수동 기록이거나, 근거 위치를 코드가 계산하는 citizen-prompt-v2 API 실행만 받는다. */
+    public static boolean citizenExecution(JsonNode metadata) {
+        String mode = metadata.path("execution_mode").asText();
+        return mode.equals("manual_import")
+                || mode.equals("api") && metadata.path("prompt_version").asText().equals("citizen-prompt-v2");
     }
 
     /** 버전별 정확한 파일 집합만 반환해 동적 파일 경로도 원본 계약 안에서 읽는다. */

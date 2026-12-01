@@ -181,7 +181,7 @@ public class HumanHandoffArchiveReader {
             byte[] identityBytes = null; Object identityKey = null;
             if (citizen) {
                 require(text(parentReceipt, "format_version").equals("extraction-archive-v1")
-                        && text(parent, "execution_mode").equals("manual_import"));
+                        && ExtractionArchiveReader.citizenExecution(metadata));
                 JsonNode input = json.parseJson(checked(directory, parentPath + "input.json", receipt));
                 JsonNode document = projection.path("documents").get(0);
                 var expected = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();

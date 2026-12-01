@@ -19,7 +19,7 @@
 
 ## 시민 추출·사람 수정 인계
 
-[G4 계획](../docs/superpowers/plans/2026-11-18-citizen-extraction.md)의 [extract-citizen-v1](../contracts/citizen-extraction.md)은5분야·title/categories·12개 원문 사실의 수동 archive-v1과 부모 family에 맞는 Python 사람 수정 보관을 연결합니다. 실제 제공 prompt 라벨/bytes·미상·실패·전체 수정 감사를 보존하며 새 provider/API·chunk·규칙·점수는 만들지 않습니다. 기존 prepare 기본값·추출 원본·3유형/8필드 평가 기준은 유지합니다.
+[G4 계획](../docs/superpowers/plans/2026-11-18-citizen-extraction.md)의 [extract-citizen-v1](../contracts/citizen-extraction.md)은5분야·title/categories·12개 원문 사실의 수동 archive-v1과 부모 family에 맞는 Python 사람 수정 보관을 연결합니다. 실제 제공 prompt 라벨/bytes·미상·실패·전체 수정 감사를 보존합니다. 2026-12-02부터 `run --schema-version extract-citizen-v1`로 API 실행(`gpt-6.2-sol`, `citizen-prompt-v2`, 근거 위치는 코드 계산)도 지원하며 chunk·규칙·점수는 만들지 않습니다. 기존 prepare 기본값·추출 원본·3유형/8필드 평가 기준은 유지합니다.
 
 [시민 인계](../contracts/citizen-human-handoff.md)는 새6키 `citizen-human-handoff-v1` 선택·split_group_id만 담은 context·`citizen-human-handoff-projection-v1`을 기존 check/freeze/verify-handoff에 연결합니다. title/categories가 미해결이면 전체 인계를 거부하고12개 원문 사실·실제 prompt 라벨·전체 수정/실패 부모 이미지를 보존합니다. split_group_id는 명시 D06 관계 group이며 D08 배정이 아닙니다. area/dictionary나 미상 값을 대신 생성하지 않습니다.
 

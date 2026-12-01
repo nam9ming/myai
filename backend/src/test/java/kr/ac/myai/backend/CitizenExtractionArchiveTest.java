@@ -90,12 +90,14 @@ class CitizenExtractionArchiveTest {
         invalid(() -> reader().readSealed(fixture.run(), frozen.directory().getParent()));
     }
 
-    @Test
-    void rejectsCitizenApiPacketEvenWhenHelperClaimsSealedSuccess() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void acceptsCitizenApiPacketOnlyForPromptV2EvenWhenHelperClaimsSealedSuccess(boolean promptV2) throws Exception {
         var fixture = fixture(root.toRealPath(), (byte[]) null); importManual(reader(), fixture);
         var frozen = reader().read(fixture.run(), fixture.archive()); Path directory = frozen.directory();
         ExtractionArchiveReaderTest.unseal(directory);
         var metadata = (ObjectNode) JSON.readTree(frozen.metadataJson()); metadata.put("execution_mode", "api");
+        if (promptV2) metadata.put("prompt_version", "citizen-prompt-v2");
         byte[] metadataBytes = metadata.toString().getBytes(StandardCharsets.UTF_8);
         Files.write(directory.resolve("metadata.json"), metadataBytes);
         var receipt = (ObjectNode) frozen.receipt().deepCopy(); receipt.put("execution_mode", "api");
@@ -116,7 +118,8 @@ class CitizenExtractionArchiveTest {
         var helper = new ExtractionArchiveReaderTest(); helper.root = root;
         Path probe = helper.probe("print(" + JSON.writeValueAsString(packet.toString()) + ")");
         var reader = new ExtractionArchiveReader(new ReviewedImportReader(), PythonProbe.PYTHON, probe.toString(), 10_000);
-        invalid(() -> reader.readSealed(fixture.run(), directory.getParent()));
+        if (promptV2) assertThat(reader.readSealed(fixture.run(), directory.getParent()).nullable("execution_mode")).isEqualTo("api");
+        else invalid(() -> reader.readSealed(fixture.run(), directory.getParent()));
     }
 
     @ParameterizedTest

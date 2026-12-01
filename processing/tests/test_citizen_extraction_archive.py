@@ -113,13 +113,14 @@ class CitizenExtractionArchiveTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'EXTRACTION_SCHEMA_UNSUPPORTED')
         self.assertFalse(self.root.exists())
 
-    def test_manual_metadata_cannot_enter_api_or_v2_mode(self):
+    def test_manual_prompt_label_cannot_enter_api_mode(self):
+        # 시민 API 기록은 citizen-prompt-v2만 받으므로 수동 템플릿 라벨로 api 모드를 주장할 수 없다.
         self.body.update(execution_mode='api', provider='openai', model_label='synthetic-model')
         self.body['unavailable_reasons'].pop('model_label')
         self.meta.write_text(json.dumps(self.body))
         with self.assertRaises(ExtractionError) as caught:
             self.record()
-        self.assertEqual((caught.exception.kind, caught.exception.path), ('input', '$.execution_mode'))
+        self.assertEqual((caught.exception.kind, caught.exception.path), ('input', '$.prompt_version'))
         self.assertFalse(self.root.exists())
 
     def test_metadata_family_selects_parser_and_preserves_mismatched_output_as_failure(self):

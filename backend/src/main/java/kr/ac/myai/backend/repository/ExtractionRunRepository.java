@@ -1,6 +1,7 @@
 package kr.ac.myai.backend.repository;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import kr.ac.myai.backend.extraction.ExtractionArchiveReader;
 import kr.ac.myai.backend.extraction.ExtractionException;
 import kr.ac.myai.backend.extraction.VerifiedExtraction;
 import kr.ac.myai.backend.handoff.VerifiedHandoff;
@@ -79,8 +80,7 @@ public class ExtractionRunRepository {
     public String handoffParentDirectory(String id, VerifiedHandoff handoff) {
         require(id.equals(handoff.projection().path("parent").path("run_id").asText()));
         String schema = handoffSchema(handoff);
-        var paths = jdbc.query("SELECT raw_ref FROM extraction_runs WHERE run_id=? AND status IN ('validated','failed') AND schema_version=? AND metadata_sha256 IS NOT NULL AND receipt_sha256 IS NOT NULL"
-                        + (schema.equals("extract-citizen-v1") ? " AND execution_mode='manual_import'" : ""),
+        var paths = jdbc.query("SELECT raw_ref FROM extraction_runs WHERE run_id=? AND status IN ('validated','failed') AND schema_version=? AND metadata_sha256 IS NOT NULL AND receipt_sha256 IS NOT NULL",
                 (row, index) -> row.getString(1), id, schema);
         require(paths.size() == 1 && paths.getFirst() != null);
         return paths.getFirst();
@@ -91,7 +91,7 @@ public class ExtractionRunRepository {
         var parent = projection.path("parent");
         String schema = handoffSchema(handoff);
         require(schema.equals(run.nullable("schema_version")) && (!schema.equals("extract-citizen-v1")
-                || ("manual_import".equals(run.nullable("execution_mode"))
+                || (ExtractionArchiveReader.citizenExecution(run.metadata())
                     && run.receipt().path("format_version").asText().equals("extraction-archive-v1"))));
         require(run.runId().equals(parent.path("run_id").asText()) && run.status().equals(parent.path("status").asText())
                 && Objects.equals(run.nullable("execution_mode"), parent.path("execution_mode").asText())
@@ -120,8 +120,7 @@ public class ExtractionRunRepository {
         String projection = handoff.projection().path("schema_version").asText();
         require(projection.equals("human-handoff-projection-v1") || projection.equals("citizen-human-handoff-projection-v1"));
         String schema = projection.equals("citizen-human-handoff-projection-v1") ? "extract-citizen-v1" : "extract-schema-v1";
-        require(handoff.review().path("output").path("schema_version").asText().equals(schema)
-                && (!schema.equals("extract-citizen-v1") || handoff.projection().path("parent").path("execution_mode").asText().equals("manual_import")));
+        require(handoff.review().path("output").path("schema_version").asText().equals(schema));
         return schema;
     }
 

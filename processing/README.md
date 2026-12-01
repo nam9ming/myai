@@ -787,7 +787,7 @@ python3.13 -B -m processing.extraction prepare \
   --schema-version extract-citizen-v1
 ```
 
-기본 `data/private/extraction-runs/prepared/extract-citizen-v1/<input_sha256>/`에 input.json/prompt.json을 만듭니다. 옵션은 prepare에만 있으며 생략 시 기존 prepared/<input_sha256>·prompt-v1 bytes는 유지합니다. 생성 템플릿 citizen-prompt-v1과 실제 수동 prompt_version 선언을 구별하고 실제 prompt/metadata/output bytes를 보관합니다. import는 metadata의 `schema_version=extract-citizen-v1`, `execution_mode=manual_import`로 선택하며 기존1~3시도·실패 전체·freeze/verify-sealed를 재사용합니다. 시민 API·archive-v2/chunk·새 provider/규칙 실행은 추가하지 않습니다.
+기본 `data/private/extraction-runs/prepared/extract-citizen-v1/<input_sha256>/`에 input.json/prompt.json을 만듭니다. 옵션은 prepare에만 있으며 생략 시 기존 prepared/<input_sha256>·prompt-v1 bytes는 유지합니다. 생성 템플릿 citizen-prompt-v1과 실제 수동 prompt_version 선언을 구별하고 실제 prompt/metadata/output bytes를 보관합니다. import는 metadata의 `schema_version=extract-citizen-v1`, `execution_mode=manual_import`로 선택하며 기존1~3시도·실패 전체·freeze/verify-sealed를 재사용합니다. API 실행은 `run --schema-version extract-citizen-v1`(기본 `gpt-6.2-sol`, `citizen-prompt-v2`)입니다. 모델은 근거 인용문만 내고 위치·hash는 코드가 계산합니다([계약](../contracts/citizen-extraction.md#api-실행citizen-prompt-v2)). archive-v2/chunk·규칙 실행은 시민 family에 없습니다.
 
 사람 수정은 부모 metadata의 family에 맞는 check/freeze/verify-review와 전체 changes·실패 부모 보관을 사용합니다. 합성 CLI의600초 선언은 declared_only이며 실제 사람 검토 실적이 아닙니다. [시민 인계](../contracts/citizen-human-handoff.md)는 `citizen-human-handoff-v1`6키 선택에서 `citizen-human-handoff-projection-v1` 사실을 만들고 기존 check/freeze/verify-handoff로 전체 이미지를 보관합니다. title/categories 미해결은 `HANDOFF_CITIZEN_FACTS_UNRESOLVED`로 거부하고12개 원문 사실·known[]/null·실패 부모 상태를 보존합니다. 명시 split_group_id는 D06 관계 group이며 D08 개발/확인 배정이 아닙니다. area/dictionary는 요구하거나 대신 생성하지 않습니다.
 
@@ -797,7 +797,7 @@ Java 저장 요청은 `citizen-human-handoff-import-v1`로 전체 이미지와 �
 
 ## OpenAI 개발용 추출
 
-이 절은 기존3유형 extract-schema-v1의 개발 API입니다. 시민 family는 위 수동 보관 경로를 사용합니다.
+이 절은 기존3유형 extract-schema-v1의 개발 API입니다. 시민 family의 API 실행은 위 절과 [계약](../contracts/citizen-extraction.md#api-실행citizen-prompt-v2)을 따릅니다.
 
 사용자 결정에 따라 개발 단계에서는 코드리뷰와 같은 OpenAI 키를 사용합니다. 로컬은 `OPENAI_API_KEY` 환경변수, GitHub는 기존 Actions Secret을 사용합니다. GitHub Secret을 로컬로 꺼내는 기능은 없습니다. 키를 인자·JSON·Git에 넣지 않습니다.
 

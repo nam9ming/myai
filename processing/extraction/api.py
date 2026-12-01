@@ -8,7 +8,7 @@ import sys
 import time
 import uuid
 
-from . import archive
+from . import archive, citizen
 from .metadata import stamp
 from .prompt import API_PROMPT_VERSION, instructions, render_prompt
 from .schema import SCHEMA_VERSION, UUID
@@ -22,11 +22,13 @@ def request_bytes(document, model, error_path=None, prompt_version=API_PROMPT_VE
     if prompt_version == 'prompt-v3':
         from .chunks import chunk_request_bytes
         return chunk_request_bytes(document, model, chunk, error_path)
-    system = instructions(prompt_version)
+    if prompt_version == citizen.API_PROMPT_VERSION:
+        system, prompt = citizen.API_INSTRUCTIONS, citizen.render_prompt(document, prompt_version)
+    else:
+        system, prompt = instructions(prompt_version), render_prompt(document, prompt_version)
     if error_path is not None:
         system += '\n직전 구조 오류 경로만 참고하여 같은 원문을 다시 추출한다: ' + error_path
-    return archive._json(dict(model=model, instructions=system,
-                              input=render_prompt(document, prompt_version).decode('utf-8'),
+    return archive._json(dict(model=model, instructions=system, input=prompt.decode('utf-8'),
                               max_output_tokens=8192, store=False))
 
 
@@ -129,6 +131,10 @@ def check_api_attempt(request, response, exchange, document, model, error_path=N
         if prompt_version == 'prompt-v3':
             from .chunks import validate_chunk_output
             validate_chunk_output(output, document)
+        elif prompt_version == citizen.API_PROMPT_VERSION:
+            # 위치 계산이 실패하면 모델 원문 텍스트를 그대로 output으로 남긴다.
+            output = citizen.locate(output, document)
+            citizen.parse_output(output, document)
         else:
             parse_output(output, document)
         result = dict(status='validated', error_code=None, error_path=None, failure_kind=None, retryable=False)
@@ -145,10 +151,16 @@ def _now():
     return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
 
 
-def run_api(input_path, preprocessing_version, root=archive.DEFAULT_ROOT, run_id=None, model=None):
+def run_api(input_path, preprocessing_version, root=archive.DEFAULT_ROOT, run_id=None, model=None,
+            schema_version=SCHEMA_VERSION):
+    citizen_run = schema_version != SCHEMA_VERSION
+    require(not citizen_run or schema_version == citizen.SCHEMA_VERSION, '$.schema_version', 'input',
+            'EXTRACTION_SCHEMA_UNSUPPORTED')
+    prompt_version = citizen.API_PROMPT_VERSION if citizen_run else API_PROMPT_VERSION
     content = archive._read(input_path)
     document = parse_input(content)
-    model = model if model is not None else os.environ.get('OPENAI_MODEL', DEFAULT_MODEL)
+    model = model if model is not None else os.environ.get('OPENAI_MODEL',
+                                                           citizen.DEFAULT_MODEL if citizen_run else DEFAULT_MODEL)
     for value in (preprocessing_version, model):
         text(value, kind='input')
         require(len(value) <= 100, kind='input')
@@ -163,6 +175,7 @@ def run_api(input_path, preprocessing_version, root=archive.DEFAULT_ROOT, run_id
         archive._archive_check(receipt['execution_mode'] == 'api'
                                and receipt['input_sha256'] == hashlib.sha256(content).hexdigest()
                                and metadata['preprocessing_version'] == preprocessing_version
+                               and metadata['schema_version'] == schema_version
                                and metadata['model_label'] == model, 'ARCHIVE_CONFLICT')
         return receipt
 
@@ -171,21 +184,24 @@ def run_api(input_path, preprocessing_version, root=archive.DEFAULT_ROOT, run_id
     key = os.environ.get('OPENAI_API_KEY')
     require(bool(key), kind='input', code='OPENAI_API_KEY_MISSING')
     require(all(33 <= ord(c) <= 126 for c in key), kind='input', code='OPENAI_API_KEY_INVALID')
+    from .chunks import REQUEST_LIMIT_BYTES
+    # 시민 추출은 chunk 계약이 없으므로 큰 문서는 기록을 만들기 전에 거부한다.
+    require(not citizen_run or len(request_bytes(document, model, None, prompt_version)) <= REQUEST_LIMIT_BYTES,
+            kind='input', code='CITIZEN_REQUEST_TOO_LARGE')
     archive._root(base)
     try:
         directory.mkdir(mode=0o700)
     except FileExistsError:
         return reuse()
     archive._write(directory / 'input.json', content)
-    from .chunks import REQUEST_LIMIT_BYTES
-    if len(request_bytes(document, model, None, API_PROMPT_VERSION)) > REQUEST_LIMIT_BYTES:
+    if not citizen_run and len(request_bytes(document, model, None, API_PROMPT_VERSION)) > REQUEST_LIMIT_BYTES:
         from .chunk_archive import run_chunked
         return run_chunked(directory, content, document, preprocessing_version, model, key)
     pairs, api_artifacts, exchanges, usages = [], [], [], []
     previous = None
     for number in range(1, 4):
         feedback = previous['error_path'] if previous and previous['failure_kind'] == 'schema' else None
-        request = request_bytes(document, model, feedback, API_PROMPT_VERSION)
+        request = request_bytes(document, model, feedback, prompt_version)
         prompt = directory / f'attempt-{number}.prompt'
         archive._write(prompt, request)
         started = _now()
@@ -196,7 +212,7 @@ def run_api(input_path, preprocessing_version, root=archive.DEFAULT_ROOT, run_id
         archive._write(raw, response)
         archive._write(info, archive._json(exchange))
         output, previous, usage = check_api_attempt(request, response, exchange, document, model, feedback,
-                                                   API_PROMPT_VERSION)
+                                                   prompt_version)
         target = directory / f'attempt-{number}.output'
         archive._write(target, output)
         pairs.append((prompt, target)); api_artifacts.append((raw, info))
@@ -209,7 +225,7 @@ def run_api(input_path, preprocessing_version, root=archive.DEFAULT_ROOT, run_id
     metadata = dict(run_id=run_id, document_version_id=document['document_version_id'], execution_mode='api',
                     attempts=len(pairs), provider='openai', model_label=model, model_version=None,
                     unavailable_reasons=dict(model_version='공급자의 상세 모델 버전을 확인하지 못함'),
-                    prompt_version=API_PROMPT_VERSION, schema_version=SCHEMA_VERSION, preprocessing_version=preprocessing_version,
+                    prompt_version=prompt_version, schema_version=schema_version, preprocessing_version=preprocessing_version,
                     started_at=exchanges[0]['started_at'], finished_at=exchanges[-1]['finished_at'],
                     usage_in=usage_in, usage_out=usage_out, cost=None, currency=None)
     archive._write(directory / 'metadata.json', archive._json(metadata))

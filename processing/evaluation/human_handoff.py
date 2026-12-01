@@ -51,8 +51,7 @@ def project_handoff(content, review_root=REVIEW_ROOT, *, projected_at=None):
     citizen = value['schema_version'] == 'citizen-human-handoff-v1'
     _check(metadata['schema_version'] == (CITIZEN_SCHEMA_VERSION if citizen else SCHEMA_VERSION), 'HANDOFF_SCHEMA_UNSUPPORTED')
     if citizen:
-        _check(parent['format_version'] == 'extraction-archive-v1' and metadata['execution_mode'] == 'manual_import',
-               'HANDOFF_SCHEMA_UNSUPPORTED')
+        _check(parent['format_version'] == 'extraction-archive-v1', 'HANDOFF_SCHEMA_UNSUPPORTED')
     document = parse_input(_read_checked(directory / f'{prefix}/input.json', artifacts[f'{prefix}/input.json']))
     output = parse_versioned_output(_read_checked(directory / 'output.json', artifacts['output.json']), document, metadata['schema_version'])
     if citizen:

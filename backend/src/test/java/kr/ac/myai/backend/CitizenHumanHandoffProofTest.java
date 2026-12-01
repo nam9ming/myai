@@ -125,6 +125,19 @@ class CitizenHumanHandoffProofTest {
         verifyNoInteractions(jdbc);
     }
 
+    @Test
+    void verifiedCitizenParentAcceptsPromptV2ApiRunUpToDatabase() {
+        var run = run();
+        ((ObjectNode) run.metadata()).put("execution_mode", "api").put("prompt_version", "citizen-prompt-v2");
+        var image = image(true);
+        ((ObjectNode) image.projection()).put("data_kind", "synthetic");
+        ((ObjectNode) image.projection().path("parent")).put("execution_mode", "api");
+        var jdbc = mock(JdbcTemplate.class);
+        var real = new ExtractionRunRepository(jdbc, json);
+        assertThatThrownBy(() -> real.verifiedHandoffParent(run, image)).isInstanceOf(ExtractionException.class);
+        assertThat(mockingDetails(jdbc).getInvocations()).isNotEmpty();
+    }
+
     private ExtractionRunRepository.Reference bind(VerifiedHandoff image) {
         var run = run(); var reference = new ExtractionRunRepository.Reference(RUN, DOCUMENT, "d".repeat(64), "e".repeat(64));
         when(handoffs.read(image.reference())).thenReturn(image);
