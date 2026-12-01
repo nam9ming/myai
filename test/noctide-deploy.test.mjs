@@ -175,6 +175,18 @@ test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔�
   assert.match(readFileSync(`${dir}/run-backend.sh`, "utf8"), /--server\.address=127\.0\.0\.1 --server\.port=8080/);
 });
 
+test("CI는 python·backend를 동시에 돌리고 check가 둘 다 성공했을 때만 통과한다", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  for (const job of ["python", "backend", "check"]) assert.match(ci, new RegExp(`\\n  ${job}:\\n    name: ${job}\\n`), job);
+  const check = ci.slice(ci.indexOf("\n  check:"), ci.indexOf("\n  deploy:"));
+  assert.match(check, /needs: \[python, backend\]/);
+  assert.match(check, /if: always\(\)/);
+  assert.match(check, /test "\$PYTHON_RESULT" = success\n\s*test "\$BACKEND_RESULT" = success/);
+  // 배포가 받는 JAR은 backend 작업이 보관한다.
+  const backend = ci.slice(ci.indexOf("\n  backend:"), ci.indexOf("\n  check:"));
+  assert.match(backend, /name: backend-\$\{\{ github\.sha \}\}/);
+});
+
 test("배포 작업은 develop 푸시에서 check 뒤에만 돌고 주소·키를 저장소에 두지 않는다", () => {
   const ci = readFileSync(".github/workflows/ci.yml", "utf8");
   const job = ci.slice(ci.indexOf("\n  deploy:"));
