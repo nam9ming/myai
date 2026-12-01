@@ -25,7 +25,7 @@ API = "https://dapi.kakao.com"
 CITY_HALL = (127.2797, 37.0080)  # (경도, 위도) 안성시청
 SCHEMA = "citizen-geocode-v1"
 # 판정 규칙이 바뀌면 올린다. 이전 결과는 같은 규칙으로 만든 것만 다시 쓴다(provider에 함께 적는다).
-PROVIDER = "kakao-local/rules-2026-12-02c"
+PROVIDER = "kakao-local/rules-2026-12-02d"
 GENERIC = re.compile(r"^(온라인|비대면|미정|추후\s*안내|추후\s*공지|별도\s*안내|각\s*.+|관내\s*.+|전\s*지역|안성시(\s*전체|\s*전역|\s*일원)?|해당\s*없음|"
                      r"줌|zoom|유튜브|youtube|카카오톡|전화|우편|이메일|홈페이지)$", re.IGNORECASE)
 
@@ -56,6 +56,12 @@ OTHER_CITY = re.compile(r"(수원|성남|의정부|안양|부천|광명|평택|�
                         r"광주|양주|포천|여주|천안|아산|청주|세종|서울)시|(연천|가평|양평|진천|음성)군")
 # 위치 관계어가 있으면(시청 맞은편 등) 줄인 문구로 그 시설 좌표를 대신 쓰지 않는다.
 RELATION = re.compile(r"맞은편|건너편|옆|인근|주변|근처|부근|앞|뒤|사이|일대")
+def foreign_city(text: str) -> bool:
+    """안성이 아닌 시·군 이름이 있는지(목록 밖 포함). 쉼표·괄호 같은 구두점 앞에 붙어 있어도 본다."""
+    return OTHER_CITY.search(text) is not None or any(
+        name != "안성" for name, _ in re.findall(r"([가-힣]{2,4})(시|군)(?=[\s,·/()\[\]<>]|$|\d)", text))
+
+
 ROAD = re.compile(r"(?:(?:경기도?\s*)?안성시\s*)?(?:[가-힣]{1,4}(?:읍|면|동)\s*)?[가-힣0-9]+(?:로|길)\s*\d+(?:-\d+)?")
 
 
@@ -69,7 +75,7 @@ def variants(text: str) -> list[str]:
         if candidate and candidate not in found and len(candidate) <= 100:
             found.append(candidate)
     # 안성시가 아닌 시·군 이름(목록 밖 포함)이 하나라도 있으면 주소를 안성 주소로 바꾸지 않는다(놓치는 쪽으로 안전하게).
-    foreign = any(name != "안성" for name, _ in re.findall(r"([가-힣]{2,4})(시|군)(?=\s|$|\d)", text))
+    foreign = foreign_city(text)
     for road in ROAD.findall(text):
         if "안성" in road or not foreign:
             add(road if "안성" in road else f"경기도 안성시 {road}")
@@ -98,7 +104,8 @@ def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> di
              "region_name": None, "matched_name": None, "matched_address": None, "query_kind": None, "geocoded_at": now()}
     if GENERIC.match(" ".join(text.split())):
         return entry
-    if OTHER_CITY.search(text) and "안성" not in text:
+    # 다른 시군만 적힌 원문은 조회하지 않는다(유사 검색이 같은 도로명의 안성 후보를 고르지 않게).
+    if foreign_city(text) and "안성" not in text:
         entry["status"] = "outside"
         return entry
     outside = False
