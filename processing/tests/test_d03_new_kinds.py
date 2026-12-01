@@ -308,6 +308,10 @@ class NewKindD03Test(unittest.TestCase):
                        self.raw_review("tcs", "works", ["2"], url + "?x=1"), self.raw_review("tcs", "broken", ["2"], url)):
             with self.subTest(review=review.name), self.assertRaises(ValueError):
                 prepare(review, f"tcs-bad-{self.count}", self.private)
+        # 한 입력에서 같은 seq를 여러 문서로 고르면 거부한다(파서가 CSV 안의 seq 중복을 막지만 그에 기대지 않는다).
+        with (patch("processing.collection.d03_sources._tcs_seqs", return_value={"2": "s", "4": "s"}),
+              self.assertRaisesRegex(ValueError, "같은 TCS 공사")):
+            prepare(self.raw_review("tcs", "works", ["2", "4"], url), "tcs-same-seq", self.private)
         stored = root / "works" / "source.csv"
         stored.chmod(0o600)
         stored.write_bytes(raw.replace("안성시".encode(), "평택시".encode()))

@@ -183,6 +183,8 @@ def _check_tcs_works(private_root: Path, documents: list[dict], seqs: list[str])
     if not seqs:
         return
     keys = dict(zip(seqs, (document["document_id"] for document in documents)))
+    if len(keys) != len(seqs):  # 파서가 CSV 안의 seq 중복을 거부하므로 지금은 생기지 않는다. 바뀌어도 조용히 덮어쓰지 않는다.
+        raise ValueError("한 입력에서 같은 TCS 공사(seq)를 여러 문서로 고를 수 없습니다.")
     lines: dict[str, dict[str, str]] = {}
     for source, other in _prepared_documents(private_root):
         if other["collection_method"] != TCS_METHOD:
