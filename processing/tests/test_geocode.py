@@ -81,6 +81,8 @@ class GeocodeTest(unittest.TestCase):
         self.assertIn("경기도안성시 공도읍 공도5로 28", variants("경기도안성시 공도읍 공도5로 28"))
         self.assertNotEqual(geocode("경기도안성시 공도읍 공도5로 28", fake({}), NOW)["status"], "outside")
         self.assertEqual(geocode("가" * 400, fake({}), NOW)["status"], "unmatched")  # 너무 긴 원문은 조회하지 않는다
+        long_notice = [{"locations": {"knowledge": "known", "value": ["가" * 2001, "온라인"]}}]
+        self.assertEqual([e["location_text"] for e in build(long_notice, fake({}), None, NOW)["entries"]], ["온라인"])  # 반입 한도 초과 원문은 뺀다
         # 긴 입력에서도 빨리 끝난다(되돌아가기 폭증 없음).
         import time
         started = time.monotonic()

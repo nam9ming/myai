@@ -245,5 +245,7 @@ def build(notices: list[dict], fetch: Fetch, previous: dict | None = None, now: 
     """이전 결과 중 지금 규칙을 통과하는 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
     same_rules = (previous or {}).get("provider") == PROVIDER
     reuse = {e["location_text"]: e for e in (previous or {}).get("entries", []) if same_rules and reusable(e)}
-    entries = [reuse.get(text) or geocode(text, fetch, now) for text in known_locations(notices)]
+    # 반입기가 받는 원문 길이(2,000자)를 넘는 장소는 파일에서 뺀다. 한 행 때문에 파일 전체가 거부되지 않게 하며,
+    # 공개 API에서는 좌표 없는 장소(미해결)로 셈한다.
+    entries = [reuse.get(text) or geocode(text, fetch, now) for text in known_locations(notices) if len(text) <= 2000]
     return {"schema_version": SCHEMA, "provider": PROVIDER, "entries": entries}
