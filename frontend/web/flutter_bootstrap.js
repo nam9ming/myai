@@ -5,6 +5,8 @@
   const canvasKitBaseUrl = new URL('canvaskit/', document.baseURI).href;
   let entrypointBlob;
   const assetVersions = /*__YEOGI_STARTUP_ASSETS__*/ {};
+  // 앱이 나중에 읽는 지도 코드도 같은 버전 표를 쓴다.
+  window.yeogiAssetVersions = assetVersions;
 
   // 지원 브라우저에서만 압축 자산을 사용하며, 실패하면 원본 로더로 복귀한다.
   if (new URL(location.href).searchParams.get('startup') !== 'raw' &&

@@ -18,6 +18,10 @@ for name in ["main.dart.js", "canvaskit/canvaskit.wasm", "canvaskit/chromium/can
     assert gzip.decompress(compressed) == (root / name).read_bytes()
     assert hashlib.sha256(compressed).hexdigest()[:16] in (root / "flutter_bootstrap.js").read_text(encoding="utf-8")
 assert "canvasKitBaseUrl" in (root / "flutter_bootstrap.js").read_text(encoding="utf-8")
+# 캐시되는 초기 로더·지도 코드는 내용 해시 주소로 불린다(배포 직후 옛 코드 방지).
+assert hashlib.sha256((root / "kakao-map.js").read_bytes()).hexdigest()[:16] in (root / "flutter_bootstrap.js").read_text(encoding="utf-8")
+bootstrap_version = hashlib.sha256((root / "flutter_bootstrap.js").read_bytes()).hexdigest()[:16]
+assert f'src="flutter_bootstrap.js?v={bootstrap_version}"' in (root / "index.html").read_text(encoding="utf-8")
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
 thread = Thread(target=server.serve_forever, daemon=True)
 thread.start()

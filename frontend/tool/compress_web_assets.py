@@ -17,6 +17,9 @@ for name in ["main.dart.js", "canvaskit/canvaskit.wasm", "canvaskit/chromium/can
     versions[name + ".gz"] = hashlib.sha256(compressed).hexdigest()[:16]
     print(f"{name}: {len(data):,} -> {len(compressed):,} bytes")
 
+# 앱이 나중에 붙이는 지도 코드도 내용 해시로 주소를 바꾼다(CDN이 4시간 캐시해도 배포 즉시 새 코드).
+versions["kakao-map.js"] = hashlib.sha256((root / "kakao-map.js").read_bytes()).hexdigest()[:16]
+
 bootstrap = root / "flutter_bootstrap.js"
 text = bootstrap.read_text(encoding="utf-8")
 text, count = re.subn(
@@ -26,3 +29,13 @@ text, count = re.subn(
 )
 assert count == 1, "초기 로더의 자산 버전 표시를 찾지 못했습니다."
 bootstrap.write_text(text, encoding="utf-8")
+
+# 캐시하지 않는 index.html이 초기 로더를 내용 해시 주소로 부르게 한다. 그래야 위 버전 표도 배포 즉시 바뀐다.
+index = root / "index.html"
+page, count = re.subn(
+    r'src="flutter_bootstrap\.js(?:\?v=[0-9a-f]+)?"',
+    f'src="flutter_bootstrap.js?v={hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]}"',
+    index.read_text(encoding="utf-8"),
+)
+assert count == 1, "index.html의 초기 로더 주소를 찾지 못했습니다."
+index.write_text(page, encoding="utf-8")

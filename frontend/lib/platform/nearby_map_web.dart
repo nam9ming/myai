@@ -1,9 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:web/web.dart' as web;
+
+// 빌드가 넣은 자산 버전(내용 해시). 배포 뒤 CDN·브라우저가 옛 지도 코드를 쓰지 않게 주소에 붙인다.
+@JS('yeogiAssetVersions')
+external JSObject? get _assetVersions;
 
 @JS('myaiMountMap')
 external _MapHandle _mount(
@@ -23,7 +28,9 @@ Future<void> _loadScripts() => _scripts ??= (() async {
   try {
     for (final name in ['map-config.js', 'kakao-map.js']) {
       final done = Completer<void>();
-      final script = web.HTMLScriptElement()..src = name;
+      final version = _assetVersions?.getProperty<JSString?>(name.toJS)?.toDart;
+      final script = web.HTMLScriptElement()
+        ..src = version == null ? name : '$name?v=$version';
       script.onload = ((web.Event _) {
         if (!done.isCompleted) done.complete();
       }).toJS;
