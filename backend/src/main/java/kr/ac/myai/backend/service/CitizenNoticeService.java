@@ -116,11 +116,13 @@ public class CitizenNoticeService {
             for (var region : known(notice.path("regions"))) {
                 // '제외'가 붙은 문장의 읍면동은 적용 지역이 아니다.
                 if (region.contains("제외")) continue;
+                // 부정·한정 표현('전체가 아닌', '일부')이 있으면 전체로 보지 않는다(읍면동 이름은 그대로 쓴다).
+                boolean limited = region.contains("아닌") || region.contains("아니") || region.contains("일부");
                 var named = DISTRICTS.stream().filter(region::contains).toList();
                 regionDistricts.addAll(named);
                 districts.addAll(named);
                 // 다른 시군의 '전 읍면동'을 안성 전체로 보지 않도록, 안성을 명시하고 다른 시군 이름이 없는 문구만 받는다.
-                if (named.isEmpty() && region.contains("안성") && !OTHER_CITY.matcher(region.replace("안성시", "")).find()
+                if (named.isEmpty() && !limited && region.contains("안성") && !OTHER_CITY.matcher(region.replace("안성시", "")).find()
                         && CITYWIDE.matcher(region.strip()).find()) citywide = true;
             }
             var places = mapper.createArrayNode();

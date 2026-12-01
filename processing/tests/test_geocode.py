@@ -77,6 +77,10 @@ class GeocodeTest(unittest.TestCase):
         self.assertIn("경기도 안성시 공도읍 공도5로 28", variants("공도읍 공도5로 28"))  # 시가 없는 안성 주소는 그대로 쓴다
         # 목록 밖 시군의 주소는 조회하지 않는다(같은 도로명의 안성 후보를 고르지 않게).
         self.assertEqual(geocode("전주시 완산구 중앙로 21", hall, NOW)["status"], "outside")
+        # 도·시를 붙여 쓴 안성 주소는 다른 시로 보지 않는다.
+        self.assertIn("경기도안성시 공도읍 공도5로 28", variants("경기도안성시 공도읍 공도5로 28"))
+        self.assertNotEqual(geocode("경기도안성시 공도읍 공도5로 28", fake({}), NOW)["status"], "outside")
+        self.assertEqual(geocode("가" * 400, fake({}), NOW)["status"], "unmatched")  # 너무 긴 원문은 조회하지 않는다
         # 긴 입력에서도 빨리 끝난다(되돌아가기 폭증 없음).
         import time
         started = time.monotonic()

@@ -170,7 +170,7 @@ class CitizenNoticeServiceTest {
                 .putArray("evidence_ids").add("body-quote");
         revision(town).putObject("locations").put("knowledge", "not_stated").put("reason", "장소 없음").putNull("value").putArray("evidence_ids");
         var partial = otherNotice(payload, "30000000-0000-4000-8000-000000000030", "30000000-0000-4000-8000-000000000031", "일부 지역 공지");
-        revision(partial).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "안성시 관내 일부 지역")
+        revision(partial).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "안성시 전체가 아닌 지정 지역")
                 .putArray("evidence_ids").add("body-quote");
         revision(partial).putObject("locations").put("knowledge", "not_stated").put("reason", "장소 없음").putNull("value").putArray("evidence_ids");
         records.put(CURRENT, published(CURRENT, "synthetic", payload, town, partial));

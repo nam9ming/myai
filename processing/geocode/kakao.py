@@ -24,8 +24,10 @@ from processing.collection.gits_incidents import boundary_position
 API = "https://dapi.kakao.com"
 CITY_HALL = (127.2797, 37.0080)  # (경도, 위도) 안성시청
 SCHEMA = "citizen-geocode-v1"
+# 장소 원문은 보통 짧다. 이보다 긴 원문은 조회하지 않는다(정규식 탐색 시간을 입력 길이로 묶는다).
+MAX_TEXT = 300
 # 판정 규칙이 바뀌면 올린다. 이전 결과는 같은 규칙으로 만든 것만 다시 쓴다(provider에 함께 적는다).
-PROVIDER = "kakao-local/rules-2026-12-02g"
+PROVIDER = "kakao-local/rules-2026-12-02h"
 GENERIC = re.compile(r"^(온라인|비대면|미정|추후\s*안내|추후\s*공지|별도\s*안내|각\s*.+|관내\s*.+|전\s*지역|안성시(\s*전체|\s*전역|\s*일원)?|해당\s*없음|"
                      r"줌|zoom|유튜브|youtube|카카오톡|전화|우편|이메일|홈페이지)$", re.IGNORECASE)
 
@@ -61,8 +63,12 @@ RELATION = re.compile(r"맞은편|건너편|옆|인근|주변|근처|부근|앞|
 _ADDRESS_CITY = re.compile(r"([가-힣]{2,4})(?:시|군)[\s:,·/]{0,3}(?=[가-힣0-9]{1,8}(?:구|읍|면|동|리|로|길)(?![가-힣]))")
 
 
+_PROVINCE = re.compile(r"(경기|강원|충청남|충청북|충남|충북|전라남|전라북|전남|전북|경상남|경상북|경남|경북|제주)(특별자치)?도")
+
+
 def address_cities(text: str) -> set[str]:
-    return {m.group(1) for m in _ADDRESS_CITY.finditer(text[:500])}
+    # 도 이름을 먼저 떼어 '경기도안성시'를 '기도안성'시로 읽지 않게 한다.
+    return {m.group(1) for m in _ADDRESS_CITY.finditer(_PROVINCE.sub(" ", text[:MAX_TEXT]))}
 
 
 ROAD = re.compile(r"(?:(?:경기도?\s*)?안성시\s*)?(?:[가-힣]{1,4}(?:읍|면|동)\s*)?[가-힣0-9]+(?:로|길)\s*\d+(?:-\d+)?")
@@ -108,7 +114,7 @@ def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> di
     now = now or (lambda: datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"))
     entry = {"location_text": text, "status": "unmatched", "latitude": None, "longitude": None, "region_code": None,
              "region_name": None, "matched_name": None, "matched_address": None, "query_kind": None, "geocoded_at": now()}
-    if GENERIC.match(" ".join(text.split())):
+    if len(text) > MAX_TEXT or GENERIC.match(" ".join(text.split())):
         return entry
     # 다른 시·군의 주소가 적혔고 안성 주소가 없으면 조회하지 않는다(유사 검색이 같은 도로명의 안성 후보를 고르지 않게).
     # 알려진 다른 시군 이름만 있고 '안성'이 없는 원문도 같다. 시설명 속 '신청시'처럼 주소가 아닌 낱말로는 막지 않는다.
