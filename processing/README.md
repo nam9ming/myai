@@ -567,7 +567,7 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 
 안성배움e(`ptIdx=300`)는 번호 공간이 따로라, 같은 숫자라도 시청·읍면동 공지와 다른 공지로 보고 본문 문서 ID 대조만 따로 한다. 도서관 본문(`official-web-capture`)도 게시판 본문과 같이 본문 문서 ID를 대조하므로, 같은 도서관 공지를 별개 단건(`single`)·목록(`batch`) 묶음에서 다른 문서 ID로 준비하면 거부한다. 같은 문서 ID의 새 버전은 받는다. 2026-11-27 수집한 시청 1페이지 묶음의 202960(`[양성작은도서관] 12월 프로그램 및 동아리 참여자 모집`)은 도서관 상세에도 원문 주소만 다르고 같은 제목·본문으로 있었다. 동시에 실행한 준비끼리는 서로의 결과를 보지 못하므로 D03 준비는 한 번에 하나씩 실행한다. 2026-11-28 실제 공도읍·미양면 1페이지 묶음(2026-11-27 수집)의 임시 사본에서 공도읍 201926을 준비한 뒤 미양면 201926은 문서 ID와 관계없이 거부됐고, 미양면에만 있는 203049는 준비됐다(임시 사본과 준비본은 삭제했다).
 
-안성배움e 강좌·도서관 행사신청·고시·공고·청년정책·아트홀 공연·체육시설 공지·도서관 이용시간은 각 수집기의 읽기 함수(`read_course_batch`·`read_program_assets`·`read_gosi_batch`·`read_youth_batch`·`read_arthall_batch`·`read_sports_batch`·`read_reference_capture`)가 원본 해시와 현재 파서 결과를 먼저 다시 대조하고, D03은 그 결과에 남은 원본 경로·해시·원문 주소·수신 시각만 쓴다. `archive_name`은 각 수집의 `--name` 값, `official_url`은 `batch.json`(기준표는 `capture.json`)의 해당 `source_url`, `collected_at`은 `null`이다. 포털 원본은 선택할 수 없고, 파서 버전이 다르면 다시 수집한다. 생활쓰레기 수거요일은 `read_reference_capture`, 고속도로 차단 계획은 `read_road_closure_snapshot`, TCS 공사정보는 `read_tcs_snapshot`이 같은 방식으로 먼저 대조한다. 경기도교통정보센터 돌발정보는 아직 연결하지 않았다.
+안성배움e 강좌·도서관 행사신청·고시·공고·청년정책·아트홀 공연·체육시설 공지·도서관 이용시간은 각 수집기의 읽기 함수(`read_course_batch`·`read_program_assets`·`read_gosi_batch`·`read_youth_batch`·`read_arthall_batch`·`read_sports_batch`·`read_reference_capture`)가 원본 해시와 현재 파서 결과를 먼저 다시 대조하고, D03은 그 결과에 남은 원본 경로·해시·원문 주소·수신 시각만 쓴다. `archive_name`은 각 수집의 `--name` 값, `official_url`은 `batch.json`(기준표는 `capture.json`)의 해당 `source_url`, `collected_at`은 `null`이다. 포털 원본은 선택할 수 없고, 파서 버전이 다르면 다시 수집한다. 생활쓰레기 수거요일은 `read_reference_capture`, 고속도로 차단 계획은 `read_road_closure_snapshot`, TCS 공사정보는 `read_tcs_snapshot`, 경기도교통정보센터 돌발정보는 `read_incidents`가 같은 방식으로 먼저 대조한다.
 
 | 수집 | `archive_kind` | `asset` | 등록 방식(`collection_method`) |
 | --- | --- | --- | --- |
@@ -581,6 +581,7 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 | 생활쓰레기 수거요일 | `reference` | 파싱된 쪽 번호 `1`… | `official-web-garbage-schedule` |
 | 고속도로 차단 계획 | `road_closures` | 응답 쪽 번호 `1`… | `ex-openapi-road-closures` |
 | TCS 공사정보 | `tcs` | 안성 선택 행의 CSV 줄 번호 `591`… | `utic-tcs-csv` |
+| 경기도 돌발정보 | `gits` | 돌발상황 고유번호 `regSeq` | `gits-openapi-incidents` |
 
 - 도서관 행사: 접수현황 문구는 상세에 없고 목록 행에만 있다. 그래서 행사 번호(상세 원본)를 고르면 그 행사가 실린 목록 페이지 원본 `listing-<idx>`도 같은 입력에 문서로 넣어야 하며, 한쪽만 고르면 거부한다. 목록 문서의 `official_url`은 `pages[]`의 `source_url`(`list.do?…&currentPageNo=N`)이고 수신 시각도 목록 페이지의 것이다. 같은 목록 페이지에 실린 여러 행사는 같은 목록 원본을 각자의 목록 문서로 쓴다.
 - 청년정책: 신청기간은 상세에 없고 목록 카드에만 있다. 그래서 도서관 행사와 같이 정책 번호를 고르면 그 카드를 처음 읽은 목록 페이지 원본 `listing-<idx>`도 함께 넣어야 하며, 한쪽만 고르면 거부한다. 목록 문서의 `official_url`은 POST 목록 주소(`/youth/policy/list.do?mId=0201040000`)라 쪽마다 같고, 원본 경로·해시·수신 시각으로 쪽을 구분한다.
@@ -589,6 +590,8 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 - 고속도로 차단 계획: 완료(`complete`)된 묶음만 받는다(0건이라 `failed`로 남은 묶음은 거부). `asset`은 응답 쪽 번호이고, 한 쪽에 안성 구간이 여러 건이면 포털·파일데이터 API처럼 같은 쪽을 여러 문서의 원본으로 쓴다. 응답 주소(`official_url`)에는 인증 키가 없다.
 - TCS 공사정보: CSV 원본(`source.csv`)이 하나라 `asset`은 `anseong.json`의 안성 선택 행(`rows`)의 CSV 줄 번호(`record.line`)이고, 한 줄이 한 문서다. 검토 행(`needs_review`)·거부 줄은 고를 수 없고, 한 입력에서 같은 줄을 두 번 고르면 거부한다. 원본이 늘 닫히지 않은 따옴표 줄을 내므로 `partial` 묶음도 받는다(`failed`는 거부). `official_url`은 기록의 `reference_url`(TCS 레퍼런스 화면)이다. 내려받은 시각은 기록에 없어 수신 시각(`collected_at`)은 들여온 시각 `imported_at`이며 실제로 받은 때보다 늦을 수 있다. 모든 행이 같은 원본·주소를 쓰므로 주소 중복 대조에서 빠지고 공사 일련번호(`seq`)로 대조한다. 같은 `seq`는 기존 `collection-d03/*/source-import.json` 전체에서 한 문서 ID(새 버전 포함)만 받으므로, 다른 날 받은 CSV에서 같은 공사가 다른 줄에 있으면 기존 문서 ID의 새 버전으로 준비한다. 기존 준비본의 `seq`는 함께 보관한 `review.json`의 묶음 이름·줄 번호로 그 TCS 묶음을 다시 대조해 얻는다(문서 형식은 그대로). 그 묶음을 다시 확인할 수 없거나 `review.json`이 없으면 준비를 거부한다.
 - 2026-12-01 실제 확인: TCS `tcs-20261201b`(안성 104행, `partial`)의 첫·마지막 안성 행(591·19111줄)을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. 같은 591줄(`1310-2024-000240`)을 다른 문서 ID로 다시 준비하면 거부됐고 같은 문서 ID의 새 버전은 준비됐다. Python 3.13·3.14 모두 통과했다. 임시 사본과 준비본은 삭제했다.
+- 경기도 돌발정보: 응답 하나(`incidents.xml`)에 경기도 전체 돌발이 있어 `asset`은 돌발상황 고유번호 `regSeq`이고 한 돌발이 한 문서다. 안성 시군도 이름에는 `안성`이 없을 수 있어 위치 문구로 고르지 못한 항목(`needs_review`)도 고를 수 있고, 안성 여부는 사람이 원문으로 판단한다. 파싱이 완료(`parsed`)된 묶음만 받고, 한 응답에 같은 `regSeq`가 두 번 있으면 거부한다. `official_url`은 키를 뺀 요청 주소(`https://openapigits.gg.go.kr/api/rest/getIncidentInfo`), `collected_at`은 응답 수신 시각이다. 모든 항목이 같은 원본·주소라 주소 중복 대조에서 빠지고, TCS의 `seq`처럼 `regSeq`로 기존 준비본 전체와 대조한다(같은 `regSeq`는 한 문서 ID와 그 새 버전만). 기존 준비본의 `regSeq`는 함께 보관한 `review.json`의 원본 키다. 앱에 가공·노출하기 전에는 이용약관 제18조 2항의 명시적 승인이 따로 필요하다([GITS 절](#경기도교통정보센터-돌발정보-api-수집)).
+- 2026-12-01 실제 확인: GITS `gits-20261201b`(8건, 안성 위치 문구 0건)의 첫·마지막 돌발(`202507164997`·`202612018436`)을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. 같은 `202507164997`을 다른 문서 ID로 다시 준비하면 거부됐고 새 버전은 준비됐다. Python 3.13·3.14 모두 통과했다. 임시 사본과 준비본은 삭제했다.
 - 2026-11-30 실제 확인: 수거요일 `garbage-schedule-20261129b`(28쪽)의 1·28쪽과 차단 계획 `ex-0010-20261130`(1쪽 52행)의 1쪽을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고 준비본에 키가 없었다. 임시 사본과 준비본은 삭제했다.
 - 중복: 이 수집들의 상세 주소는 번호로만 정해진다. 그래서 같은 등록 방식·같은 원문 주소의 문서는 기존 `collection-d03/*/source-import.json` 전체에서 한 문서 ID만 받고, 같은 문서 ID의 새 버전은 받는다. 기준표는 주소가 하나라 다시 수집한 표는 기존 문서 ID의 새 버전으로 준비한다. 도서관 행사 목록 문서는 여러 행사가 같은 주소를 쓰므로 대조하지 않고 짝인 상세 문서로 대조한다. 서로 다른 수집 종류에 같은 내용이 실린 경우는 대조하지 않는다.
 - 2026-11-29 실제 확인: 그날 받은 7종 묶음의 임시 사본에서 종류마다 파싱된 첫 원본 1건(도서관 행사는 상세·목록 2문서)을 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고, 같은 원본을 다른 문서 ID로 다시 준비하면 거부됐다. 임시 사본과 준비본은 삭제했다. 사람 검토 입력 작성과 MySQL 등록은 하지 않았다.
@@ -692,7 +695,7 @@ python3.13 -B -m processing.collection.library_program_batch --name library-prog
 
 ### 경기도교통정보센터 돌발정보 API 수집
 
-공사·교통 분야의 실시간 사고·공사·차로 통제 후보는 경기도교통정보센터 Open API의 [돌발정보 조회](https://openapigits.gg.go.kr/api/jsp/manual_getIncidentInfo.jsp?m1=2&m2=6)에서 받는다. 센터 승인(2026-12-01) 뒤 실제 API를 호출해 응답 구조를 확인했다. D03 연결은 후속이다.
+공사·교통 분야의 실시간 사고·공사·차로 통제 후보는 경기도교통정보센터 Open API의 [돌발정보 조회](https://openapigits.gg.go.kr/api/jsp/manual_getIncidentInfo.jsp?m1=2&m2=6)에서 받는다. 센터 승인(2026-12-01) 뒤 실제 API를 호출해 응답 구조를 확인했다. D03 준비는 `archive_kind=gits`로 연결했다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 ```sh
 GITS_SERVICE_KEY=<발급 키> python3.13 -B -m processing.collection.gits_incidents --name gits-20261201b

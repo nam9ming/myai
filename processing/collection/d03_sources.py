@@ -21,6 +21,7 @@ from .portal import read_portal_snapshot
 from .road_closures import CLOSURE_SECTION, read_road_closure_snapshot
 from .road_works import PARSER_VERSION as ROAD_PARSER_VERSION, parse_road_detail
 from .tcs_works import TCS_SECTION, read_tcs_snapshot
+from .gits_incidents import GITS_SECTION, read_incidents
 
 
 _ARCHIVES = {
@@ -207,6 +208,30 @@ def tcs_lines(private_root: Path, name: str) -> dict[str, str]:
     return _tcs_seqs(read_tcs_snapshot(private_root, name)[0])
 
 
+GITS_METHOD = "gits-openapi-incidents"
+
+
+def _gits_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict[str, dict]:
+    """GITS 돌발정보는 응답 하나에 경기도 전체 돌발이 있어 돌발상황 고유번호(`regSeq`)가 원본 키다.
+
+    `read_incidents`가 원본 해시와 파싱 결과를 먼저 다시 대조한다. 안성 시군도 이름에는 '안성'이 없을 수 있어 위치 문구로
+    고르지 못한 항목(`needs_review`)도 고를 수 있고, 안성 여부는 사람이 원문으로 판단한다. 한 응답에 같은 `regSeq`가 두 번
+    있으면 어느 항목인지 정할 수 없어 거부한다. 모든 항목이 같은 원본·요청 주소(키 없음)를 쓰므로 주소 중복 대조에서 빠지고,
+    D03이 `regSeq`로 대조한다.
+    """
+    stored, receipt = read_incidents(private_root, name)
+    numbers = [item["fields"]["regSeq"] for item in stored["record"]["items"]]
+    if not asset_keys <= set(numbers):
+        raise ValueError("선택한 돌발상황 고유번호(regSeq)가 GITS 수집 기록에 없습니다.")
+    if any(numbers.count(key) > 1 for key in asset_keys):
+        raise ValueError("같은 돌발상황 고유번호(regSeq)가 응답에 여러 번 있어 고를 수 없습니다.")
+    response = receipt["response"]
+    asset = {"raw_asset_path": (Path(GITS_SECTION) / name / response["file"]).as_posix(),
+             "raw_sha256": response["sha256"], "official_url": receipt["source_url"],
+             "collected_at": response["fetched_at"], "collection_method": GITS_METHOD}
+    return {key: dict(asset) for key in sorted(asset_keys)}
+
+
 def _welfare_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict[str, dict]:
     """보관한 목록·상세 응답의 해시와 파싱 결과를 현재 파서로 다시 만들어 대조한다."""
     if not isinstance(asset_keys, set) or not asset_keys:
@@ -344,7 +369,7 @@ def capture_assets(private_root: Path, archive_kind: str, archive_name: str,
     """정해진 수집 경로 안의 원본만 읽으며 파일이나 기록을 바꾸지 않는다."""
     if not isinstance(archive_kind, str) or (archive_kind not in _ARCHIVES and archive_kind not in _WEB_ARCHIVES
                                              and archive_kind not in _API_ARCHIVES and archive_kind not in _READ_ARCHIVES
-                                             and archive_kind not in ("media", "welfare", "tcs")):
+                                             and archive_kind not in ("media", "welfare", "tcs", "gits")):
         raise ValueError("지원하지 않는 수집 기록 종류입니다.")
     if not isinstance(archive_name, str):
         raise ValueError("수집 이름이 유효하지 않습니다.")
@@ -361,6 +386,8 @@ def capture_assets(private_root: Path, archive_kind: str, archive_name: str,
         return read_media_assets(private_root, archive_name, asset_keys)
     if archive_kind == "tcs":
         return _tcs_assets(private_root, archive_name, asset_keys)
+    if archive_kind == "gits":
+        return _gits_assets(private_root, archive_name, asset_keys)
     if archive_kind in _WEB_ARCHIVES:
         return _web_assets(private_root, archive_kind, archive_name, asset_keys)
     if archive_kind in _API_ARCHIVES:
