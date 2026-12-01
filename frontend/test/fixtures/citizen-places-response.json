@@ -1,0 +1,33 @@
+{
+ "schema_version": "citizen-api-v1",
+ "snapshot_id": "30000000-0000-4000-8000-000000000001",
+ "generated_at": "2026-11-17T19:00:00Z",
+ "data": {
+  "created_at": "2026-11-17T18:00:00Z",
+  "data_kind": "synthetic",
+  "mode": "current",
+  "timezone": "Asia/Seoul",
+  "geocoding": null,
+  "unresolved_count": 0,
+  "notices": [
+   {
+    "event_id": "20000000-0000-4000-8000-000000000004",
+    "scope": "places",
+    "districts": [
+     "공도읍"
+    ],
+    "places": [
+     {
+      "place_id": "50000000-0000-4000-8000-000000000001",
+      "location_text": "가상시민센터",
+      "latitude": 37.0,
+      "longitude": 127.2,
+      "region_code": "4155025000",
+      "region_name": "공도읍",
+      "matched_name": "가상시민센터"
+     }
+    ]
+   }
+  ]
+ }
+}

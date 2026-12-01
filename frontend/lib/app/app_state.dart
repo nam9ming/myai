@@ -14,6 +14,8 @@ class AppState extends ChangeNotifier {
   Preferences settings = const Preferences(), onboarding = const Preferences();
   String? onboardingProvinceSelection, onboardingCitySelection;
   Map<String, Map<String, dynamic>> saved = {};
+  // 시민 API의 최근 변경(홈 '달라진 소식'). 받지 못하면 빈 목록이라 패널을 숨긴다.
+  List<Map<String, dynamic>> changes = const [];
   List<Notice> items = [];
   bool storageFailed = false, loading = true, locationBusy = false;
   ApiFailure? error;
@@ -125,6 +127,27 @@ class AppState extends ChangeNotifier {
       loading = false;
       notifyListeners();
     }
+    final repo = repository;
+    if (generation == _generation &&
+        error == null &&
+        repo is CitizenNoticeRepository) {
+      try {
+        final found = await repo.changes();
+        if (generation == _generation) {
+          changes = found;
+          notifyListeners();
+        }
+      } on ApiFailure {
+        changes = const [];
+      }
+    }
+  }
+
+  /// 지도용 시민 공지. 아직 없거나 불러오는 중이면 다시 불러온 뒤 돌려준다.
+  Future<List<Notice>> citizenNotices() async {
+    if (items.isEmpty || loading) await reload();
+    if (error != null) throw error!;
+    return items;
   }
 
   void savePreferences(Preferences value) {

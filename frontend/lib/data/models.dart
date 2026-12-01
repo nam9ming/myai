@@ -104,6 +104,10 @@ class Notice {
   final String? evidence, snapshotId, revisionId, classification;
   // 원본 DTO는 null/빈 배열·복수 근거·출처·버전 관계를 보존한다.
   final Map<String, dynamic>? api;
+  // 시민 API 장소 정보(공지별 지역 범위·읍면동·좌표). 장소 API를 못 받으면 scope는 null이다.
+  final String? scope;
+  final List<String> districts;
+  final List<NoticePlace> places;
   const Notice({
     required this.id,
     required this.category,
@@ -135,6 +139,9 @@ class Notice {
     this.revisionId,
     this.classification,
     this.api,
+    this.scope,
+    this.districts = const [],
+    this.places = const [],
   });
   factory Notice.fromPrototype(Map<String, dynamic> j) => Notice(
     id: j['id'],
@@ -207,6 +214,7 @@ class Notice {
     required String snapshot,
     required bool synthetic,
     Map<String, dynamic>? history,
+    Map<String, dynamic>? place,
   }) {
     String? known(String key) {
       final field = j[key];
@@ -258,8 +266,27 @@ class Notice {
       snapshotId: snapshot,
       revisionId: j['revision_id'] as String?,
       api: raw,
+      scope: place?['scope'] as String?,
+      districts: (place?['districts'] as List? ?? [])
+          .whereType<String>()
+          .toList(),
+      places: (place?['places'] as List? ?? [])
+          .whereType<Map>()
+          .map((p) => NoticePlace.fromJson(Map<String, dynamic>.from(p)))
+          .whereType<NoticePlace>()
+          .toList(),
     );
   }
+
+  /// 동네 필터. 시민 공지는 장소 API의 범위로 판단한다: 안성시 전체 적용이면 어느 동네에서나,
+  /// 아니면 읍면동이 맞을 때만 보인다. 지역 미확인(unknown)은 '안성시 전체'에서만 보인다.
+  bool inDistrict(String selected) {
+    if (selected == citywide) return true;
+    if (scope != null)
+      return scope == 'citywide' || districts.contains(selected);
+    return district == citywide || district == selected;
+  }
+
   bool isOpen(DateTime day) {
     final a = dateOnly(applyStart), b = dateOnly(deadline);
     return !cancelled &&
@@ -294,6 +321,35 @@ class Notice {
     }
     if (dateOnly(start)?.isAfter(day) ?? false) return '진행 예정';
     return '안내';
+  }
+}
+
+/// 시민 공지 장소 하나(장소 API의 places 항목). 좌표가 없는 장소는 만들지 않는다.
+class NoticePlace {
+  final String id, label;
+  final double lat, lng;
+  final String? district;
+  const NoticePlace({
+    required this.id,
+    required this.label,
+    required this.lat,
+    required this.lng,
+    this.district,
+  });
+  static NoticePlace? fromJson(Map<String, dynamic> j) {
+    final lat = j['latitude'], lng = j['longitude'];
+    if (j['place_id'] is! String ||
+        j['location_text'] is! String ||
+        lat is! num ||
+        lng is! num)
+      return null;
+    return NoticePlace(
+      id: j['place_id'],
+      label: j['location_text'],
+      lat: lat.toDouble(),
+      lng: lng.toDouble(),
+      district: j['region_name'] as String?,
+    );
   }
 }
 
@@ -424,10 +480,7 @@ List<Notice> filterNotices(
         ].join(' ').toLowerCase().contains(query))
       return false;
     if (f.free && n.cost != 0 || f.open && !n.isOpen(day)) return false;
-    if (f.district != citywide &&
-        n.district != citywide &&
-        n.district != f.district)
-      return false;
+    if (!n.inDistrict(f.district)) return false;
     if (f.period == 'deadline') {
       final left = n.daysLeft(day);
       if (left == null || left < 0 || left > 7) return false;

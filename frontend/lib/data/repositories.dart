@@ -243,6 +243,7 @@ class CitizenNoticeRepository implements NoticeRepository {
       schema,
     );
     final data = result['data'] as Map<String, dynamic>;
+    final places = await _places(result['snapshot_id'] as String);
     final items = (data['notices'] as List? ?? [])
         .whereType<Map>()
         .map(
@@ -251,6 +252,7 @@ class CitizenNoticeRepository implements NoticeRepository {
             sources: data['sources'] as List? ?? const [],
             snapshot: result['snapshot_id'] as String,
             synthetic: data['data_kind'] == 'synthetic',
+            place: places?[j['event_id']],
           ),
         )
         .toList();
@@ -293,6 +295,41 @@ class CitizenNoticeRepository implements NoticeRepository {
           ? Map<String, dynamic>.from(data['history'] as Map)
           : null,
     );
+  }
+
+  /// 공지별 장소·지역 범위. 받지 못하면 null을 돌려 동네 필터를 기존 방식(시 전체)으로 둔다.
+  Future<Map<String, Map<String, dynamic>>?> _places(String snapshot) async {
+    try {
+      final result = await requestEnvelope(
+        browser,
+        '$baseUrl/citizen/notices/places?snapshot_id=${Uri.encodeQueryComponent(snapshot)}',
+        schema,
+      );
+      if (result['snapshot_id'] != snapshot) return null;
+      return {
+        for (final n
+            in ((result['data'] as Map)['notices'] as List? ?? [])
+                .whereType<Map>())
+          if (n['event_id'] is String)
+            n['event_id'] as String: Map<String, dynamic>.from(n),
+      };
+    } on ApiFailure {
+      return null;
+    }
+  }
+
+  /// 최근 공개본끼리 비교한 변경(바뀜·제외·다시 공개). 홈의 '달라진 소식'에 쓴다.
+  Future<List<Map<String, dynamic>>> changes({int limit = 6}) async {
+    final selected = snapshot;
+    final result = await requestEnvelope(
+      browser,
+      '$baseUrl/citizen/notices/changes?limit=$limit${selected == null ? '' : '&snapshot_id=${Uri.encodeQueryComponent(selected)}'}',
+      schema,
+    );
+    return ((result['data'] as Map)['changes'] as List? ?? [])
+        .whereType<Map>()
+        .map((c) => Map<String, dynamic>.from(c))
+        .toList();
   }
 
   @override

@@ -60,7 +60,7 @@ class HomePage extends StatelessWidget {
     final env = AppContext.of(context), app = env.state;
     final local = filterNotices(
       app.items,
-      app.isPrototype
+      app.isPrototype || app.mode == 'api'
           ? NoticeQuery(district: app.settings.district)
           : const NoticeQuery(),
       app.settings,
@@ -294,6 +294,10 @@ class HomePage extends StatelessWidget {
               ),
             ),
           ] else ...[
+            if (app.mode == 'api' && app.changes.isNotEmpty) ...[
+              _CitizenChanges(app.changes),
+              const SizedBox(height: 32),
+            ],
             app.mode == 'api'
                 ? const SectionHeading(
                     '공개된 소식',
@@ -409,6 +413,125 @@ class SupportRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+const _changeKinds = {
+  'changed': '내용 변경',
+  'withdrawn': '공개 목록에서 제외',
+  'restored': '다시 공개',
+};
+
+/// 시민 API 변경 피드(홈 '달라진 소식'). 바뀐 첫 필드의 전후를 보여 주고, 철회는 제목만 보인다.
+class _CitizenChanges extends StatelessWidget {
+  final List<Map<String, dynamic>> changes;
+  const _CitizenChanges(this.changes);
+
+  static String _text(String field, dynamic value) {
+    if (value == null) return '안내 없음';
+    if (value is List) {
+      final parts = value
+          .map(
+            (v) => field == 'categories'
+                ? categories[citizenCategories[v]] ?? v
+                : v,
+          )
+          .join(' · ');
+      return parts.isEmpty ? '없음' : parts;
+    }
+    return value.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final env = AppContext.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xfff7f7f0),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const UiIcon('bell', size: 17, color: Palette.green),
+              const SizedBox(width: 8),
+              Text('달라진 소식', style: type(16, weight: FontWeight.w600)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '최근 공개본끼리 비교한 변경이에요. 신청 전 원문을 확인해주세요.',
+            style: type(11, color: Palette.sub),
+          ),
+          for (final c in changes.take(mobile(context) ? 3 : 6))
+            Pressable(
+              onTap:
+                  c['in_current_snapshot'] == true && c['kind'] != 'withdrawn'
+                  ? () => env.go('/detail', {
+                      'id': c['event_id'] as String,
+                      if (env.state.repository.snapshot != null)
+                        'snapshot_id': env.state.repository.snapshot!,
+                    })
+                  : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _changeKinds[c['kind']] ?? '공개 상태 변경',
+                      style: type(10, color: Palette.green),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      c['title']?.toString() ?? '제목 확인 필요',
+                      style: type(12, weight: FontWeight.w600),
+                    ),
+                    if (c['kind'] == 'changed' &&
+                        (c['fields'] as List? ?? []).isNotEmpty) ...[
+                      Builder(
+                        builder: (context) {
+                          final f = Map<String, dynamic>.from(
+                            (c['fields'] as List).first as Map,
+                          );
+                          final field = f['field'] as String;
+                          final label =
+                              citizenFactLabels[field] ??
+                              (field == 'title'
+                                  ? '제목'
+                                  : field == 'categories'
+                                  ? '분야'
+                                  : field);
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(height: 4),
+                              Text(
+                                '$label: ${_text(field, f['before'])}',
+                                style: type(11, color: Palette.sub).copyWith(
+                                  decoration: TextDecoration.lineThrough,
+                                ),
+                              ),
+                              Text(
+                                '$label: ${_text(field, f['after'])}',
+                                style: type(11, weight: FontWeight.w500),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

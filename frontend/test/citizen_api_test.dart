@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/data/repositories.dart';
+import 'package:yeogi_it/features/nearby/data.dart';
 
 import 'screens_test.dart' show mount;
 import 'support.dart';
@@ -80,7 +81,14 @@ void main() {
     final repo = CitizenNoticeRepository(browser, baseUrl: '$base/');
     final items = await repo.loadFeed();
     expect(items, hasLength(1));
-    expect(browser.requests.single.url, '$base/citizen/notices');
+    expect(browser.requests.first.url, '$base/citizen/notices');
+    // 같은 공개본의 장소를 함께 받아 공지에 붙인다.
+    expect(
+      browser.requests[1].url,
+      startsWith('$base/citizen/notices/places?snapshot_id='),
+    );
+    expect(items.first.scope, 'places');
+    expect(items.first.places.single.label, '가상시민센터');
     expect(repo.snapshot, fixture('citizen-list-response.json')['snapshot_id']);
     final detail = await repo.detail(
       items.first.id,
@@ -94,7 +102,7 @@ void main() {
     expect(detail.api!['citizen_history']['status'], 'available');
     // 대문자 UUID는 계약 밖이라 요청하지 않는다.
     expect(await repo.detail('A0000000-0000-4000-8000-000000000004'), isNull);
-    expect(browser.requests, hasLength(2));
+    expect(browser.requests, hasLength(3));
   });
 
   test('준비 중·공개본 교체·형식 오류를 화면이 구분할 수 있게 넘긴다', () async {
@@ -166,7 +174,8 @@ void main() {
     expect(find.text('공개된 소식'), findsOneWidget);
     expect(find.text('공개 조회 결과'), findsNothing);
     expect(find.text('7일 내 마감'), findsNothing);
-    expect(find.text('합성 시민 공지 😀'), findsOneWidget);
+    // 카드와 '달라진 소식' 패널에 같은 제목이 함께 보인다.
+    expect(find.text('합성 시민 공지 😀'), findsWidgets);
   });
 
   test('공개본에서 빠진 공지는 오류 대신 없음으로 돌려준다', () async {
@@ -241,5 +250,63 @@ void main() {
     state.notifyListeners();
     await tester.pumpAndSettle();
     expect(find.text('합성 시민 공지 😀'), findsNothing);
+  });
+
+  test('동네 필터는 장소 범위로 판단하고 지역 미확인은 시 전체에서만 보인다', () {
+    Notice citizen(String id, String? scope, List<String> districts) => Notice(
+      id: id,
+      category: 'event',
+      title: id,
+      scope: scope,
+      districts: districts,
+    );
+    final all = [
+      citizen('전체', 'citywide', const []),
+      citizen('공도', 'places', const ['공도읍']),
+      citizen('미확인', 'unknown', const []),
+      citizen('장소 없음', null, const []),
+    ];
+    List<String> pick(String district) => filterNotices(
+      all,
+      NoticeQuery(district: district),
+      const Preferences(),
+      DateTime.utc(2026, 12, 2),
+    ).map((n) => n.id).toList();
+    expect(pick(citywide), containsAll(['전체', '공도', '미확인', '장소 없음']));
+    expect(pick('공도읍'), unorderedEquals(['전체', '공도', '장소 없음']));
+    expect(pick('죽산면'), unorderedEquals(['전체', '장소 없음']));
+  });
+
+  test('지도는 장소마다 마커를 만들고 원래 공지로 연결한다', () {
+    final n = Notice(
+      id: 'e1',
+      category: 'event',
+      title: '여러 장소 행사',
+      snapshotId: 's1',
+      places: const [
+        NoticePlace(id: 'p1', label: '안성맞춤아트홀', lat: 37.0, lng: 127.26),
+        NoticePlace(id: 'p2', label: '공도읍 행정복지센터', lat: 37.0, lng: 127.17),
+      ],
+    );
+    final feed = NearbyFeed.fromNotices([
+      n,
+      const Notice(id: 'e2', category: 'event', title: '좌표 없음'),
+    ]);
+    expect(feed.items.map((i) => i.id), ['p1', 'p2']);
+    expect(
+      feed.items.every((i) => i.noticeId == 'e1' && i.snapshotId == 's1'),
+      isTrue,
+    );
+    expect(feed.demo, isFalse);
+  });
+
+  testWidgets('홈은 최근 변경을 보여 주고 내려간 공지는 링크 없이 제목만 보인다', (tester) async {
+    await mount(tester, '/home', 1200, browser: FakeBrowser(), mode: 'api');
+    await tester.pumpAndSettle();
+    expect(find.text('달라진 소식'), findsOneWidget);
+    expect(find.text('내용 변경'), findsOneWidget);
+    expect(find.text('비용: 5,000원'), findsOneWidget);
+    expect(find.text('공개 목록에서 제외'), findsOneWidget);
+    expect(find.text('내려간 합성 공지'), findsOneWidget);
   });
 }

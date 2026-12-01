@@ -54,6 +54,16 @@ class FakeBrowser extends MemoryBrowserServices {
       body: body == null ? null : jsonDecode(body),
     ));
     if (responder != null) return responder!(url, method, body);
+    if (url.contains('/citizen/notices/places'))
+      return HttpResult(
+        200,
+        jsonEncode(fixture('citizen-places-response.json')),
+      );
+    if (url.contains('/citizen/notices/changes'))
+      return HttpResult(
+        200,
+        jsonEncode(fixture('citizen-changes-response.json')),
+      );
     if (url.contains('/citizen/notices/'))
       return HttpResult(
         200,

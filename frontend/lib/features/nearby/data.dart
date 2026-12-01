@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../app/app_state.dart';
 import '../../core/browser.dart';
 import '../../data/models.dart';
 
@@ -7,6 +8,8 @@ class NearbyNotice {
   final String id, category, title, address, description, status;
   final double lat, lng;
   final String? start, end, sourceUrl, summaryText;
+  // 시민 API 지도에서 온 장소면 원래 공지(상세)로 갈 수 있게 공지·공개본 ID를 둔다.
+  final String? noticeId, snapshotId;
   String get summary =>
       summaryText ??
       description.split("\n").first.replaceAll(RegExp(r"\s+"), " ");
@@ -23,6 +26,8 @@ class NearbyNotice {
     this.end,
     this.sourceUrl,
     this.summaryText,
+    this.noticeId,
+    this.snapshotId,
   });
 
   factory NearbyNotice.parse(Map<String, dynamic> j, {required bool live}) {
@@ -101,6 +106,40 @@ class NearbyFeed {
   final bool demo;
   final DateTime updatedAt;
   NearbyFeed(this.items, this.demo, this.updatedAt);
+
+  /// 시민 공지의 장소마다 마커 하나. 한 공지에 장소가 여럿이면 지도 여러 곳에 뜬다. 좌표 없는 공지는 넣지 않는다.
+  factory NearbyFeed.fromNotices(List<Notice> notices) {
+    final items = <NearbyNotice>[];
+    for (final n in notices) {
+      if (!categories.containsKey(n.category) || n.category == 'all') continue;
+      final refs = (n.api?['source_refs'] as List? ?? []).whereType<Map>();
+      final url = refs.map((r) => r['url']).whereType<String>().firstOrNull;
+      for (final place in n.places) {
+        items.add(
+          NearbyNotice(
+            id: place.id,
+            category: n.category,
+            title: n.title,
+            address: place.label,
+            description: [
+              if (n.target.isNotEmpty) '대상: ${n.target}',
+              if (n.applicationText != null) '신청 기간: ${n.applicationText}',
+              if (n.scheduleText != null) '진행 일정: ${n.scheduleText}',
+              if (n.costText != null) '비용: ${n.costText}',
+            ].join('\n'),
+            status: n.cancelled ? 'cancelled' : 'unknown',
+            lat: place.lat,
+            lng: place.lng,
+            sourceUrl: url,
+            summaryText: n.scheduleText ?? n.applicationText,
+            noticeId: n.id,
+            snapshotId: n.snapshotId,
+          ),
+        );
+      }
+    }
+    return NearbyFeed(items, false, DateTime.now().toUtc());
+  }
   factory NearbyFeed.parse(String body) {
     final json = jsonDecode(body);
     if (json is! Map<String, dynamic> ||
@@ -130,10 +169,17 @@ class NearbyFeed {
 class NearbyRepository {
   static final _cache = Expando<NearbyFeed>();
   final BrowserServices browser;
+  // api 모드면 시민 공지(장소 API 좌표 포함)를 받아 지도를 만든다. 그 밖에는 nearby-config.json 피드를 읽는다.
+  final Future<List<Notice>> Function()? citizen;
   NearbyFeed? get cached => _cache[browser];
-  NearbyRepository(this.browser);
+  NearbyRepository(this.browser, {this.citizen});
   Future<NearbyFeed> load() async {
     _cache[browser] = null;
+    if (citizen != null) {
+      final result = NearbyFeed.fromNotices(await citizen!());
+      _cache[browser] = result;
+      return result;
+    }
     Future<String> get(String url) async {
       final response = await browser.request(url);
       if (response.status != 200)
@@ -161,3 +207,9 @@ class NearbyRepository {
     return result;
   }
 }
+
+/// api 모드면 시민 공지 좌표로, 아니면 기존 피드 설정으로 지도를 만든다.
+NearbyRepository nearbyRepository(AppState state) => NearbyRepository(
+  state.browser,
+  citizen: state.mode == 'api' ? state.citizenNotices : null,
+);

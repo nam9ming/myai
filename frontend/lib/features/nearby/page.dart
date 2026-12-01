@@ -58,14 +58,14 @@ class _NearbyPageState extends State<NearbyPage> {
 
   Future<void> load() async {
     final current = ++generation;
-    final browser = AppContext.of(context).state.browser;
+    final state = AppContext.of(context).state;
     setState(() {
       busy = true;
       error = null;
       feed = null;
     });
     try {
-      final result = await NearbyRepository(browser).load();
+      final result = await nearbyRepository(state).load();
       if (mounted && generation == current) setState(() => feed = result);
     } catch (_) {
       if (mounted && generation == current)

@@ -17,7 +17,7 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final repo = NearbyRepository(AppContext.of(context).state.browser);
+    final repo = nearbyRepository(AppContext.of(context).state);
     pending ??= repo.cached == null ? repo.load() : Future.value(repo.cached!);
   }
 
@@ -46,9 +46,8 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
               '소식을 불러오지 못했어요',
               '연결과 자료 형식을 확인해주세요.',
               action: '다시 조회',
-              onTap: () => setState(
-                () => pending = NearbyRepository(env.state.browser).load(),
-              ),
+              onTap: () =>
+                  setState(() => pending = nearbyRepository(env.state).load()),
             )
           else if (item == null)
             EmptyPanel(
@@ -93,6 +92,18 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
             const SizedBox(height: 12),
             SelectableText(item.description, style: type(14, height: 1.9)),
             const SizedBox(height: 24),
+            if (item.noticeId != null) ...[
+              UiButton(
+                '소식 자세히 보기',
+                primary: true,
+                icon: 'chevron',
+                onTap: () => env.go('/detail', {
+                  'id': item.noticeId!,
+                  if (item.snapshotId != null) 'snapshot_id': item.snapshotId!,
+                }),
+              ),
+              const SizedBox(height: 12),
+            ],
             if (item.sourceUrl != null)
               UiButton(
                 '원문 보기',

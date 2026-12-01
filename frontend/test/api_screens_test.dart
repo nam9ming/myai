@@ -82,9 +82,13 @@ void main() {
       browser: browser,
       mode: 'api',
     );
-    expect(browser.requests.map((r) => (r.method, r.url)), [
-      ('GET', '/api/v1/citizen/notices'),
-    ]);
+    // 목록과 같은 공개본의 장소, 최근 변경만 더 받는다. POST(matches)는 보내지 않는다.
+    expect(browser.requests.map((r) => r.method).toSet(), {'GET'});
+    expect(browser.requests.first.url, '/api/v1/citizen/notices');
+    expect(
+      browser.requests.map((r) => r.url),
+      contains(startsWith('/api/v1/citizen/notices/places?snapshot_id=')),
+    );
     expect(find.byType(NoticeCard), findsOneWidget);
     expect(find.text('합성 시민 공지 😀'), findsOneWidget);
   });
