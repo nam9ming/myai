@@ -59,8 +59,11 @@ test("첫 배포가 실패하면 current를 남기지 않고, 임시 폴더를 �
   const work = mkdtempSync(join(tmpdir(), "noctide-"));
   const root = join(work, "root");
   const first = bundle(work, "first", { REVISION: SHA, "backend.jar": "bad" });
-  assert.equal(receive(root, first, SHA, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }).status, 4);
+  const stopped = join(work, "stopped");
+  assert.equal(receive(root, first, SHA, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1",
+    DEPLOY_STOP: `touch '${stopped}'` }).status, 4);
   assert.ok(!existsSync(join(root, "current")));
+  assert.ok(existsSync(stopped), "실패한 첫 릴리스의 서비스 프로세스를 멈춘다");
   assert.ok(!existsSync(join(root, ".lock")));
   chmodSync(join(root, "releases"), 0o500);
   try {

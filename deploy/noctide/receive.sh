@@ -28,6 +28,11 @@ restart() {
   if [[ -n ${DEPLOY_RESTART:-} ]]; then bash -c "$DEPLOY_RESTART"; else launchctl kickstart -k "gui/$(id -u)/$SERVICE"; fi
 }
 
+stop_service() {
+  # current가 없으면 launchd가 다시 띄워도 JAR을 찾지 못해 응답하지 않는다. 다음 배포의 restart가 다시 띄운다.
+  if [[ -n ${DEPLOY_STOP:-} ]]; then bash -c "$DEPLOY_STOP"; else launchctl kill TERM "gui/$(id -u)/$SERVICE" 2>/dev/null || true; fi
+}
+
 service_pid() { launchctl print "gui/$(id -u)/$SERVICE" 2>/dev/null | awk '$1 == "pid" {print $3; exit}'; }
 
 healthy() {
@@ -60,6 +65,7 @@ cleanup() {
       restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
     else
       rm -f "$ROOT/current"
+      stop_service
     fi
   fi
   rmdir "$ROOT/.lock" 2>/dev/null || true
