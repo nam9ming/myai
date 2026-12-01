@@ -10,15 +10,15 @@ import unittest
 from unittest.mock import patch
 
 from processing.collection import (
-    arthall_batch, edu_course_batch, gosi_batch, library_program_batch, reference_tables, road_closures, sports_batch,
-    tcs_works, youth_batch,
+    arthall_batch, edu_course_batch, gits_incidents, gosi_batch, library_program_batch, reference_tables, road_closures,
+    sports_batch, tcs_works, youth_batch,
 )
 from processing.collection.d03 import prepare
 from processing.collection.d03_sources import capture_assets
 from processing.collection.official_web import SourceHTTPError
 from processing.tests import (
     test_arthall, test_edu_courses, test_gosi_notices, test_library_programs, test_reference_garbage, test_reference_tables,
-    test_road_closures, test_sports_notices, test_tcs_works,
+    test_gits_incidents, test_road_closures, test_sports_notices, test_tcs_works,
     test_youth_policy,
 )
 
@@ -324,6 +324,44 @@ class NewKindD03Test(unittest.TestCase):
         (self.private / "collection-d03" / "tcs-version" / "review.json").unlink()
         with self.assertRaisesRegex(ValueError, "기존 D03 준비본을 확인할 수 없습니다"):
             prepare(self.raw_review("tcs", "works", ["4"], url), "tcs-no-review", self.private)
+
+    def test_gits_incidents_are_regseq_inputs(self):
+        gits = test_gits_incidents
+        root = self.private / gits_incidents.GITS_SECTION
+        responses = {"now": gits.incidents_xml(gits.item_xml(regSeq="900000000001", place1="안성대로"),
+                                              gits.item_xml(regSeq="900000000002")),
+                     "later": gits.incidents_xml(gits.item_xml(regSeq="900000000001", place1="안성대로"),
+                                                gits.item_xml(regSeq="900000000003"), gits.item_xml(regSeq="900000000003")),
+                     "failed": gits.incidents_xml(code="6", message="등록되지 않은 키 입니다.")}
+        for name, raw in responses.items():
+            with patch.object(gits_incidents, "fetch_incidents", return_value=raw):
+                gits_incidents.collect_incidents(name, root, gits.KEY)
+        receipt = json.loads((root / "now" / "capture.json").read_bytes())
+        url = gits_incidents.SOURCE_URL
+        # 위치 문구에 안성이 없는 항목(900000000002)도 사람이 판단하도록 고를 수 있다.
+        self.assertEqual(prepare(self.raw_review("gits", "now", ["900000000002", "900000000001"], url), "gits-ok",
+                                 self.private)["documents"], 2)
+        self.assertEqual({(d["raw_asset_path"], d["raw_sha256"], d["collection_method"], d["official_url"], d["collected_at"])
+                          for d in self.prepared("gits-ok")},
+                         {(f"{gits_incidents.GITS_SECTION}/now/incidents.xml", receipt["response"]["sha256"],
+                           "gits-openapi-incidents", url, receipt["response"]["fetched_at"].replace("+00:00", "Z"))})
+        prepared = (self.private / "collection-d03" / "gits-ok" / "source-import.json").read_text(encoding="utf-8")
+        self.assertNotIn(gits.KEY, prepared)
+        # 모든 항목이 같은 주소라 regSeq로 대조한다. 다음 응답의 같은 돌발은 다른 문서 ID로 준비할 수 없고 새 버전으로는 준비한다.
+        with self.assertRaisesRegex(ValueError, "GITS 돌발 900000000001가 D03 준비본 gits-ok에 다른 문서 ID"):
+            prepare(self.raw_review("gits", "later", ["900000000001"], url), "gits-again", self.private)
+        again = self.raw_review("gits", "later", ["900000000001"], url)
+        review = json.loads(again.read_text(encoding="utf-8"))
+        review["documents"][0].update(document_id=self.prepared("gits-ok")[1]["document_id"], version_no=2)
+        again.write_text(json.dumps(review, ensure_ascii=False))
+        self.assertEqual(prepare(again, "gits-version", self.private)["documents"], 1)
+        # 없는 번호·응답 안에서 반복된 번호·다른 주소·실패 기록은 거부한다.
+        for review in (self.raw_review("gits", "now", ["900000000009"], url),
+                       self.raw_review("gits", "later", ["900000000003"], url),
+                       self.raw_review("gits", "now", ["900000000002"], url + "?x=1"),
+                       self.raw_review("gits", "failed", ["900000000001"], url)):
+            with self.subTest(review=review.name), self.assertRaises(ValueError):
+                prepare(review, f"gits-bad-{self.count}", self.private)
 
     def test_sports_robots_unavailable_record_is_accepted(self):
         private = self.private / "unavailable"
