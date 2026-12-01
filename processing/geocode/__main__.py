@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from .kakao import build, http_fetch
+from .kakao import build, http_fetch, serialize
 
 
 def main(argv=None) -> int:
@@ -25,7 +25,8 @@ def main(argv=None) -> int:
         return 2
     previous = json.loads(Path(args.previous).read_text(encoding="utf-8")) if args.previous else None
     result = build(notices, http_fetch(key), previous)
-    Path(args.output).write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    # 한도 검사와 같은 직렬화 바이트를 그대로 쓴다.
+    Path(args.output).write_bytes(serialize(result))
     counts = {}
     for entry in result["entries"]:
         counts[entry["status"]] = counts.get(entry["status"], 0) + 1

@@ -58,7 +58,7 @@ def importable(text: str) -> bool:
 
 def fit(text: str | None, limit: int = 255) -> str | None:
     """반입기 한도(UTF-16 255단위)에 맞게 자르고 제어 문자는 공백으로 바꾼다. 비면 None."""
-    if not text:
+    if not isinstance(text, str) or not text:
         return None
     text = "".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text).strip()
     while text and utf16_len(text) > limit:
@@ -252,7 +252,7 @@ DISTRICTS = ("공도읍", "보개면", "금광면", "서운면", "미양면", "�
 
 def reusable(entry: dict) -> bool:
     """이전 결과를 다시 쓸 수 있는지. 채택 좌표는 지금 규칙(경계·읍면동)으로 다시 확인한다."""
-    if entry.get("status") == "error":
+    if not isinstance(entry, dict) or not isinstance(entry.get("location_text"), str) or entry.get("status") == "error":
         return False
     if entry.get("status") != "matched":
         return True
@@ -264,15 +264,33 @@ def reusable(entry: dict) -> bool:
     return position == "inside" and entry.get("region_name") in DISTRICTS and str(entry.get("region_code", "")).startswith("41550")
 
 
+def timestamp(value) -> str | None:
+    """반입기가 읽는 UTC 시각(YYYY-MM-DDTHH:MM:SS[.f]Z)만 통과시킨다."""
+    if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z", value) is None:
+        return None
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value
+
+
+def serialize(document: dict) -> bytes:
+    """파일에 쓰는 바이트 그대로(반입 한도 검사와 같은 직렬화)."""
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def conform(entry: dict) -> dict | None:
     """반입기와 같은 규칙으로 한 행을 맞춘다. 원문을 못 받으면 None, 채택 좌표가 규칙에 안 맞으면 미매칭으로 낮춘다."""
+    if not isinstance(entry, dict):
+        return None
     text = entry.get("location_text")
     if not isinstance(text, str) or not importable(text):
         return None
     status = entry.get("status") if entry.get("status") in ("matched", "unmatched", "outside", "ambiguous", "error") else "error"
     out = {"location_text": text, "status": status, "latitude": None, "longitude": None, "region_code": None, "region_name": None,
            "matched_name": fit(entry.get("matched_name")), "matched_address": fit(entry.get("matched_address")), "query_kind": None,
-           "geocoded_at": entry.get("geocoded_at") if isinstance(entry.get("geocoded_at"), str) else None}
+           "geocoded_at": timestamp(entry.get("geocoded_at"))}
     if status == "matched":
         lat, lng = entry.get("latitude"), entry.get("longitude")
         code, region, kind = str(entry.get("region_code") or ""), entry.get("region_name"), entry.get("query_kind")
@@ -291,21 +309,21 @@ def conform(entry: dict) -> dict | None:
 def build(notices: list[dict], fetch: Fetch, previous: dict | None = None, now: Callable[[], str] | None = None) -> dict:
     """이전 결과 중 지금 규칙을 통과하는 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
     same_rules = (previous or {}).get("provider") == PROVIDER
-    reuse = {e["location_text"]: e for e in (previous or {}).get("entries", []) if same_rules and reusable(e)}
+    rows = (previous or {}).get("entries", []) if isinstance(previous, dict) else []
+    reuse = {e["location_text"]: e for e in (rows if isinstance(rows, list) else []) if same_rules and reusable(e)}
     # 반입기가 받지 않는 원문(UTF-16 2,000단위 초과·제어 문자·공백만)은 파일에서 뺀다. 한 행 때문에 파일 전체가
     # 거부되지 않게 하며, 공개 API에서는 좌표 없는 장소(미해결)로 셈한다.
     entries = []
-    size = len(json.dumps({"schema_version": SCHEMA, "provider": PROVIDER, "entries": []}, ensure_ascii=False).encode())
     for text in known_locations(notices):
-        if not importable(text):
+        if not importable(text) or len(entries) >= MAX_ENTRIES:
             continue
-        row = conform(reuse.get(text) or geocode(text, fetch, now))
-        if row is None:
-            continue
-        row_size = len(json.dumps(row, ensure_ascii=False).encode()) + 2
-        # 반입 한도를 넘는 나머지 장소는 넣지 않는다(공개 API에서 미해결로 셈한다).
-        if len(entries) >= MAX_ENTRIES or size + row_size > MAX_BYTES:
-            break
-        entries.append(row)
-        size += row_size
-    return {"schema_version": SCHEMA, "provider": PROVIDER, "entries": entries}
+        # 재사용 행이 규칙에 안 맞으면(시각·형식 오류 등) 버리지 않고 다시 조회한다.
+        row = conform(reuse[text]) if text in reuse else None
+        row = row or conform(geocode(text, fetch, now))
+        if row is not None:
+            entries.append(row)
+    result = {"schema_version": SCHEMA, "provider": PROVIDER, "entries": entries}
+    # 파일에 쓰는 바이트 그대로 재고, 한도를 넘으면 뒤에서부터 뺀다(빠진 장소는 공개 API에서 미해결로 셈한다).
+    while entries and len(serialize(result)) > MAX_BYTES:
+        entries.pop()
+    return result

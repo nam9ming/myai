@@ -98,6 +98,19 @@ class GeocodeTest(unittest.TestCase):
                   "geocoded_at": "2026-12-02T00:00:00Z"}]}
         again = build([{"locations": {"knowledge": "known", "value": "온라인"}}], fake({}), prior, NOW)["entries"][0]
         self.assertEqual(again["matched_name"], "이름")
+        # 형식이 틀린 이전 행(시각 오류·타입 오류)은 버리지 않고 다시 조회한다. 파일 크기는 쓰는 바이트로 잰다.
+        broken = {"provider": PROVIDER, "entries": [{"location_text": "온라인", "status": "unmatched", "geocoded_at": "어제"},
+                                                    {"location_text": 3}, "문자열 행", {"location_text": "공도", "matched_name": 5}]}
+        rows = build([{"locations": {"knowledge": "known", "value": ["온라인", "공도"]}}], fake({}), broken, NOW)["entries"]
+        self.assertEqual([(r["location_text"], r["geocoded_at"]) for r in rows], [("온라인", NOW()), ("공도", NOW())])
+        from processing.geocode import kakao
+        old = kakao.MAX_BYTES
+        try:
+            kakao.MAX_BYTES = 200
+            small = build([{"locations": {"knowledge": "known", "value": ["온라인", "비대면", "미정"]}}], fake({}), None, NOW)
+            self.assertLessEqual(len(kakao.serialize(small)), 200)
+        finally:
+            kakao.MAX_BYTES = old
         # 긴 입력에서도 빨리 끝난다(되돌아가기 폭증 없음).
         import time
         started = time.monotonic()
