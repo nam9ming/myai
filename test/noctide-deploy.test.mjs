@@ -82,7 +82,7 @@ test("배포 키는 제한 항목으로만 등록하고 같은 키의 제한 없
   assert.equal(run("/srv/deploy", pub).status, 0);
   assert.equal(run("/srv/deploy", pub).status, 0);
   assert.equal(readFileSync(file, "utf8"),
-    'restrict,command="/srv/deploy/bin/receive.sh" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST myai-ci-deploy\n');
+    'restrict,command="DEPLOY_ROOT=/srv/deploy /srv/deploy/bin/receive.sh" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST myai-ci-deploy\n');
   writeFileSync(file, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST someone\n");
   assert.equal(run("/srv/deploy", pub).status, 3);
   assert.equal(readFileSync(file, "utf8"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST someone\n");
@@ -103,6 +103,13 @@ test("잘못된 커밋 값·REVISION 불일치·허용 밖 경로·링크·진�
   mkdirSync(join(root, ".lock"), { recursive: true });
   assert.equal(receive(root, good, SHA).status, 3);
   assert.ok(!existsSync(join(root, "current")));
+});
+
+test("current 링크는 임시 링크의 rename으로 바꾸고 launchd에 설치 경로를 넘긴다", () => {
+  const receiveText = readFileSync(`${dir}/receive.sh`, "utf8");
+  assert.doesNotMatch(receiveText, /ln -sfn "\$(release|previous)" "\$ROOT\/current"/);
+  assert.match(receiveText, /rename\(\$ARGV\[0\], \$ARGV\[1\]\)/);
+  assert.match(readFileSync(`${dir}/dev.noctide.myai-backend.plist`, "utf8"), /<key>DEPLOY_ROOT<\/key>\s*<string>__ROOT__<\/string>/);
 });
 
 test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔드는 루프백에만 연다", () => {

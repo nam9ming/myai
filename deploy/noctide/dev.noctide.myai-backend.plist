@@ -10,6 +10,11 @@
     <string>/bin/bash</string>
     <string>__ROOT__/bin/run-backend.sh</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DEPLOY_ROOT</key>
+    <string>__ROOT__</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

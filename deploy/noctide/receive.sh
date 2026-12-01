@@ -16,6 +16,12 @@ HEALTH_SECONDS=${DEPLOY_HEALTH_SECONDS:-120}
 
 fail() { echo "배포 거부: $1" >&2; exit "${2:-2}"; }
 
+point_current() {
+  # 임시 링크를 만든 뒤 rename(2)으로 바꿔 current가 잠깐도 비지 않게 한다. mv는 디렉터리 링크를 따라가므로 perl을 쓴다.
+  ln -sfn "$1" "$ROOT/.current.tmp"
+  perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$ROOT/.current.tmp" "$ROOT/current"
+}
+
 restart() {
   # 시험은 DEPLOY_RESTART로 대신한다. 실제로는 사용자 launchd 서비스를 다시 띄운다.
   if [[ -n ${DEPLOY_RESTART:-} ]]; then bash -c "$DEPLOY_RESTART"; else launchctl kickstart -k "gui/$(id -u)/$SERVICE"; fi
@@ -65,7 +71,7 @@ chmod -R go-rwx "$staging"   # 웹 파일은 root로 도는 Caddy가 읽으므�
 # 같은 커밋을 다시 올려도 직전 릴리스를 덮어쓰지 않도록 배포마다 다른 폴더를 쓴다.
 release="$ROOT/releases/$sha-$(date +%Y%m%d%H%M%S)-$$"
 mv "$staging" "$release"
-ln -sfn "$release" "$ROOT/current"
+point_current "$release"
 
 if restart; then
   for ((second = 0; second < HEALTH_SECONDS; second++)); do
@@ -83,7 +89,7 @@ fi
 
 # 재시작 실패나 헬스체크 실패 모두 직전 릴리스로 되돌린다.
 if [[ -n $previous && -d $previous ]]; then
-  ln -sfn "$previous" "$ROOT/current"
+  point_current "$previous"
   restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
   fail "새 릴리스가 뜨지 않아 직전 릴리스로 되돌렸습니다." 4
 fi

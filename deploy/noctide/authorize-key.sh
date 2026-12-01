@@ -12,7 +12,8 @@ key=$(tr -d '\n' < "$pubkey")
 
 file="$HOME/.ssh/authorized_keys"
 mkdir -p "$HOME/.ssh"; touch "$file"; chmod 600 "$file"
-expected="restrict,command=\"$root/bin/receive.sh\" $key"
+# 설치 경로를 강제 명령에 명시해 DEPLOY_ROOT를 바꾼 설치도 같은 폴더를 쓴다.
+expected="restrict,command=\"DEPLOY_ROOT=$root $root/bin/receive.sh\" $key"
 material="ssh-ed25519 $(cut -d' ' -f2 <<<"$key")"
 if grep -qF "$material" "$file"; then
   if grep -F "$material" "$file" | grep -qvxF "$expected"; then

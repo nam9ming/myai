@@ -30,7 +30,9 @@ if [[ ! -f $ROOT/shared/env ]]; then
   } > "$ROOT/shared/env"
 fi
 
-if ! docker inspect myai-mysql >/dev/null 2>&1; then
+if [[ $(docker inspect -f '{{.State.Running}}' myai-mysql 2>/dev/null) == false ]]; then
+  docker start myai-mysql >/dev/null
+elif ! docker inspect myai-mysql >/dev/null 2>&1; then
   (
     set -a
     # shellcheck source=/dev/null
