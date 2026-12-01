@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: flutter-${{ github.ref }}
-  cancel-in-progress: true
+  # 배포 브랜치는 배포 도중 취소되지 않게 한다. 나머지는 새 푸시가 오면 이전 검사를 멈춘다.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/frontend/yeogi-it-flutter-api' }}
 
 jobs:
   flutter:
@@ -46,3 +47,82 @@ jobs:
           flutter build web --dart-define=DATA_MODE=prototype
           python3 tool/compress_web_assets.py build/web
           python3 tool/check_web_build.py build/web
+
+  # 시민 API(api 모드) 웹을 맥미니 noctide.dev에 올린다. 이 브랜치 푸시에서 검사가 통과한 뒤에만 돈다.
+  # 웹 전용 키라 수신 측(receive.sh DEPLOY_WEB_ONLY=1)이 백엔드 JAR을 받지 않고 재시작하지 않는다.
+  # 웹 담당이 develop으로 넘어가면(저장소 변수 WEB_DEPLOY_OWNER=develop) 보내지 않는다. deploy/noctide/README.md 참조.
+  deploy-web:
+    needs: flutter
+    if: github.event_name == 'push' && github.ref == 'refs/heads/frontend/yeogi-it-flutter-api' && vars.WEB_DEPLOY_OWNER != 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: noctide
+    concurrency:
+      group: deploy-noctide-web
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 브랜치 최신 커밋인지 확인
+        run: |
+          tip=$(git ls-remote origin refs/heads/frontend/yeogi-it-flutter-api | cut -f1)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::notice::브랜치 최신 커밋이 아니라 배포를 건너뜁니다. 최신 커밋이 배포한다."
+            echo "SKIP_DEPLOY=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: api 모드 웹 빌드
+        if: env.SKIP_DEPLOY != '1'
+        env:
+          KAKAO_MAP_JS_KEY: ${{ secrets.KAKAO_MAP_JS_KEY }}
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          cd frontend
+          flutter pub get --enforce-lockfile
+          flutter build web --dart-define=DATA_MODE=api
+          python3 tool/compress_web_assets.py build/web
+          python3 tool/check_web_build.py build/web
+          # 도메인 제한이 걸린 브라우저용 JavaScript 키만 넣는다. 키는 로그에 남기지 않는다.
+          if [ -n "$KAKAO_MAP_JS_KEY" ]; then
+            printf '// 도메인 제한을 적용한 브라우저용 JavaScript 키입니다.\nwindow.myaiMapKey = "%s";\n' "$KAKAO_MAP_JS_KEY" > build/web/map-config.js
+          else
+            echo "::warning::KAKAO_MAP_JS_KEY가 없어 지도 키 없이 배포합니다."
+          fi
+          mkdir ../bundle
+          cp -R build/web ../bundle/web
+          printf '%s\n' "$GITHUB_SHA" > ../bundle/REVISION
+          tar -czf ../bundle.tgz -C ../bundle .
+
+      - name: 맥미니로 웹 보내기
+        if: env.SKIP_DEPLOY != '1'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_WEB_SSH_KEY: ${{ secrets.DEPLOY_WEB_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_WEB_SSH_KEY" ]; then
+            echo "::warning::웹 전용 배포 비밀값이 없어 맥미니로 보내지 않았습니다."
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_WEB_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # develop 백엔드 배포가 진행 중이면 수신 측이 잠금으로 거부(종료 3)한다. 최신 커밋인지 다시 보고 재시도한다.
+          for attempt in 1 2 3 4 5 6; do
+            tip=$(git ls-remote origin refs/heads/frontend/yeogi-it-flutter-api | cut -f1)
+            if [ "$tip" != "$GITHUB_SHA" ]; then
+              echo "::notice::기다리는 동안 브랜치가 바뀌어 배포를 멈춥니다. 최신 커밋이 배포한다."
+              exit 0
+            fi
+            status=0
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA" < bundle.tgz || status=$?
+            [ "$status" -ne 3 ] && exit "$status"
+            echo "다른 배포가 진행 중이라 30초 뒤 다시 시도합니다($attempt/6)."
+            sleep 30
+          done
+          exit 3
