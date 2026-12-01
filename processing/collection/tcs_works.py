@@ -1,13 +1,13 @@
 """경찰청 도시교통정보센터(UTIC) TCS 공사정보 CSV를 운영자가 받은 파일로 비공개 보관한다.
 
-신청해 받은 인증키가 있어야 내려받으므로 자동으로 받지 않는다. 열 배치는 2026-11-28 공개 레퍼런스 화면의 예제 행을
-따른다. 항목표에 없는 8·9번째 열은 이름 없이 `columns`에만 두고, 예제에 없는 공지여부(anouncePol)는 null이다.
+신청해 받은 인증키가 있어야 내려받으므로 자동으로 받지 않는다. 열 배치는 2026-12-01 인증키로 받은 실제 CSV의 머리글
+12열을 따르고, 일부 행에만 붙는 13번째 시공사 열을 받는다. 머리글 없는 레퍼런스 예제(13열)도 읽는다. 머리글·예제 모두에
+없는 공지여부(anouncePol)는 null이다.
 """
 
 import csv
 from datetime import UTC, datetime
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -28,12 +28,14 @@ TCS_SECTION = "collection-tcs"
 TCS_ROOT = CAPTURE_ROOT.with_name(TCS_SECTION)
 SCHEMA = "citizen-tcs-import-v1"
 SELECTION_SCHEMA = "tcs-anseong-v1"
-PARSER_VERSION = "tcs-csv-parser-v6"
+PARSER_VERSION = "tcs-csv-parser-v7"
 CSV_MAX_BYTES = PORTAL_MAX_BYTES
 SELECTION_MAX_BYTES = 8 * CSV_MAX_BYTES  # anseong.json 쓰기·다시 읽기 공통 한도
-# 레퍼런스 예제의 열 순서. None은 항목표에 없는 열이다.
-LAYOUT = ("seq", "poliCode", "revYear", "revSeq", "poliName", "constFromDate", "constToDate", None, None,
-          "constRoad", "trafficControl", "constName", "builderName")
+# 2026-12-01 실제 CSV의 머리글. 시공사(builderName)는 머리글에 없고 일부 행 끝에만 13번째 열로 붙는다.
+HEADER = ("seq", "poliCode", "revYear", "revSeq", "poliName", "constFromDate", "constToDate", "constFromTime",
+          "constToTime", "constRoad", "trafficControl", "constName")
+LAYOUT = (*HEADER, "builderName")
+# 레퍼런스 항목표. 시각 두 열은 항목표에 없고 실제 머리글에만 있다.
 FIELDS = ("seq", "poliCode", "revYear", "revSeq", "poliName", "constFromDate", "constToDate", "constRoad",
           "trafficControl", "constName", "builderName", "anouncePol")
 # 열 밀림을 찾는 모양 검사. 값은 해석하지 않고 빈 값은 허용한다.
@@ -65,45 +67,69 @@ def decode_csv(raw: bytes) -> tuple[str, str]:
 
 
 def _row(columns: list[str]) -> tuple[dict | None, str | None]:
-    if len(columns) != len(LAYOUT):
-        return None, f"열 수가 {len(columns)}개입니다(레퍼런스 예제는 {len(LAYOUT)}개)."
+    if len(columns) not in (len(HEADER), len(LAYOUT)):
+        return None, f"열 수가 {len(columns)}개입니다(실제 CSV는 {len(HEADER)}개, 시공사가 붙으면 {len(LAYOUT)}개)."
     for index, shape in _SHAPES.items():
         if re.fullmatch(shape, columns[index], re.ASCII) is None:
-            return None, f"{index + 1}번째 열의 형식이 레퍼런스 예제와 다릅니다."
+            return None, f"{index + 1}번째 열의 형식이 실제 CSV와 다릅니다."
     if columns[0] != "-".join(columns[1:4]):
         return None, "일련번호(seq)가 경찰서코드-등록년도-등록일련번호와 다릅니다."
     fields, unknown = {}, {"anouncePol": "not_in_layout"}
     for name, value in zip(LAYOUT, columns):
-        if name is not None:
-            fields[name] = value if value.strip() or _INVISIBLE.search(value) else None  # 제어 문자만 있으면 invisible
-            if fields[name] is None:
-                unknown[name] = "empty"
+        fields[name] = value if value.strip() or _INVISIBLE.search(value) else None  # 제어 문자만 있으면 invisible
+        if fields[name] is None:
+            unknown[name] = "empty"
+    if len(columns) == len(HEADER):
+        fields["builderName"], unknown["builderName"] = None, "not_in_row"
     fields["anouncePol"] = None
     return {"columns": columns, "fields": fields, "unknown": unknown}, None
 
 
-def parse_tcs_csv(text: str) -> tuple[list[dict], list[dict]]:
-    """머리글 없는 레퍼런스 예제 배치만 읽는다. 맞지 않는 행은 원문과 사유를 `rejected`에 남긴다."""
-    records, rejected, seen = [], [], set()
-    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-    end = 0
+def _unclosed_builder(line: str) -> bool:
+    """앞 12열이 온전한 행이고 끝의 시공사 열만 따옴표를 열고 닫지 않은 줄인지 본다(실제 CSV의 깨진 줄 모양)."""
+    head, quote, builder = line.rpartition(',"')
+    if not quote or not builder or '"' in builder:
+        return False
     try:
-        for columns in reader:
-            # line_num은 레코드가 끝난 줄이다. 여러 줄 레코드도 시작 줄을 남긴다.
-            start, end = end + 1, reader.line_num
-            if not columns:
-                continue
-            record, reason = _row(columns)
-            if record is not None and columns[0] in seen:
-                record, reason = None, "같은 일련번호(seq)가 앞 행에 있습니다."
-            place = {"line": start}
-            if record is None:
-                rejected.append({**place, "reason": reason, "columns": columns})
-            else:
-                seen.add(columns[0])
-                records.append({**place, **record})
+        columns = next(csv.reader([head], strict=True))
     except csv.Error:
-        raise ValueError(f"TCS CSV {reader.line_num}행 부근의 따옴표·구분자 형식이 올바르지 않습니다.") from None
+        return False
+    return len(columns) == len(HEADER) and _row(columns)[0] is not None
+
+
+def parse_tcs_csv(text: str) -> tuple[list[dict], list[dict]]:
+    """한 줄을 한 행으로 읽는다. 맞지 않는 행은 원문과 사유를 `rejected`에 남긴다.
+
+    실제 CSV에는 시공사 열 따옴표를 닫지 않은 줄이 있다. 따옴표가 줄을 넘는다고 보면 뒤 행들이 한 값으로 묶이므로
+    그 모양의 줄만 따로 거부한다. 따옴표 수가 홀수인 다른 줄은 여러 줄 값의 조각일 수 있어 행 경계를 믿을 수 없으므로
+    파일 전체를 실패로 남긴다. 여러 줄 값은 닫는 조각이 이 모양일 수 없어 함께 실패한다(실제 CSV에 없었음).
+    """
+    records, rejected, seen = [], [], set()
+    for number, line in enumerate(re.split(r"\r\n|\r|\n", text), 1):
+        if line.count('"') % 2:
+            if not _unclosed_builder(line):
+                raise ValueError(f"TCS CSV {number}행의 따옴표가 닫히지 않아 행 경계를 확인할 수 없습니다.")
+            rejected.append({"line": number, "reason": "시공사 열의 따옴표가 닫히지 않았습니다.", "text": line})
+            continue
+        try:
+            columns = next(csv.reader([line], strict=True))
+        except csv.Error:
+            rejected.append({"line": number, "reason": "따옴표·구분자 형식이 올바르지 않습니다.", "text": line})
+            continue
+        if number == 1 and columns[:1] == ["seq"]:
+            if tuple(columns) != HEADER:
+                raise ValueError("TCS CSV 머리글이 실제 CSV(2026-12-01)와 달라 열 순서를 확인할 수 없습니다.")
+            continue
+        if not columns:
+            continue
+        record, reason = _row(columns)
+        if record is not None and columns[0] in seen:
+            record, reason = None, "같은 일련번호(seq)가 앞 행에 있습니다."
+        if record is None:
+            rejected.append({"line": number, "reason": reason, "columns": columns})
+        else:
+            seen.add(columns[0])
+            records.append({"line": number, **record})
     return records, rejected
 
 
