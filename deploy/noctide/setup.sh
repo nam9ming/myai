@@ -47,12 +47,20 @@ port=3307
 mysqlx=OFF
 EOF
 
+# 계정·root 비밀번호까지 끝났다는 표시. 데이터 폴더만 있고 표시가 없으면 초기화가 중간에 끊긴 것이다.
+bootstrapped="$ROOT/mysql/.bootstrapped"
+if [[ -d $ROOT/mysql/data && ! -f $bootstrapped ]]; then
+  echo "MySQL 초기화가 끝나지 않은 데이터 폴더가 있습니다. 비밀번호 없는 root가 남았을 수 있으니 $ROOT/mysql/data 를 확인해 지운 뒤 다시 실행하세요." >&2
+  exit 1
+fi
 if [[ ! -d $ROOT/mysql/data ]]; then
   ! nc -z 127.0.0.1 3307 2>/dev/null || { echo "127.0.0.1:3307을 다른 프로그램이 쓰고 있습니다." >&2; exit 1; }
   "$MYSQL/mysqld" --defaults-file="$ROOT/shared/my.cnf" --initialize-insecure
   # 처음 한 번만 임시로 띄워 DB·계정을 만들고 root 비밀번호를 정한 뒤 내린다. 이후는 시스템 서비스가 띄운다.
   # 비밀번호 없는 root가 다른 계정에 열리지 않도록 TCP를 끄고, 배포 계정만 쓸 수 있는 소켓으로만 접속한다.
   "$MYSQL/mysqld" --defaults-file="$ROOT/shared/my.cnf" --skip-networking &
+  bootstrap_pid=$!
+  trap 'kill "$bootstrap_pid" 2>/dev/null || true' EXIT   # 아래에서 실패하면 임시 서버를 내린다.
   for ((attempt = 0; attempt < 60; attempt++)); do
     "$MYSQL/mysqladmin" --socket="$ROOT/mysql/mysqld.sock" -uroot ping --silent >/dev/null 2>&1 && break
     sleep 1
@@ -65,7 +73,9 @@ GRANT ALL PRIVILEGES ON myai.* TO 'myai'@'127.0.0.1', 'myai'@'localhost';
 ALTER USER 'root'@'localhost' IDENTIFIED BY '$MYSQL_ROOT_PASSWORD';
 EOF
   MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$MYSQL/mysqladmin" --socket="$ROOT/mysql/mysqld.sock" -uroot shutdown
-  wait
+  wait "$bootstrap_pid" || true
+  trap - EXIT
+  touch "$bootstrapped"
 fi
 
 if [[ ! -f $ROOT/certs/origin.key ]]; then

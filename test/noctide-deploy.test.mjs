@@ -148,6 +148,9 @@ test("MySQL·백엔드는 배포 계정 권한의 시스템 서비스로 로그�
   }
   const setup = readFileSync(`${dir}/setup.sh`, "utf8");
   assert.match(setup, /bind-address=127\.0\.0\.1\nport=3307/);
+  // 초기화가 끝까지 됐다는 표시가 없으면 다시 실행해도 그대로 쓰지 않는다.
+  assert.match(setup, /-d \$ROOT\/mysql\/data && ! -f \$bootstrapped/);
+  assert.match(setup, /touch "\$bootstrapped"/);
   // 비밀번호 없는 초기 root는 TCP 없이 소켓으로만 다룬다.
   assert.match(setup, /--defaults-file="\$ROOT\/shared\/my\.cnf" --skip-networking &/);
   assert.doesNotMatch(setup, /docker|colima|launchctl bootstrap/);
@@ -156,6 +159,8 @@ test("MySQL·백엔드는 배포 계정 권한의 시스템 서비스로 로그�
   assert.doesNotMatch(receiveText, /gui\//);
   const install = readFileSync(`${dir}/install-daemons.sh`, "utf8");
   assert.match(install, /plutil -extract UserName raw/);
+  assert.match(install, /stat -f %Su "\$root"/);
+  assert.match(install, /! -f \$root\/current\/backend\.jar/);
   const result = spawnSync("bash", [`${dir}/install-daemons.sh`], { encoding: "utf8" });
   assert.equal(result.status, 2, "sudo 없이 실행하면 설치하지 않는다");
 });

@@ -53,10 +53,11 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
    - 자체 서명 원본 인증서(`certs/origin.*`, noctide.dev와 `*.noctide.dev`)를 만든다.
    - `authorize-key.sh`로 배포 키를 강제 명령으로 등록한다. 같은 공개키가 다른 옵션으로 이미 있으면 덮어쓰지 않고 중단한다.
    - `shared/Caddyfile.noctide`와 시스템 서비스 plist 두 개(`shared/launchd/`)를 만든다.
-2. 같은 계정에서 `sudo deploy/noctide/install-daemons.sh`를 실행한다.
+2. 같은 계정에서 `sudo deploy/noctide/install-daemons.sh`를 실행한다. 배포 폴더를 바꿨으면 그 경로를 인자로 준다.
    - plist의 `UserName`이 sudo를 실행한 계정인지 확인한 뒤 `/Library/LaunchDaemons`에 설치하고 띄운다.
    - 예전 로그인용 백엔드 서비스(`gui/<uid>/dev.noctide.myai-backend`)가 있으면 내린다.
-   - 백엔드 헬스체크가 응답하면 끝난다.
+   - 백엔드 헬스체크가 응답하면 끝난다. 아직 배포된 JAR이 없으면 설치만 하고, 첫 배포 뒤에 뜬다.
+   - MySQL 초기화가 끝까지 되면 `mysql/.bootstrapped`를 남긴다. 이 표시 없이 데이터 폴더만 있으면 `setup.sh`는 멈춘다.
 
 다시 실행해도 이미 만든 비밀값, DB, 인증서는 그대로 둔다. root 권한이 필요한 Caddy 적용은 아래처럼 직접 한다.
 
