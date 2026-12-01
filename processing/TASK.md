@@ -33,17 +33,17 @@ Java의 `citizen-human-handoff-import-v1` 요청은 전체 이미지·등록 출
 
 | 분야 | 공식 원본 | 명령 | D03 `archive_kind` | 2026-11-27 실제 확인 |
 | --- | --- | --- | --- | --- |
-| 행사·문화 / 생활정보 | 축제·도서관 포털 표준데이터, 안성행사알림이, 도서관 공지 | `capture`, `batch`, `portal` | `single`, `batch`, `portal` | 기존 Codex 작업(PR #62~#66) |
-| 행사·문화 | 안성 행사 알리미 OPEN API(미디어센터 발급 키) | `event_api` | `event_api` | 2026-12-01 1627건 중 5쪽 100건 `partial`(검토 4건), 다시 읽기 통과 |
-| 생활정보 | 도서관 공지 이미지·첨부 | `media inspect`, `media store` | `media` | 본문 이미지·HWP/HWPX 첨부 구분(PR #67) |
+| 행사·문화 / 생활정보 | 축제·도서관 포털 표준데이터, 안성행사알림이, 도서관 공지 | `capture`, `batch`, `portal` | `single`, `batch`, `portal` | 기존 Codex 작업(PR #62~#66). 포털 API는 2026-11-29 승인 키 실제 응답 구조로 파서를 고쳐 받았고(문화축제 1,372건·도서관 3,635건), 2026-12-01 도서관 1쪽 실제 임시 사본 D03 준비·Java `local-import` 통과 |
+| 행사·문화 | 안성 행사 알리미 OPEN API(미디어센터 발급 키) | `event_api` | `event_api` | 2026-12-01 1627건 중 5쪽 100건 `partial`(검토 4건), 다시 읽기 통과, 1쪽 실제 임시 사본 D03 준비·Java `local-import` 통과 |
+| 생활정보 | 도서관 공지 이미지·첨부 | `media inspect`, `media store` | `media` | 본문 이미지·HWP/HWPX 첨부 구분(PR #67). 2026-11-29~30 첨부 103건 저장. robots.txt `Disallow: /common/`로 받지 않던 문화도시·축제포털 공지 본문 이미지 40건은 2026-12-01 사용자 지시로 예외 수집(`manual-downloads/20261201-robots-images`, 미등록) |
 | 공사·교통 | 도로 공사현황 예정·진행중·완료 | `road_batch` | `road` | 73건 파싱·D03 재검증(PR #68·#69) |
 | 교육·지원·교통 통제 | 시청 공지사항 | `board_batch city`, `media inspect --board city` | `board`, `media` | 상세 19건 형식 확인, 묶음 23건 D03 재검증(PR #70~#72) |
 | 교육 | 안성배움e 프로그램 안내 | `board_batch edu`, `media inspect --board edu` | `board`, `media` | 20건 파싱·D03 재검증(PR #74) |
 | 교육·지원 | 읍면동 15곳 공지사항 | `board_batch town-<경로>`, `media inspect --board town-<경로> --batch <묶음>` | `board`, `media` | 15곳 1페이지 목록·상세 97쪽 파싱, 시청과 같은 공지 번호 중복 거부(PR #81) |
 | 행사·문화 | 문화도시 안성 공지사항 | `board_batch ccas`, `media inspect --board ccas --batch <묶음>` | `board`, `media` | 2026-11-28 목록 3페이지 26건, 1페이지 상세 10건 중 3건 파싱(7건은 `img onerror`로 거부). 2026-11-29 실제 값 하나만 `img`에 허용해 저장 원본 10건이 모두 파싱됨(버전 유지, 7건 재수집 전). D03은 시청과 같은 번호 공간에서 대조해 교차 중복 거부 |
 | 행사·문화 / 공사·교통 | 축제포털 공지사항 | `board_batch festival`, `media inspect --board festival --batch <묶음>` | `board`, `media` | 2026-11-29 목록 6페이지 52건(1·2페이지 확인), 1페이지 상세 10건 중 8건 파싱(수집 당시 2건은 붙여 넣은 인라인 스타일로 `parse_failed`였고, 그 값을 허용한 뒤 현재 파서로는 10건 모두 파싱된다. 그 묶음의 기록은 `parse_failed` 그대로). 전체 페이지 수는 `div.bod_page` 이동 링크에서만 읽고, D03은 시청과 같은 번호 공간에서 대조 |
-| 교육 / 공사·교통 | 디지털배움터 교육장 현황, 국토부 CALS 도로 공사정보(파일데이터 API) | `odcloud digital-learning`, `odcloud road-construction` | `odcloud` | 키 없이 합성 응답만 시험(PR #76·#79) |
-| 지원·혜택 | 지자체복지서비스 OpenAPI(안성시 목록·상세) | `welfare_batch` | `welfare` | 키 없이 합성 XML만 시험(PR #77·#83) |
+| 교육 / 공사·교통 | 디지털배움터 교육장 현황, 국토부 CALS 도로 공사정보(파일데이터 API) | `odcloud digital-learning`, `odcloud road-construction` | `odcloud` | 2026-11-29 승인 키로 실제 호출: 교육장 166행 중 안성 2행·도로 공사 107행 중 안성 3행 `complete`. 2026-12-01 두 묶음 1쪽 실제 임시 사본 D03 준비·Java `local-import` 통과 |
+| 지원·혜택 | 지자체복지서비스 OpenAPI(안성시 목록·상세) | `welfare_batch` | `welfare` | 2026-11-29 승인 키로 안성 목록·상세 13건 `complete`. 2026-12-01 1건 실제 임시 사본 D03 준비·Java `local-import` 통과 |
 | 지원·혜택 | 안성청년포털 청년정책 목록·상세 | `youth_batch capture`, `youth_batch verify` | `youth` | 2026-11-28 1·12페이지 18건 파싱·verify(v1), v3는 따로 받은 5쪽 포함 23쪽 재파싱. 2026-11-29 1쪽 12건(`partial`, 건수 한도) 중 1건 D03 실제 임시 준비 통과(신청기간 근거인 목록 원본과 짝) |
 | 지원·혜택 / 공사·교통 | 안성시 고시·공고 목록·상세 | `gosi_batch capture`, `gosi_batch verify` | `gosi` | 2026-11-29 1쪽 10건(`partial`, 건수 한도) 파싱, 1건 D03 실제 임시 준비 통과 |
 | 행사·문화 | 안성맞춤아트홀 공연·전시 월별 일정 | `arthall_batch capture`, `arthall_batch verify` | `arthall` | 2026-11-29 2026-11월 4건 `complete`, 1건 D03 실제 임시 준비 통과 |
@@ -53,7 +53,7 @@ Java의 `citizen-human-handoff-import-v1` 요청은 전체 이미지·등록 출
 | 생활정보 | 도서관 이용시간·정기휴관일 기준표 | `reference_tables library-hours` | `reference` | 2026-11-28 도서관 표 2개 파싱. 2026-11-29 1쪽 파싱, D03 실제 임시 준비 통과 |
 | 생활정보 | 안성시시설관리공단 생활쓰레기 구역별 수거요일 | `reference_tables garbage-schedule` (`--verify`) | `reference`(쪽 번호) | 2026-11-29 수거요일 robots.txt가 점검 안내 HTML이라 사용자 결정대로 `not_robots`로 진행, 1~27쪽 540행 파싱·3.13/3.14 verify(요청 한도로 28쪽 9행 미수집). 2026-11-29 두 번째 수집 28쪽 549행 `complete`, 1·28쪽 D03 실제 임시 준비 통과 |
 | 공사·교통 | 한국도로공사 공사·도로 차단 계획 API | `road_closures` | `road_closures` | 2026-11-29 노선 `0010` 11-30 시작분 52행 `complete`, 1쪽 D03 실제 임시 준비 통과. [README](README.md#고속도로-공사-차단-계획-api경찰청-tcs-공사정보-csv-보관) 참고 |
-| 공사·교통 | 경찰청 도시교통정보센터 TCS 공사정보 CSV | `tcs_works` | `tcs` | 2026-12-01 실제 CSV 19,750행·안성 104행 보관, 시공사 따옴표가 닫히지 않은 30줄 거부, 안성 행 2줄 D03 실제 임시 준비 통과 |
+| 공사·교통 | 경찰청 도시교통정보센터 TCS 공사정보 CSV | `tcs_works` | `tcs` | 2026-12-01 실제 CSV 19,750행·안성 104행 보관, 시공사 따옴표가 닫히지 않은 30줄 거부, 안성 행 2줄 D03 실제 임시 준비 통과, 1줄 Java `local-import` 통과 |
 | 공사·교통 | 경기도교통정보센터 돌발정보 API | `gits_incidents` | `gits` | 2026-12-01 승인 뒤 실제 응답 8건 `parsed`(안성 0건), 요소 이름을 실제 응답에 맞춤, 돌발 2건 D03 실제 임시 준비 통과 |
 
 - 모든 명령은 원본 바이트·SHA-256·수신 시각을 Git 제외 `data/private/`에 비공개 권한으로 보관하고, 파싱 실패도 원본과 사유를 남깁니다. 인자 오류는 종료 1, 부분 결과는 종료 2입니다(PR #73).
