@@ -18,6 +18,14 @@ String kstText(dynamic value) {
   return '${kst.year}.${kst.month.toString().padLeft(2, '0')}.${kst.day.toString().padLeft(2, '0')} ${kst.hour.toString().padLeft(2, '0')}:${kst.minute.toString().padLeft(2, '0')} KST';
 }
 
+const _citizenHistoryKinds = {
+  'first_observed': '처음 공개 확인',
+  'observed': '공개 상태 확인',
+  'changed': '공개 내용 변경',
+  'withdrawn': '공개 목록에서 제외',
+  'restored': '다시 공개',
+};
+
 const _fieldLabels = {
   'title': '제목',
   'lifecycle': '공개 상태',
@@ -325,11 +333,12 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         const SizedBox(height: 20),
         _fact(
           '신청 기간',
-          n.applyStart == null && n.deadline == null
-              ? '신청 기간 미기재'
-              : dateRange(n.applyStart, n.deadline),
+          n.applicationText ??
+              (n.applyStart == null && n.deadline == null
+                  ? '신청 기간 미기재'
+                  : dateRange(n.applyStart, n.deadline)),
         ),
-        _fact('진행 기간', dateRange(n.start, n.end)),
+        _fact('진행 기간', n.scheduleText ?? dateRange(n.start, n.end)),
         if (n.hours != null) _fact('진행 시간', n.hours!),
         _fact('장소', n.place ?? '장소 확인 필요'),
         _fact('대상', n.target),
@@ -341,7 +350,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             'cancelled' => '취소',
             _ => '계산 결과 확인 필요',
           }),
-        if (n.api != null) ...[
+        if (n.api != null && !n.citizen) ...[
           _fact(
             '거리',
             n.api!['distance_m'] == null
@@ -422,8 +431,9 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   );
   Widget _body(BuildContext context, Notice n) {
     final raw = n.api;
-    final occurrences = (raw?['occurrences'] as List?) ?? [];
-    final locations = (raw?['locations'] as List?) ?? [];
+    // 시민 공지의 occurrences·locations는 FieldValue라 기존 목록 화면에 넣지 않는다.
+    final occurrences = n.citizen ? [] : (raw?['occurrences'] as List?) ?? [];
+    final locations = n.citizen ? [] : (raw?['locations'] as List?) ?? [];
     final history = (raw?['history'] as List?) ?? [];
     final fields = (raw?['field_values'] as Map?) ?? {};
     final refs = sourceRefs(n);
@@ -468,7 +478,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               ),
             ),
           ),
-        _heading(raw == null ? '신청 전에 확인해주세요' : '적용 대상과 예외'),
+        if (n.citizen) ..._citizenBody(raw!),
+        if (!n.citizen) _heading(raw == null ? '신청 전에 확인해주세요' : '적용 대상과 예외'),
         if (raw == null)
           for (final text in n.conditions)
             Padding(
@@ -478,7 +489,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                 style: type(14, color: const Color(0xff50584a)),
               ),
             ),
-        if (raw != null) ...[
+        if (raw != null && !n.citizen) ...[
           for (final key in [
             'applicability',
             'exceptions',
@@ -636,6 +647,71 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         ],
       ],
     );
+  }
+
+  // 시민 공지: 사실 12개를 원문 그대로, 미기재·모호·해당 없음은 그 상태와 사유로 보여 준다.
+  List<Widget> _citizenBody(Map<String, dynamic> raw) {
+    final quotes = {
+      for (final e in (raw['evidence'] as List? ?? []).whereType<Map>())
+        e['evidence_id']: e['quote'],
+    };
+    final history = raw['citizen_history'];
+    final entries = history is Map ? history['entries'] as List? ?? [] : [];
+    return [
+      _heading('공지에서 확인한 내용'),
+      for (final entry in citizenFactLabels.entries)
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _fact(
+              entry.value,
+              citizenFactText(
+                    raw[entry.key],
+                    notStated: entry.key == 'cost' ? '비용 안내 없음' : '공지에 안내 없음',
+                  ) ??
+                  '미기재',
+            ),
+            if (raw[entry.key] is Map &&
+                (raw[entry.key] as Map)['knowledge'] != 'known' &&
+                (raw[entry.key] as Map)['reason'] != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  (raw[entry.key] as Map)['reason'].toString(),
+                  style: type(11, color: Palette.sub),
+                ),
+              ),
+            if (raw[entry.key] is Map)
+              for (final id
+                  in ((raw[entry.key] as Map)['evidence_ids'] as List? ?? [])
+                      .toSet())
+                if (quotes[id] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: SelectableText(
+                      '근거: ${quotes[id]}',
+                      style: type(11, color: Palette.sub, height: 1.7),
+                    ),
+                  ),
+          ],
+        ),
+      if (history is Map) ...[
+        _heading('공개 이력'),
+        if (history['status'] != 'available')
+          Text(
+            '이력을 불러올 수 없어요. 공지 내용은 그대로 확인할 수 있어요.',
+            style: type(13, color: Palette.sub),
+          )
+        else if (entries.isEmpty)
+          Text('표시할 공개 이력이 없어요.', style: type(13, color: Palette.sub))
+        else
+          for (final e in entries.whereType<Map>())
+            Text(
+              '${kstText(e['published_at'])} · ${_citizenHistoryKinds[e['kind']] ?? '공개 상태 확인'}',
+              style: type(12, color: Palette.sub),
+            ),
+      ],
+    ];
   }
 
   Widget _history(String before, String after, String label) => Container(

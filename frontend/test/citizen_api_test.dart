@@ -1,0 +1,162 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/data/models.dart';
+import 'package:yeogi_it/data/repositories.dart';
+
+import 'screens_test.dart' show mount;
+import 'support.dart';
+
+const base = 'http://localhost:8080/api/v1';
+
+Map<String, dynamic> listNotice() => Map<String, dynamic>.from(
+  (fixture('citizen-list-response.json')['data']['notices'] as List).first,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('시민 공지를 해석 없이 화면 모델로 옮기고 출처 주소를 url로 담는다', () {
+    final list = fixture('citizen-list-response.json');
+    final n = Notice.fromCitizen(
+      listNotice(),
+      sources: list['data']['sources'],
+      snapshot: list['snapshot_id'],
+      synthetic: true,
+    );
+    expect(n.id, '20000000-0000-4000-8000-000000000004');
+    expect(n.category, 'education');
+    expect(n.title, '합성 시민 공지 😀');
+    expect(n.target, '시민');
+    expect(n.place, '가상시민센터');
+    // 신청 기간·진행 일정은 날짜로 바꾸지 않고 원문 그대로 둔다.
+    expect(n.applicationText, '2026-11-20~2026-11-25');
+    expect(n.scheduleText, '2026-12-01~2026-12-02');
+    expect(
+      (n.applyStart, n.deadline, n.start, n.end),
+      (null, null, null, null),
+    );
+    // 비용 미기재는 무료가 아니다.
+    expect(n.cost, isNull);
+    expect(n.costLabel, '비용 안내 없음');
+    expect(n.district, citywide);
+    expect(n.citizen, isTrue);
+    expect(n.agency, '합성 기관');
+    expect(
+      n.api!['source_refs'].single['url'],
+      'https://example.org/synthetic-notice',
+    );
+  });
+
+  test('knowledge별 문구는 미기재·모호·해당 없음을 구별한다', () {
+    Map<String, dynamic> f(String k, [dynamic v]) => {
+      'value': v,
+      'knowledge': k,
+    };
+    expect(citizenFactText(f('known', ['선착순', '20명'])), '선착순 · 20명');
+    expect(citizenFactText(f('known', [])), '없음 (명시됨)');
+    expect(citizenFactText(f('not_stated')), '공지에 안내 없음');
+    expect(citizenFactText(f('not_stated'), notStated: '비용 안내 없음'), '비용 안내 없음');
+    expect(citizenFactText(f('ambiguous')), '원문 확인 필요');
+    expect(citizenFactText(f('not_applicable')), '해당 없음');
+    expect(citizenFactText(null), isNull);
+    // 분야는 화면 탭으로 옮기고 공사·교통은 한 탭으로 묶는다.
+    final raw = listNotice()
+      ..['categories'] = ['construction_traffic', 'living'];
+    expect(
+      Notice.fromCitizen(
+        raw,
+        sources: [],
+        snapshot: 's',
+        synthetic: false,
+      ).category,
+      'traffic',
+    );
+  });
+
+  test('목록과 같은 공개본으로 상세를 받고 이력을 함께 담는다', () async {
+    final browser = FakeBrowser();
+    final repo = CitizenNoticeRepository(browser, baseUrl: '$base/');
+    final items = await repo.loadFeed();
+    expect(items, hasLength(1));
+    expect(browser.requests.single.url, '$base/citizen/notices');
+    expect(repo.snapshot, fixture('citizen-list-response.json')['snapshot_id']);
+    final detail = await repo.detail(
+      items.first.id,
+      snapshot: items.first.snapshotId,
+    );
+    expect(
+      browser.requests.last.url,
+      '$base/citizen/notices/${items.first.id}?snapshot_id=${items.first.snapshotId}',
+    );
+    expect(detail!.title, items.first.title);
+    expect(detail.api!['citizen_history']['status'], 'available');
+    // 대문자 UUID는 계약 밖이라 요청하지 않는다.
+    expect(await repo.detail('A0000000-0000-4000-8000-000000000004'), isNull);
+    expect(browser.requests, hasLength(2));
+  });
+
+  test('준비 중·공개본 교체·형식 오류를 화면이 구분할 수 있게 넘긴다', () async {
+    Future<ApiFailure> failure(int status, Object body) async {
+      final browser = FakeBrowser()
+        ..responder = (url, method, _) async =>
+            HttpResult(status, jsonEncode(body));
+      try {
+        await CitizenNoticeRepository(browser, baseUrl: base).loadFeed();
+      } on ApiFailure catch (e) {
+        return e;
+      }
+      fail('ApiFailure가 나야 한다');
+    }
+
+    final notReady = await failure(503, {
+      'error': {
+        'code': 'PUBLIC_DATA_NOT_READY',
+        'message': '준비 중',
+        'field_errors': [],
+        'retryable': true,
+      },
+      'request_id': 'r1',
+    });
+    expect(
+      (notReady.code, notReady.status, notReady.retryable, notReady.requestId),
+      ('PUBLIC_DATA_NOT_READY', 503, true, 'r1'),
+    );
+    final retired = await failure(409, {
+      'error': {
+        'code': 'SNAPSHOT_RETIRED',
+        'message': '교체됨',
+        'field_errors': [],
+        'retryable': false,
+      },
+      'request_id': 'r2',
+      'current_snapshot_id': '30000000-0000-4000-8000-000000000009',
+    });
+    expect(retired.currentSnapshotId, '30000000-0000-4000-8000-000000000009');
+    // 기존 소상공인 api-v1 응답은 시민 경로의 형식이 아니다.
+    final wrong = await failure(200, fixture('event-response.json'));
+    expect(wrong.code, 'PROTOCOL_ERROR');
+  });
+
+  testWidgets('시민 상세는 사실·근거·이력을 보여 주고 거리 계산 항목은 숨긴다', (tester) async {
+    final browser = FakeBrowser();
+    final list = fixture('citizen-list-response.json');
+    final n = listNotice();
+    await mount(
+      tester,
+      '/detail?id=${n['event_id']}&snapshot_id=${list['snapshot_id']}',
+      390,
+      browser: browser,
+      mode: 'api',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('공지에서 확인한 내용'), findsOneWidget);
+    expect(find.text('비용 안내 없음'), findsWidgets);
+    expect(find.textContaining('근거: '), findsWidgets);
+    expect(find.text('공개 이력'), findsOneWidget);
+    expect(find.text('거리'), findsNothing);
+    expect(find.text('시간 중첩'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}

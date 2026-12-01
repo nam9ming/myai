@@ -47,15 +47,17 @@ class _NoticeListPageState extends State<NoticeListPage> {
         !f.open &&
         f.period == 'all' &&
         f.category == 'all';
-    final unsupported =
-        !app.isPrototype &&
-        (['education', 'support', 'life'].contains(f.category) ||
-            f.free ||
-            f.open ||
-            f.period != 'all' ||
-            f.q.isNotEmpty ||
-            f.district != citywide ||
-            f.sort == 'deadline');
+    // 시민 API(api 모드)는 5개 분야·글자 검색·지역을 받은 목록 안에서 처리한다.
+    // 무료·모집 중·기간·마감순은 원문 해석이 필요해 판정 기준 합의 전까지 제공하지 않는다.
+    final interpretive =
+        f.free || f.open || f.period != 'all' || f.sort == 'deadline';
+    final unsupported = app.mode == 'api'
+        ? interpretive
+        : !app.isPrototype &&
+              (['education', 'support', 'life'].contains(f.category) ||
+                  interpretive ||
+                  f.q.isNotEmpty ||
+                  f.district != citywide);
     final chips = <(String, NoticeQuery)>[
       if (f.category != 'all')
         (categories[f.category]!, f.copyWith(category: 'all')),

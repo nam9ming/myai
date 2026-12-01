@@ -621,7 +621,7 @@ class _NoticeCardState extends State<NoticeCard> {
           runSpacing: 4,
           children: [
             Text(
-              dateRange(n.start, n.end),
+              n.scheduleText ?? dateRange(n.start, n.end),
               style: type(small ? 10 : 12, color: Palette.sub),
             ),
             Text(n.costLabel, style: type(11, color: Palette.sub)),

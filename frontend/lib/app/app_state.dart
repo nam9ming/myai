@@ -25,13 +25,16 @@ class AppState extends ChangeNotifier {
     this.mode = 'prototype',
     String apiBaseUrl = '/api/v1',
   }) {
-    repository = mode == 'prototype'
-        ? PrototypeFixtureRepository(prototype)
-        : SpringNoticeRepository(
-            browser,
-            baseUrl: apiBaseUrl,
-            fixture: mode == 'backend-fixture',
-          );
+    repository = switch (mode) {
+      'prototype' => PrototypeFixtureRepository(prototype),
+      // api 모드는 시민 공개 API를 쓴다. 기존 소상공인 fixture 확인은 backend-fixture로 남긴다.
+      'api' => CitizenNoticeRepository(browser, baseUrl: apiBaseUrl),
+      _ => SpringNoticeRepository(
+        browser,
+        baseUrl: apiBaseUrl,
+        fixture: mode == 'backend-fixture',
+      ),
+    };
     _restore();
   }
   DateTime get day => repository.day;

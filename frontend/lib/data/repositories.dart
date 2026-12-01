@@ -31,6 +31,54 @@ class PrototypeData {
   );
 }
 
+/// 공개 API 요청 하나를 보내고 정상 envelope(schema_version·snapshot_id·data)만 돌려준다.
+/// 연결 실패·형식 오류·HTTP 오류는 화면이 구분할 수 있는 ApiFailure로 바꾼다.
+Future<Map<String, dynamic>> requestEnvelope(
+  BrowserServices browser,
+  String url,
+  String schema, {
+  Map<String, dynamic>? body,
+}) async {
+  HttpResult response;
+  try {
+    response = await browser.request(
+      url,
+      method: body == null ? 'GET' : 'POST',
+      body: body == null ? null : jsonEncode(body),
+    );
+  } catch (_) {
+    throw const ApiFailure(
+      'NETWORK_ERROR',
+      '서버에 연결하지 못했어요. 주소와 네트워크를 확인해주세요.',
+      retryable: true,
+    );
+  }
+  Map<String, dynamic> json;
+  try {
+    json = jsonDecode(response.body) as Map<String, dynamic>;
+  } catch (_) {
+    throw ApiFailure(
+      'PROTOCOL_ERROR',
+      '서버 응답 형식을 확인할 수 없어요.',
+      status: response.status,
+    );
+  }
+  if (response.status < 200 || response.status >= 300)
+    throw ApiFailure.fromResponse(response.status, json);
+  if (json['schema_version'] != schema ||
+      json['snapshot_id'] is! String ||
+      json['data'] is! Map) {
+    throw const ApiFailure('PROTOCOL_ERROR', '지원하지 않는 API 형식이에요.');
+  }
+  return json;
+}
+
+DateTime kstDay(String? instant) {
+  final now = DateTime.tryParse(instant ?? '') ?? DateTime.now().toUtc();
+  final kst = now.toUtc().add(const Duration(hours: 9));
+  return DateTime.utc(kst.year, kst.month, kst.day);
+}
+
 abstract class NoticeRepository {
   Future<List<Notice>> loadFeed();
   Future<Notice?> detail(String id, {String? snapshot});
@@ -73,40 +121,7 @@ class SpringNoticeRepository implements NoticeRepository {
   Future<Map<String, dynamic>> _request(
     String path, {
     Map<String, dynamic>? body,
-  }) async {
-    HttpResult response;
-    try {
-      response = await browser.request(
-        '$baseUrl$path',
-        method: body == null ? 'GET' : 'POST',
-        body: body == null ? null : jsonEncode(body),
-      );
-    } catch (_) {
-      throw const ApiFailure(
-        'NETWORK_ERROR',
-        '서버에 연결하지 못했어요. 주소와 네트워크를 확인해주세요.',
-        retryable: true,
-      );
-    }
-    Map<String, dynamic> json;
-    try {
-      json = jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
-      throw ApiFailure(
-        'PROTOCOL_ERROR',
-        '서버 응답 형식을 확인할 수 없어요.',
-        status: response.status,
-      );
-    }
-    if (response.status < 200 || response.status >= 300)
-      throw ApiFailure.fromResponse(response.status, json);
-    if (json['schema_version'] != 'api-v1' ||
-        json['snapshot_id'] is! String ||
-        json['data'] is! Map) {
-      throw const ApiFailure('PROTOCOL_ERROR', '지원하지 않는 API 형식이에요.');
-    }
-    return json;
-  }
+  }) => requestEnvelope(browser, '$baseUrl$path', 'api-v1', body: body);
 
   @override
   Future<List<Notice>> loadFeed() async {
@@ -206,4 +221,75 @@ class SpringNoticeRepository implements NoticeRepository {
     final kst = now.toUtc().add(const Duration(hours: 9));
     return DateTime.utc(kst.year, kst.month, kst.day);
   }
+}
+
+/// 시민 공개 API(citizen-api-v1)의 목록·상세. 계약: contracts/citizen-api.md,
+/// 화면용 요약: backend/docs/frontend-citizen-api.md. 검색·필터는 받은 목록에서 앱이 처리한다.
+class CitizenNoticeRepository implements NoticeRepository {
+  static const schema = 'citizen-api-v1';
+  final BrowserServices browser;
+  final String baseUrl;
+  Map<String, dynamic>? envelope;
+  int _feedGeneration = 0;
+  CitizenNoticeRepository(this.browser, {required String baseUrl})
+    : baseUrl = baseUrl.replaceFirst(RegExp(r'/$'), '');
+
+  @override
+  Future<List<Notice>> loadFeed() async {
+    final generation = ++_feedGeneration;
+    final result = await requestEnvelope(
+      browser,
+      '$baseUrl/citizen/notices',
+      schema,
+    );
+    final data = result['data'] as Map<String, dynamic>;
+    final items = (data['notices'] as List? ?? [])
+        .whereType<Map>()
+        .map(
+          (j) => Notice.fromCitizen(
+            Map<String, dynamic>.from(j),
+            sources: data['sources'] as List? ?? const [],
+            snapshot: result['snapshot_id'] as String,
+            synthetic: data['data_kind'] == 'synthetic',
+          ),
+        )
+        .toList();
+    if (generation == _feedGeneration) envelope = result;
+    return items;
+  }
+
+  @override
+  Future<Notice?> detail(String id, {String? snapshot}) async {
+    // 계약의 UUID는 소문자 표준 36자다. 다른 모양은 요청하지 않고 없음으로 처리한다.
+    if (!RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$').hasMatch(id))
+      return null;
+    final selected = snapshot ?? this.snapshot;
+    if (selected == null)
+      throw const ApiFailure(
+        'SNAPSHOT_REQUIRED',
+        '상세를 확인할 공개본 정보가 필요해요. 목록에서 다시 열어주세요.',
+      );
+    final result = await requestEnvelope(
+      browser,
+      '$baseUrl/citizen/notices/${Uri.encodeComponent(id)}?snapshot_id=${Uri.encodeQueryComponent(selected)}',
+      schema,
+    );
+    if (result['snapshot_id'] != selected)
+      throw const ApiFailure('SNAPSHOT_MISMATCH', '선택한 공개본과 상세의 버전이 달라요.');
+    final data = result['data'] as Map<String, dynamic>;
+    return Notice.fromCitizen(
+      Map<String, dynamic>.from(data['notice'] as Map),
+      sources: data['sources'] as List? ?? const [],
+      snapshot: selected,
+      synthetic: data['data_kind'] == 'synthetic',
+      history: data['history'] is Map
+          ? Map<String, dynamic>.from(data['history'] as Map)
+          : null,
+    );
+  }
+
+  @override
+  String? get snapshot => envelope?['snapshot_id'] as String?;
+  @override
+  DateTime get day => kstDay(envelope?['generated_at'] as String?);
 }

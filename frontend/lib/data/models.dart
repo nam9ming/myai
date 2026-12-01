@@ -96,6 +96,8 @@ class Notice {
   final String id, category, title, agency, district, target, description;
   final num? cost;
   final String? applyStart, deadline, start, end, hours, place, poster;
+  // 시민 API의 신청 기간·진행 일정·비용은 원문 표현이다. 날짜·금액으로 해석하지 않고 글자 그대로 보여 준다.
+  final String? applicationText, scheduleText, costText;
   final List<String> tags, age, conditions;
   final bool cancelled, uncertain, synthetic;
   final Map<String, dynamic>? change;
@@ -118,6 +120,9 @@ class Notice {
     this.hours,
     this.place,
     this.poster,
+    this.applicationText,
+    this.scheduleText,
+    this.costText,
     this.tags = const [],
     this.age = const [],
     this.conditions = const [],
@@ -196,6 +201,65 @@ class Notice {
       api: jsonDecode(jsonEncode(j)) as Map<String, dynamic>,
     );
   }
+  factory Notice.fromCitizen(
+    Map<String, dynamic> j, {
+    required List sources,
+    required String snapshot,
+    required bool synthetic,
+    Map<String, dynamic>? history,
+  }) {
+    String? known(String key) {
+      final field = j[key];
+      return field is Map && field['knowledge'] == 'known'
+          ? citizenFactText(field)
+          : null;
+    }
+
+    // title·categories는 사람 검토에서 확정한 값이다(FieldValue가 아님). 사실 12개만 FieldValue다.
+    final categoryValues = (j['categories'] as List? ?? []).whereType<String>();
+    final ids = (j['source_version_ids'] as List? ?? [])
+        .whereType<String>()
+        .toSet();
+    // 상세의 출처 화면은 url 키를 쓰므로 official_url을 옮겨 담는다.
+    final refs = sources
+        .whereType<Map>()
+        .where((s) => ids.contains(s['document_version_id']))
+        .map(
+          (s) => <String, dynamic>{
+            ...Map<String, dynamic>.from(s),
+            'url': s['official_url'],
+          },
+        )
+        .toList();
+    final raw = jsonDecode(jsonEncode(j)) as Map<String, dynamic>
+      ..['citizen'] = true
+      ..['source_refs'] = refs;
+    if (history != null) raw['citizen_history'] = history;
+    return Notice(
+      id: j['event_id'] as String,
+      category:
+          categoryValues
+              .map((c) => citizenCategories[c])
+              .whereType<String>()
+              .firstOrNull ??
+          'unknown',
+      title: j['title'] is String ? j['title'] as String : '제목 확인 필요',
+      agency: refs.isEmpty
+          ? '출처 확인 필요'
+          : refs.first['publisher'] as String? ?? '공개 자료',
+      // 적용 지역은 원문 표현이라 읍면동 필터 값으로 추정하지 않는다. 상세에 원문을 보여 준다.
+      district: citywide,
+      target: known('target') ?? '대상 확인 필요',
+      place: known('locations'),
+      applicationText: citizenFactText(j['application_period']),
+      scheduleText: citizenFactText(j['occurrences']),
+      costText: citizenFactText(j['cost'], notStated: '비용 안내 없음'),
+      synthetic: synthetic,
+      snapshotId: snapshot,
+      revisionId: j['revision_id'] as String?,
+      api: raw,
+    );
+  }
   bool isOpen(DateTime day) {
     final a = dateOnly(applyStart), b = dateOnly(deadline);
     return !cancelled &&
@@ -207,8 +271,9 @@ class Notice {
   }
 
   int? daysLeft(DateTime day) => dateOnly(deadline)?.difference(day).inDays;
+  bool get citizen => api?['citizen'] == true;
   String get costLabel => cost == null
-      ? '비용 확인 필요'
+      ? costText ?? '비용 확인 필요'
       : cost == 0
       ? '무료'
       : '${cost!.toInt()}원';
@@ -230,6 +295,48 @@ class Notice {
     if (dateOnly(start)?.isAfter(day) ?? false) return '진행 예정';
     return '안내';
   }
+}
+
+// 시민 API 분야를 앱 분야로 옮긴다. 공사와 교통은 화면의 공사·교통 탭 하나로 묶는다.
+const citizenCategories = {
+  'education': 'education',
+  'support': 'support',
+  'culture': 'event',
+  'construction_traffic': 'traffic',
+  'living': 'life',
+};
+
+const citizenFactLabels = {
+  'application_period': '신청 기간',
+  'occurrences': '진행 일정',
+  'regions': '적용 지역',
+  'locations': '장소',
+  'residency_requirement': '거주 요건',
+  'target': '대상',
+  'eligibility': '신청 자격',
+  'application_method': '신청 방법',
+  'preparation': '준비사항',
+  'cost': '비용',
+  'recruitment': '모집',
+  'lifecycle': '진행·취소',
+};
+
+/// 시민 FieldValue를 화면 글자로 바꾼다. 값은 원문 그대로이며 knowledge별 문구는 해석하지 않은 상태를 알린다.
+String? citizenFactText(dynamic field, {String notStated = '공지에 안내 없음'}) {
+  if (field is! Map) return null;
+  final value = field['value'];
+  return switch (field['knowledge']) {
+    'known' =>
+      value is List
+          ? (value.isEmpty
+                ? '없음 (명시됨)'
+                : value.map((e) => e.toString()).join(' · '))
+          : value?.toString(),
+    'not_stated' => notStated,
+    'ambiguous' => '원문 확인 필요',
+    'not_applicable' => '해당 없음',
+    _ => null,
+  };
 }
 
 String factText(dynamic value, {String fallback = '미기재 · 확인 필요'}) {

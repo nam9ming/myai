@@ -73,7 +73,7 @@ void main() {
     expect(find.byType(NoticeCard), findsNothing);
     expect(find.text('다시 시도'), findsNothing);
   });
-  testWidgets('시민용 미지원 분야를 임의 enum·matches 입력으로 보내지 않는다', (tester) async {
+  testWidgets('api 모드는 시민 목록만 GET으로 받고 matches를 보내지 않는다', (tester) async {
     final browser = FakeBrowser();
     await mount(
       tester,
@@ -82,8 +82,21 @@ void main() {
       browser: browser,
       mode: 'api',
     );
+    expect(browser.requests.map((r) => (r.method, r.url)), [
+      ('GET', '/api/v1/citizen/notices'),
+    ]);
+    expect(find.byType(NoticeCard), findsOneWidget);
+    expect(find.text('합성 시민 공지 😀'), findsOneWidget);
+  });
+  testWidgets('api 모드에서 해석이 필요한 무료·모집 중 조건은 제공하지 않는다', (tester) async {
+    await mount(
+      tester,
+      '/list?free=1',
+      390,
+      browser: FakeBrowser(),
+      mode: 'api',
+    );
     expect(find.text('이 정보는 아직 준비 중이에요.'), findsOneWidget);
-    expect(browser.requests.map((r) => r.method), ['GET']);
     expect(find.byType(NoticeCard), findsNothing);
   });
   testWidgets('예시 원문은 안내만 표시하고 실제 외부 탭을 열지 않는다', (tester) async {
