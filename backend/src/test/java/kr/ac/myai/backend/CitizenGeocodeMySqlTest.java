@@ -52,9 +52,17 @@ class CitizenGeocodeMySqlTest {
             assertThat(found).hasSize(1);
             assertThat(found.values().iterator().next().regionName()).isEqualTo("안성1동");
             assertThat(repository.latestImport().orElseThrow().importId()).isEqualTo(second.importId());
-            // 채택하지 않은 장소에 좌표를 넣으면 DB 제약이 막는다.
+            assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(second.importId());
+            // 채택하지 않은 장소에 좌표를 넣으면 DB 제약이 막고, 트랜잭션 안의 교체는 통째로 되돌아가 이전 좌표가 남는다.
             var bad = new Geocode("b".repeat(64), "가짜", "unmatched", new BigDecimal("37"), new BigDecimal("127.2"), null, null, null, null, null, Instant.now());
-            assertThatThrownBy(() -> repository.replace(header(1, 0), List.of(bad))).hasMessageContaining("ck_geocode_matched");
+            var transactions = new org.springframework.transaction.support.TransactionTemplate(
+                    new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
+            assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+                repository.lockImports();
+                repository.replace(header(1, 0), List.of(bad));
+            })).hasMessageContaining("ck_geocode_matched");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM citizen_location_geocodes", Long.class)).isEqualTo(1);
+            assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(second.importId());
         }
     }
 }

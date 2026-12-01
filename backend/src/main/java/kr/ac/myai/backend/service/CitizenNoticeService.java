@@ -98,7 +98,7 @@ public class CitizenNoticeService {
             for (var text : list) keys.add(sha(text));
         }
         var found = geocodes == null ? Map.<String, CitizenGeocodeRepository.Geocode>of() : geocodes.find(keys);
-        var latest = geocodes == null ? java.util.Optional.<CitizenGeocodeRepository.GeocodeImport>empty() : geocodes.latestImport();
+        var latest = geocodes == null ? java.util.Optional.<CitizenGeocodeRepository.GeocodeImport>empty() : geocodes.currentImport();
         if (latest.isPresent()) data.putObject("geocoding").put("import_id", latest.get().importId()).put("provider", latest.get().provider())
                 .put("imported_at", latest.get().importedAt().toString());
         else data.putNull("geocoding");
@@ -116,7 +116,8 @@ public class CitizenNoticeService {
                 var named = DISTRICTS.stream().filter(region::contains).toList();
                 regionDistricts.addAll(named);
                 districts.addAll(named);
-                if (named.isEmpty() && CITYWIDE.matcher(region.strip()).find()) citywide = true;
+                // 다른 시군의 '전 읍면동'을 안성 전체로 보지 않도록 안성을 명시한 문구만 받는다.
+                if (named.isEmpty() && region.contains("안성") && CITYWIDE.matcher(region.strip()).find()) citywide = true;
             }
             var places = mapper.createArrayNode();
             int index = 0;
@@ -127,7 +128,8 @@ public class CitizenNoticeService {
                 places.addObject().put("place_id", UUID.nameUUIDFromBytes((eventId + "#" + index + "#" + text).getBytes(StandardCharsets.UTF_8)).toString())
                         .put("location_text", text).put("latitude", geocode.latitude()).put("longitude", geocode.longitude())
                         .put("region_code", geocode.regionCode()).put("region_name", geocode.regionName())
-                        .put("matched_name", geocode.matchedName());
+                        // 주소 검색 결과는 이름이 아니라 주소라 내보내지 않는다. 장소명(키워드 검색)만 준다.
+                        .put("matched_name", "keyword".equals(geocode.queryKind()) ? geocode.matchedName() : null);
                 if (DISTRICTS.contains(geocode.regionName())) districts.add(geocode.regionName());
             }
             // 적용 지역에 특정 읍면동이 함께 나오면 전체가 아니다(진행 장소의 읍면동은 적용 범위를 줄이지 않는다).
@@ -147,14 +149,17 @@ public class CitizenNoticeService {
         if (limit < 1 || limit > MAX_CHANGES) throw ApiException.invalid("limit", "변경 개수는1~100을 사용해 주세요.");
         JsonNode selected = select(snapshotId, new Reads(HISTORY_BYTES));
         String selectedId = selected.path("snapshot_id").textValue();
-        var key = List.<Object>of(selectedId, selected.path("created_at").asText());
+        // 롤백으로 같은 공개본이 다시 head가 되면 버전이 바뀌므로 head 버전까지 키에 넣는다.
+        var audits = repository.citizenAudits(selectedId, CHANGES_WINDOW);
+        if (audits.isEmpty()) throw invalid();
+        var key = List.<Object>of(selectedId, selected.path("created_at").asText(), audits.getLast().version());
         ObjectNode full = changesCache.get(key);
         if (full == null) {
             // 동시에 캐시가 비어 있어도 한 번만 계산한다(공개본 여러 개 읽기는 무겁다).
             synchronized (changesBuild) {
                 full = changesCache.get(key);
                 if (full == null) {
-                    full = buildChanges(selected);
+                    full = buildChanges(selected, audits);
                     changesCache.put(key, full);
                 }
             }
@@ -166,10 +171,12 @@ public class CitizenNoticeService {
         return envelope(selected, data);
     }
 
-    private ObjectNode buildChanges(JsonNode selected) {
+    private ObjectNode buildChanges(JsonNode selected, List<PublicSnapshotRepository.CitizenHistoric> audits) {
         String selectedId = selected.path("snapshot_id").textValue();
-        var audits = repository.citizenAudits(selectedId, CHANGES_WINDOW);
-        if (audits.isEmpty() || !selectedId.equals(audits.getLast().snapshotId())) throw invalid();
+        // head 버전에서 기대 범위를 다시 계산해, 감사가 빠지거나 끝이 다른 공개본이면 쓰지 않는다.
+        long end = audits.getLast().version(), start = Math.max(0, end - CHANGES_WINDOW + 1);
+        if (!selectedId.equals(audits.getLast().snapshotId()) || audits.getFirst().version() != start
+                || audits.size() != end - start + 1) throw invalid();
         var reads = new Reads(CHANGES_BYTES);
         var current = new HashSet<String>();
         selected.path("notices").forEach(n -> current.add(n.path("event_id").textValue()));

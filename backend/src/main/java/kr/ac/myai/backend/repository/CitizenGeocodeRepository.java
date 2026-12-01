@@ -30,6 +30,22 @@ public class CitizenGeocodeRepository {
     public record GeocodeImport(String importId, String inputSha256, String provider, String actor, int entryCount,
                                 int matchedCount, Instant importedAt) { }
 
+    /** 지금 좌표 표를 채운 가져오기(행이 가리키는 import_id). 표가 비었으면 가장 최근 가져오기. */
+    public Optional<GeocodeImport> currentImport() {
+        var current = jdbc.query("""
+                SELECT i.import_id, i.input_sha256, i.provider, i.actor, i.entry_count, i.matched_count, i.imported_at
+                FROM citizen_geocode_imports i
+                WHERE i.import_id = (SELECT g.import_id FROM citizen_location_geocodes g LIMIT 1)
+                """, (row, i) -> new GeocodeImport(row.getString(1), row.getString(2), row.getString(3), row.getString(4),
+                row.getInt(5), row.getInt(6), row.getTimestamp(7).toInstant())).stream().findFirst();
+        return current.isPresent() ? current : latestImport();
+    }
+
+    /** 가져오기 기록을 잠가 동시 가져오기를 한 줄로 세운다(트랜잭션 안에서 호출). */
+    public void lockImports() {
+        jdbc.query("SELECT import_id FROM citizen_geocode_imports FOR UPDATE", (row, i) -> row.getString(1));
+    }
+
     public Optional<GeocodeImport> latestImport() {
         // 표 전체를 교체하므로 남아 있는 좌표가 가리키는 가져오기가 현재 것이다. 좌표가 0건이면 마지막 가져오기를 쓴다.
         return jdbc.query("""

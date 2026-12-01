@@ -173,7 +173,7 @@ class CitizenNoticeServiceTest {
         when(geocodes.find(any())).thenReturn(Map.of(
                 geocode("가상시민센터", "matched", "공도읍").locationSha256(), geocode("가상시민센터", "matched", "공도읍"),
                 geocode("가상도서관", "ambiguous", null).locationSha256(), geocode("가상도서관", "ambiguous", null)));
-        when(geocodes.latestImport()).thenReturn(Optional.of(new kr.ac.myai.backend.repository.CitizenGeocodeRepository.GeocodeImport(
+        when(geocodes.currentImport()).thenReturn(Optional.of(new kr.ac.myai.backend.repository.CitizenGeocodeRepository.GeocodeImport(
                 "40000000-0000-4000-8000-000000000001", "a".repeat(64), "kakao-local", "tester", 2, 1, CREATED)));
         var data = places.places(null).path("data");
         assertThat(fields(data)).containsExactlyInAnyOrder("created_at", "data_kind", "mode", "timezone", "geocoding", "notices", "unresolved_count");
@@ -187,6 +187,7 @@ class CitizenNoticeServiceTest {
         assertThat(city.path("places")).hasSize(1);
         assertThat(city.path("places").get(0).path("location_text").asText()).isEqualTo("가상시민센터");
         assertThat(city.path("places").get(0).path("latitude").decimalValue()).isEqualByComparingTo("37.008");
+        assertThat(city.path("places").get(0).path("matched_name").asText()).isEqualTo("가상 장소");
         assertThat(city.path("districts").get(0).asText()).isEqualTo("공도읍");
         // '제외'가 붙은 지역 표현은 쓰지 않고, 장소도 없으면 지역 미확인이다.
         var unknown = byEvent.get("30000000-0000-4000-8000-000000000020");
@@ -231,8 +232,9 @@ class CitizenNoticeServiceTest {
             }
         }
         assertThat(service.changes(null, 1).path("data").path("changes")).hasSize(1);
-        // limit만 바꿔도 공개본을 다시 읽지 않는다(공개본별로 한 번만 계산).
-        verify(repository, times(1)).citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW);
+        // limit만 바꿔도 지난 공개본을 다시 읽지 않는다(공개본·head 버전별로 한 번만 계산).
+        verify(repository, times(1)).citizenPublished(first);
+        verify(repository, times(1)).citizenPublished(second);
         assertThatThrownBy(() -> service.changes(null, 0)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
         assertThatThrownBy(() -> service.changes(null, CitizenNoticeService.MAX_CHANGES + 1)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
     }

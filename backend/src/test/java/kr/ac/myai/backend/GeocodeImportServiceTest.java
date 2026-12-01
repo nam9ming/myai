@@ -42,7 +42,7 @@ class GeocodeImportServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void replacesTheWholeTableOnceAndReturnsTheSameImportForTheSameFile() throws Exception {
-        when(repository.latestImport()).thenReturn(Optional.empty());
+        when(repository.currentImport()).thenReturn(Optional.empty());
         Path path = write(file());
         var result = service.importFile(path, "tester");
         assertThat(result.entries()).isEqualTo(2);
@@ -55,7 +55,7 @@ class GeocodeImportServiceTest {
         assertThat(stored.get(1).latitude()).isNull();
         // 같은 파일 내용이면 표를 다시 바꾸지 않는다.
         var sha = kr.ac.myai.backend.importing.ReviewedImportReader.sha256(Files.readAllBytes(path));
-        when(repository.latestImport()).thenReturn(Optional.of(new CitizenGeocodeRepository.GeocodeImport(result.importId(), sha,
+        when(repository.currentImport()).thenReturn(Optional.of(new CitizenGeocodeRepository.GeocodeImport(result.importId(), sha,
                 "kakao-local", "tester", 2, 1, Instant.now())));
         assertThat(service.importFile(path, "tester").alreadyImported()).isTrue();
         verify(repository, times(1)).replace(any(), any());
@@ -63,12 +63,13 @@ class GeocodeImportServiceTest {
 
     @Test
     void rejectsUnsafeOrInventedCoordinates() throws Exception {
-        when(repository.latestImport()).thenReturn(Optional.empty());
+        when(repository.currentImport()).thenReturn(Optional.empty());
         List<Consumer<ObjectNode>> broken = List.of(
                 f -> f.put("extra", 1),
                 f -> f.put("schema_version", "other"),
                 f -> ((ObjectNode) f.path("entries").get(0)).put("latitude", 35.1),            // 안성시 밖
                 f -> ((ObjectNode) f.path("entries").get(0)).put("region_code", "1111010100"),  // 다른 시군구
+                f -> ((ObjectNode) f.path("entries").get(0)).put("region_name", "평택시"),         // 안성 읍면동이 아님
                 f -> ((ObjectNode) f.path("entries").get(0)).putNull("region_name"),
                 f -> ((ObjectNode) f.path("entries").get(1)).put("latitude", 37.0),            // 못 찾은 장소에 좌표
                 f -> ((ObjectNode) f.path("entries").get(1)).put("location_text", "안성맞춤아트홀"), // 중복 원문

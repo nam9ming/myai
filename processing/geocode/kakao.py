@@ -19,6 +19,8 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Callable
 
+from processing.collection.gits_incidents import boundary_position
+
 API = "https://dapi.kakao.com"
 CITY_HALL = (127.2797, 37.0080)  # (경도, 위도) 안성시청
 SCHEMA = "citizen-geocode-v1"
@@ -74,15 +76,24 @@ def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> di
             docs = fetch("/v2/local/search/address.json", {"query": query, "analyze_type": "similar", "size": 10}).get("documents", [])
             inside = [d for d in docs if in_anseong(d.get("address_name"))]
             outside |= bool(docs) and not inside
-            if inside:
-                d = inside[0]
-                return locate(entry, d, "address", d.get("address_name"), d.get("address_name"), fetch)
+            # 유사 주소 결과는 원문의 번지·건물번호가 주소에 그대로 있는 것만 쓴다. 서로 다른 곳이 여럿이면 정하지 않는다.
+            same = [d for d in inside if address_match(query, d)]
+            if same:
+                first = (float(same[0]["x"]), float(same[0]["y"]))
+                if any(distance_m(first, (float(d["x"]), float(d["y"]))) > 50 for d in same[1:]):
+                    entry["status"] = "ambiguous"
+                    return entry
+                return locate(entry, same[0], "address", None, full_address(same[0]), fetch)
             docs = fetch("/v2/local/search/keyword.json", {"query": query, "x": CITY_HALL[0], "y": CITY_HALL[1],
                                                            "radius": 20000, "size": 15, "sort": "accuracy"}).get("documents", [])
             inside = [d for d in docs if in_anseong(d.get("address_name"))]
             outside |= bool(docs) and not inside
             q = compact(query)
-            named = [d for d in inside if q and (q in compact(d.get("place_name", "")) or compact(d.get("place_name", "")) in q)]
+            names = lambda d: compact(d["place_name"]) if isinstance(d.get("place_name"), str) else ""  # noqa: E731
+            named = [d for d in inside if len(q) >= 2 and names(d) and (q in names(d) or names(d) in q)]
+            # 이름이 질의와 같거나, 넉넉히 구체적인 질의(4자 이상)에 이름이 하나로 좁혀질 때만 쓴다('센터' 같은 넓은 질의는 버린다).
+            if named and not (names(named[0]) == q or len(q) >= 4 and len({names(d) for d in named}) == 1):
+                named = []
             if named:
                 top = named[0]
                 point = (float(top["x"]), float(top["y"]))
@@ -99,8 +110,26 @@ def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> di
     return entry
 
 
+def address_match(query: str, doc: dict) -> bool:
+    numbers = re.findall(r"\d+(?:-\d+)?", query)
+    if not numbers:
+        return False
+    road = doc.get("road_address") if isinstance(doc.get("road_address"), dict) else {}
+    text = " ".join(x for x in (doc.get("address_name"), road.get("address_name")) if isinstance(x, str))
+    return all(re.search(rf"(?<![\d-]){re.escape(n)}(?![\d-])", text) for n in numbers[:2])
+
+
+def full_address(doc: dict) -> str | None:
+    road = doc.get("road_address") if isinstance(doc.get("road_address"), dict) else {}
+    return road.get("address_name") or doc.get("address_name")
+
+
 def locate(entry: dict, doc: dict, kind: str, name: str | None, address: str | None, fetch: Fetch) -> dict:
     lng, lat = round(float(doc["x"]), 7), round(float(doc["y"]), 7)
+    # 안성시 법정경계(GITS 판정과 같은 다각형) 밖이면 쓰지 않는다. 경계 가까이(near)는 아래 행정동 확인으로 가린다.
+    if boundary_position(f"{lng:.7f}", f"{lat:.7f}") not in ("inside", "near"):
+        entry["status"] = "outside"
+        return entry
     regions = fetch("/v2/local/geo/coord2regioncode.json", {"x": lng, "y": lat}).get("documents", [])
     region = next((r for r in regions if r.get("region_type") == "H"), None)
     if not region or region.get("region_2depth_name") != "안성시" or not str(region.get("code", "")).startswith("41550"):

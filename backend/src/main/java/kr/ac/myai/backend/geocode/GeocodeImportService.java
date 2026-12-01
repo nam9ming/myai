@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import kr.ac.myai.backend.importing.ReviewedImportReader;
 import kr.ac.myai.backend.repository.CitizenGeocodeRepository;
+import kr.ac.myai.backend.service.CitizenNoticeService;
 import kr.ac.myai.backend.repository.CitizenGeocodeRepository.Geocode;
 import kr.ac.myai.backend.repository.CitizenGeocodeRepository.GeocodeImport;
 import org.springframework.context.annotation.Profile;
@@ -58,7 +59,9 @@ public class GeocodeImportService {
         } catch (IOException failure) { throw new GeocodeImportException("GEOCODE_VALIDATION_ERROR", "myai.geocode.file"); }
         var parsed = parse(bytes);
         String sha = ReviewedImportReader.sha256(bytes);
-        var latest = repository.latestImport();
+        // 동시에 들여오면 한쪽이 끝날 때까지 기다리게 하고, 지금 좌표가 어느 가져오기 것인지는 표의 행으로 판단한다.
+        repository.lockImports();
+        var latest = repository.currentImport();
         // 같은 파일을 다시 넣으면 표를 바꾸지 않고 기존 결과를 돌려준다.
         if (latest.isPresent() && latest.get().inputSha256().equals(sha))
             return new Result(latest.get().importId(), latest.get().entryCount(), latest.get().matchedCount(), true);
@@ -96,7 +99,8 @@ public class GeocodeImportService {
             String code = text(entry.get("region_code"), 10, path + ".region_code", !matched);
             if (matched && !code.matches("41550[0-9]{5}") || !matched && code != null) throw invalid(path + ".region_code");
             String region = text(entry.get("region_name"), 64, path + ".region_name", !matched);
-            if (!matched && region != null) throw invalid(path + ".region_name");
+            // 안성시 15개 읍면동(행정동)만 받는다. 다른 시군 좌표에 안성 코드를 붙인 항목을 막는다.
+            if (matched && !CitizenNoticeService.DISTRICTS.contains(region) || !matched && region != null) throw invalid(path + ".region_name");
             String query = text(entry.get("query_kind"), 16, path + ".query_kind", !matched);
             if (matched && !(query.equals("address") || query.equals("keyword")) || !matched && query != null) throw invalid(path + ".query_kind");
             Instant at;

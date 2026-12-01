@@ -23,12 +23,18 @@ def fake(table):
 class GeocodeTest(unittest.TestCase):
     def test_address_first_then_keyword_inside_anseong_only(self):
         fetch = fake({
-            ("address.json", "경기도 안성시 발화대길 21"): {"documents": [{"address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]},
+            ("address.json", "경기도 안성시 발화대길 21"): {"documents": [{"address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049",
+                                                                 "road_address": {"address_name": "경기 안성시 발화대길 21"}}]},
+            ("address.json", "경기도 안성시 발화대길 2"): {"documents": [{"address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049",
+                                                                "road_address": {"address_name": "경기 안성시 발화대길 21"}}]},
             ("keyword.json", "안성맞춤아트홀"): {"documents": [
                 {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "road_address_name": "경기 안성시 발화대길 21", "x": "127.2632", "y": "37.0049"}]},
         })
         address = geocode("경기도 안성시 발화대길 21", fetch, NOW)
         self.assertEqual((address["status"], address["query_kind"], address["region_name"]), ("matched", "address", "안성1동"))
+        # 주소 결과는 이름 대신 주소만 남긴다. 번지가 다른 유사 결과(2 → 21)는 쓰지 않는다.
+        self.assertIsNone(address["matched_name"])
+        self.assertEqual(geocode("경기도 안성시 발화대길 2", fetch, NOW)["status"], "unmatched")
         keyword = geocode("안성맞춤아트홀 (소공연장)", fetch, NOW)
         self.assertEqual((keyword["status"], keyword["query_kind"], keyword["matched_name"]), ("matched", "keyword", "안성맞춤아트홀"))
         self.assertEqual((keyword["latitude"], keyword["longitude"]), (37.0049, 127.2632))
@@ -46,6 +52,11 @@ class GeocodeTest(unittest.TestCase):
         self.assertEqual(geocode("각 읍면동 행정복지센터", fetch, NOW)["status"], "unmatched")
         self.assertEqual(geocode("평택시청", fetch, NOW)["status"], "outside")
         self.assertEqual(geocode("센터", fetch, NOW)["status"], "unmatched")  # 이름이 겹치지 않는 결과는 쓰지 않는다
+        broad = fake({("keyword.json", "주민센터"): {"documents": [
+            {"place_name": "공도읍 주민센터", "address_name": "경기 안성시 공도읍 1", "x": "127.17", "y": "37.0"},
+            {"place_name": "죽산면 주민센터", "address_name": "경기 안성시 죽산면 1", "x": "127.43", "y": "37.07"},
+            {"place_name": None, "address_name": "경기 안성시 죽산면 2", "x": "127.43", "y": "37.07"}]}})
+        self.assertEqual(geocode("주민센터", broad, NOW)["status"], "unmatched")  # 다른 이름 후보가 여럿이면 정하지 않는다
         ambiguous = geocode("작은도서관", fetch, NOW)
         self.assertEqual(ambiguous["status"], "ambiguous")
         self.assertIsNone(ambiguous["latitude"])
