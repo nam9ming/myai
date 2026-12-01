@@ -85,4 +85,4 @@ sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
 
 - 실제 공지 공개(검토·승인·`local-publication`)는 맥미니 DB에 대해 따로 실행한다. 자동 배포에 포함하지 않는다.
 - 백엔드 DB 계정은 스키마 변경 권한이 있는 단일 계정이다. 공개 조회 전용 계정 분리는 후속이다.
-- launchd 사용자 서비스라 맥미니에 배포 계정이 로그인해 있어야 한다.
+- launchd 사용자 서비스라 맥미니에 배포 계정이 로그인해 있어야 한다. 맥미니는 FileVault가 켜져 있어 자동 로그인을 쓸 수 없다. 재부팅하면 배포 계정 비밀번호로 디스크 잠금을 풀어야 한다. 그러면 로그인되면서 `dev.noctide.colima`(colima 시작), MySQL 컨테이너(`unless-stopped`), 백엔드 순서로 뜬다. 백엔드는 DB가 준비될 때까지 launchd가 10초 간격으로 다시 띄운다. Caddy는 시스템 서비스라 로그인과 무관하게 뜬다.

@@ -140,6 +140,14 @@ test("current 링크는 임시 링크의 rename으로 바꾸고 launchd에 설�
   assert.match(readFileSync(`${dir}/dev.noctide.myai-backend.plist`, "utf8"), /<key>DEPLOY_ROOT<\/key>\s*<string>__ROOT__<\/string>/);
 });
 
+test("로그인할 때 colima를 한 번 켜는 서비스를 설치하고 계속 다시 띄우지는 않는다", () => {
+  const plist = readFileSync(`${dir}/dev.noctide.colima.plist`, "utf8");
+  assert.match(plist, /<string>\/opt\/homebrew\/bin\/colima<\/string>\s*<string>start<\/string>/);
+  assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
+  assert.doesNotMatch(plist, /KeepAlive/);
+  assert.match(readFileSync(`${dir}/setup.sh`, "utf8"), /install_agent dev\.noctide\.colima\ninstall_agent "\$LABEL"/);
+});
+
 test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔드는 루프백에만 연다", () => {
   const caddy = readFileSync(`${dir}/Caddyfile.noctide`, "utf8");
   assert.match(caddy, /abort @not_cloudflare/);

@@ -61,19 +61,25 @@ openssl x509 -in "$ROOT/certs/origin.crt" -noout -text | grep -q 'DNS:\*\.noctid
 
 sed "s#__ROOT__#$ROOT#g" "$HERE/Caddyfile.noctide" > "$ROOT/shared/Caddyfile.noctide"
 
+install_agent() {
+  local label=$1 plist="$HOME/Library/LaunchAgents/$1.plist"
+  sed "s#__ROOT__#$ROOT#g" "$HERE/$label.plist" > "$plist"
+  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+  # bootout은 비동기라 해제가 끝나기 전에 bootstrap하면 실패한다. 해제를 기다렸다가 몇 번 다시 시도한다.
+  for ((attempt = 0; attempt < 15; attempt++)); do
+    launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || break
+    sleep 1
+  done
+  for ((attempt = 0; attempt < 5; attempt++)); do
+    launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null && break
+    sleep 2
+  done
+  launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || { echo "launchd 서비스 $label을 등록하지 못했습니다." >&2; exit 1; }
+}
 mkdir -p "$HOME/Library/LaunchAgents"
-sed "s#__ROOT__#$ROOT#g" "$HERE/$LABEL.plist" > "$HOME/Library/LaunchAgents/$LABEL.plist"
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-# bootout은 비동기라 해제가 끝나기 전에 bootstrap하면 실패한다. 해제를 기다렸다가 몇 번 다시 시도한다.
-for ((attempt = 0; attempt < 15; attempt++)); do
-  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
-  sleep 1
-done
-for ((attempt = 0; attempt < 5; attempt++)); do
-  launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist" 2>/dev/null && break
-  sleep 2
-done
-launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || { echo "백엔드 launchd 서비스를 등록하지 못했습니다." >&2; exit 1; }
+# 로그인할 때 colima를 켠다(이미 켜져 있으면 그대로). MySQL 컨테이너는 unless-stopped라 Docker와 함께 뜬다.
+install_agent dev.noctide.colima
+install_agent "$LABEL"
 
 "$HERE/authorize-key.sh" "$ROOT" "$PUBKEY"
 
