@@ -46,7 +46,22 @@ sha=${SSH_ORIGINAL_COMMAND:-${1:-}}
 mkdir -p "$ROOT/releases"
 mkdir "$ROOT/.lock" 2>/dev/null || fail "다른 배포가 진행 중입니다." 3
 staging=$(mktemp -d "$ROOT/releases/.incoming.XXXXXX")
-trap 'rm -rf "$staging" "$staging.tgz"; rmdir "$ROOT/.lock" 2>/dev/null || true' EXIT
+previous=
+switched=0
+finished=0
+cleanup() {
+  rm -rf "$staging" "$staging.tgz"
+  # current를 바꾼 뒤 성공 전에 끝났으면(신호·연결 끊김·예상 못 한 오류) 직전 릴리스로 되돌린다.
+  if (( switched && !finished )) && [[ -n $previous && -d $previous ]]; then
+    point_current "$previous"
+    restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
+  fi
+  rmdir "$ROOT/.lock" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 head -c $((MAX_BYTES + 1)) > "$staging.tgz"
 size=$(wc -c < "$staging.tgz")
@@ -84,6 +99,7 @@ chmod -R go-rwx "$staging"   # 웹 파일은 root로 도는 Caddy가 읽으므�
 release="$ROOT/releases/$sha-$(date +%Y%m%d%H%M%S)-$$"
 mv "$staging" "$release"
 point_current "$release"
+switched=1
 
 old_pid=$(service_pid 2>/dev/null || true)
 if restart; then
@@ -93,6 +109,7 @@ if restart; then
       ls -1t "$ROOT/releases" | grep -E '^[0-9a-f]{40}-' | tail -n +$((KEEP + 1)) | while read -r old; do
         [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" ]] || rm -rf "${ROOT:?}/releases/$old"
       done
+      finished=1
       echo "배포 완료: $sha"
       exit 0
     fi
@@ -103,6 +120,7 @@ fi
 # 재시작 실패나 헬스체크 실패 모두 직전 릴리스로 되돌린다.
 if [[ -n $previous && -d $previous ]]; then
   point_current "$previous"
+  switched=0
   restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
   fail "새 릴리스가 뜨지 않아 직전 릴리스로 되돌렸습니다." 4
 fi

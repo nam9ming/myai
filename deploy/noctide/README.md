@@ -79,6 +79,8 @@ sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
 
 ## 한계
 
+- 원본 인증서는 자체 서명이고 Cloudflare SSL은 `Full` 모드다. Cloudflare와 맥미니 사이 구간에서 원본 서버의 신원을 검증하지 않으므로 그 구간의 중간자 공격은 막지 못한다. 소유자가 2026-12-02에 이 방식을 골랐다. 올릴 때는 Cloudflare Origin CA 인증서를 `certs/origin.*`에 넣고 SSL을 `Full (strict)`로 바꾼다.
+
 - 실제 공지 공개(검토·승인·`local-publication`)는 맥미니 DB에 대해 따로 실행한다. 자동 배포에 포함하지 않는다.
 - 백엔드 DB 계정은 스키마 변경 권한이 있는 단일 계정이다. 공개 조회 전용 계정 분리는 후속이다.
 - launchd 사용자 서비스라 맥미니에 배포 계정이 로그인해 있어야 한다.

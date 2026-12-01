@@ -64,10 +64,12 @@ test("헬스체크·재시작이 실패하면 직전 릴리스로 되돌리고 �
     ["bad-health", SHA2, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }],
     ["bad-restart", SHA2, { DEPLOY_RESTART: "false" }],
     ["same-sha", SHA, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }],
+    // 전환 뒤 헬스체크 중에 종료 신호를 받으면(SSH 끊김·작업 시간 초과) 종료 처리에서 되돌린다.
+    ["terminated", SHA2, { DEPLOY_HEALTH: "kill -TERM $PPID; sleep 5" }, 143],
   ];
-  for (const [name, sha, env] of failures) {
+  for (const [name, sha, env, status = 4] of failures) {
     const result = receive(root, bundle(work, name, { REVISION: sha, "backend.jar": "bad" }), sha, env);
-    assert.equal(result.status, 4, `${name}: ${result.stderr}`);
+    assert.equal(result.status, status, `${name}: ${result.stderr}`);
     assert.equal(readlinkSync(join(root, "current")), good, name);
     assert.equal(readFileSync(join(good, "backend.jar"), "utf8"), "good", name);
     assert.ok(!existsSync(join(root, ".lock")), name);
