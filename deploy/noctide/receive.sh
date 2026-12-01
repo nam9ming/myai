@@ -134,9 +134,13 @@ point_current "$release"
 switched=1
 
 prune() {
-  # 현재·직전을 빼고 오래된 릴리스부터 지운다.
+  # 현재·직전과, 지금 도는 백엔드가 시작한 릴리스(.backend-release)를 빼고 오래된 릴리스부터 지운다.
+  # 웹 전용 배포는 백엔드를 재시작하지 않으므로, 웹 배포가 쌓여도 백엔드의 릴리스는 남겨 둔다.
+  local running
+  running=$(cat "$ROOT/.backend-release" 2>/dev/null || true)
   ls -1t "$ROOT/releases" | grep -E '^[0-9a-f]{40}-' | tail -n +$((KEEP + 1)) | while read -r old; do
-    [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" ]] || rm -rf "${ROOT:?}/releases/$old"
+    [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" || $ROOT/releases/$old == "$running" ]] \
+      || rm -rf "${ROOT:?}/releases/$old"
   done
 }
 
@@ -155,6 +159,7 @@ old_pid=$(service_pid 2>/dev/null || true)
 if restart; then
   for ((second = 0; second < HEALTH_SECONDS; second++)); do
     if healthy; then
+      printf '%s\n' "$release" > "$ROOT/.backend-release"
       prune
       finished=1
       echo "배포 완료: $sha"

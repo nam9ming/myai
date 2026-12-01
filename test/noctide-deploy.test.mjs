@@ -78,6 +78,15 @@ test("웹 전용 키는 웹만 바꾸고 백엔드 커밋·JAR을 유지하며 �
   assert.equal(readFileSync(join(root, "current", "web", "index.html"), "utf8"), "<p>2</p>");
   assert.equal(readFileSync(join(root, "current", "WEB_REVISION"), "utf8"), `${WEB}\n`);
   assert.equal(readFileSync(join(root, "current", "REVISION"), "utf8"), `${SHA2}\n`);
+  // 웹 전용 배포가 보관 개수보다 많이 쌓여도, 지금 도는 백엔드가 시작한 릴리스는 지우지 않는다.
+  const running = readFileSync(join(root, ".backend-release"), "utf8").trim();
+  for (let i = 0; i < 7; i++) {
+    const sha = String(i).repeat(40);
+    assert.equal(receive(root, bundle(work, `web${i}`, { REVISION: sha, "web/index.html": `<p>${i}</p>` }), sha,
+      { ...webOnly, DEPLOY_KEEP: "2" }).status, 0);
+  }
+  assert.ok(existsSync(running), "백엔드 시작 릴리스가 남아야 한다");
+  assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar2");
 });
 
 test("첫 배포가 실패하면 current를 남기지 않고, 임시 폴더를 못 만들어도 잠금을 남기지 않는다", () => {
