@@ -69,10 +69,12 @@ public class CitizenNoticeService {
                 @Override protected boolean removeEldestEntry(Map.Entry<List<Object>, JsonNode> eldest) { return size() > 2; }
             });
 
+    // 공개본별 전체 변경 목록(limit 적용 전). limit이 키에 들어가면 값을 바꿔 가며 캐시를 우회할 수 있어 공개본만 키로 쓴다.
     private final Map<List<Object>, ObjectNode> changesCache = java.util.Collections.synchronizedMap(
             new java.util.LinkedHashMap<>(8, 0.75f, true) {
                 @Override protected boolean removeEldestEntry(Map.Entry<List<Object>, ObjectNode> eldest) { return size() > 4; }
             });
+    private final Object changesBuild = new Object();
 
     public CitizenNoticeService(PublicSnapshotRepository repository, CitizenPublicationContent citizens, PublicationContent shared, ObjectMapper mapper) {
         this(repository, null, citizens, shared, mapper);
@@ -145,9 +147,27 @@ public class CitizenNoticeService {
         if (limit < 1 || limit > MAX_CHANGES) throw ApiException.invalid("limit", "변경 개수는1~100을 사용해 주세요.");
         JsonNode selected = select(snapshotId, new Reads(HISTORY_BYTES));
         String selectedId = selected.path("snapshot_id").textValue();
-        var key = List.<Object>of(selectedId, selected.path("created_at").asText(), limit);
-        var cached = changesCache.get(key);
-        if (cached != null) return envelope(selected, cached.deepCopy());
+        var key = List.<Object>of(selectedId, selected.path("created_at").asText());
+        ObjectNode full = changesCache.get(key);
+        if (full == null) {
+            // 동시에 캐시가 비어 있어도 한 번만 계산한다(공개본 여러 개 읽기는 무겁다).
+            synchronized (changesBuild) {
+                full = changesCache.get(key);
+                if (full == null) {
+                    full = buildChanges(selected);
+                    changesCache.put(key, full);
+                }
+            }
+        }
+        var data = full.deepCopy();
+        var all = (ArrayNode) data.remove("changes");
+        var changes = data.putArray("changes");
+        for (int i = 0; i < Math.min(limit, all.size()); i++) changes.add(all.get(i));
+        return envelope(selected, data);
+    }
+
+    private ObjectNode buildChanges(JsonNode selected) {
+        String selectedId = selected.path("snapshot_id").textValue();
         var audits = repository.citizenAudits(selectedId, CHANGES_WINDOW);
         if (audits.isEmpty() || !selectedId.equals(audits.getLast().snapshotId())) throw invalid();
         var reads = new Reads(CHANGES_BYTES);
@@ -181,7 +201,8 @@ public class CitizenNoticeService {
                         var fields = fields(item.getValue(), after);
                         if (!fields.isEmpty()) {
                             var node = change("changed", id, after, audit, current);
-                            node.set("fields", fields);
+                            // 지금 공개본에 없는 공지는 철회와 같이 제목만 남기고 값은 다시 내보내지 않는다.
+                            if (current.contains(id)) node.set("fields", fields);
                             entries.add(new Entry(audit.version(), id, node));
                         }
                     }
@@ -195,9 +216,8 @@ public class CitizenNoticeService {
         data.putObject("window").put("from_version", audits.getFirst().version()).put("to_version", audits.getLast().version())
                 .put("publications", audits.size());
         var changes = data.putArray("changes");
-        entries.stream().limit(limit).forEach(entry -> changes.add(entry.node()));
-        changesCache.put(key, data.deepCopy());
-        return envelope(selected, data);
+        entries.forEach(entry -> changes.add(entry.node()));
+        return data;
     }
 
     private ObjectNode change(String kind, String eventId, JsonNode notice, PublicSnapshotRepository.CitizenHistoric audit, Set<String> current) {

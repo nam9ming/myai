@@ -231,8 +231,27 @@ class CitizenNoticeServiceTest {
             }
         }
         assertThat(service.changes(null, 1).path("data").path("changes")).hasSize(1);
+        // limit만 바꿔도 공개본을 다시 읽지 않는다(공개본별로 한 번만 계산).
+        verify(repository, times(1)).citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW);
         assertThatThrownBy(() -> service.changes(null, 0)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
         assertThatThrownBy(() -> service.changes(null, CitizenNoticeService.MAX_CHANGES + 1)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
+    }
+
+    @Test
+    void changesOfNoticesNoLongerPublishedKeepOnlyTheTitle() throws Exception {
+        String first = "30000000-0000-4000-8000-000000000051", second = "30000000-0000-4000-8000-000000000052";
+        var other = otherNotice(payload, "30000000-0000-4000-8000-000000000020", "30000000-0000-4000-8000-000000000021", "내려갈 공지");
+        var changed = otherNotice(payload, "30000000-0000-4000-8000-000000000020", "30000000-0000-4000-8000-000000000022", "바뀐 뒤 내려간 공지");
+        ((ObjectNode) revision(changed).path("cost")).put("knowledge", "known").putNull("reason").put("value", "비공개였으면 하는 값")
+                .putArray("evidence_ids").add("body-quote");
+        records.put(first, published(first, "synthetic", payload, other));
+        records.put(second, published(second, "synthetic", payload, changed));
+        records.put(CURRENT, published(CURRENT, "synthetic", payload));
+        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(List.of(
+                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish")));
+        var changes = service.changes(null, 20).path("data").path("changes");
+        assertThat(changes.toString()).doesNotContain("비공개였으면 하는 값");
+        for (var change : changes) assertThat(change.path("fields")).isEmpty();
     }
 
     @Test
