@@ -67,6 +67,28 @@ class CitizenGeocodeMySqlTest {
             })).hasMessageContaining("ck_geocode_matched");
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM citizen_location_geocodes", Long.class)).isEqualTo(1);
             assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(second.importId());
+            // 공개 조회(places)와 같은 읽기 트랜잭션(REPEATABLE READ) 도중 다른 트랜잭션이 표를 교체해 커밋해도,
+            // 조회는 첫 읽기 시점의 반입 정보와 좌표를 그대로 본다(미해결로 바뀌거나 섞이지 않는다).
+            var manager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource());
+            var reading = new org.springframework.transaction.support.TransactionTemplate(manager);
+            reading.setReadOnly(true);
+            reading.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            var replacing = new org.springframework.transaction.support.TransactionTemplate(manager);
+            replacing.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            var third = header(1, 0);
+            reading.executeWithoutResult(status -> {
+                var current = repository.currentImport().orElseThrow();
+                replacing.executeWithoutResult(inner -> {
+                    repository.lockImports();
+                    repository.replace(third, List.of(entry("온라인", "unmatched")));
+                });
+                assertThat(current.importId()).isEqualTo(second.importId());
+                assertThat(repository.find(current.importId(), keys)).hasSize(1);
+                assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(second.importId());
+            });
+            // 교체는 커밋됐으므로 새 읽기는 새 반입을 본다.
+            assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(third.importId());
+            assertThat(repository.find(second.importId(), keys)).isEmpty();
         }
     }
 }

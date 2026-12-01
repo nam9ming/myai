@@ -688,4 +688,14 @@ class CitizenNoticeServiceTest {
     }
     private ObjectNode revision(ObjectNode value) { return (ObjectNode) value.path("revision"); }
     private java.util.Set<String> fields(JsonNode node) { var names = new HashSet<String>(); node.fieldNames().forEachRemaining(names::add); return names; }
+
+    @Test
+    void placesReadsCoordinatesAndImportInOneSnapshot() throws Exception {
+        // 좌표와 반입 정보를 한 일관 스냅숏(REPEATABLE READ 읽기 트랜잭션)에서 읽는다는 보장을 고정한다.
+        var attribute = new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()
+                .getTransactionAttribute(CitizenNoticeService.class.getMethod("places", UUID.class), CitizenNoticeService.class);
+        assertThat(attribute).isNotNull();
+        assertThat(attribute.isReadOnly()).isTrue();
+        assertThat(attribute.getIsolationLevel()).isEqualTo(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+    }
 }
