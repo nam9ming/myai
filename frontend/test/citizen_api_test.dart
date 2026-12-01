@@ -159,4 +159,13 @@ void main() {
     expect(find.text('시간 중첩'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('홈은 시민 공개 목록으로 안내하고 마감 바로가기를 두지 않는다', (tester) async {
+    await mount(tester, '/home', 1200, browser: FakeBrowser(), mode: 'api');
+    await tester.pumpAndSettle();
+    expect(find.text('공개된 소식'), findsOneWidget);
+    expect(find.text('공개 조회 결과'), findsNothing);
+    expect(find.text('7일 내 마감'), findsNothing);
+    expect(find.text('합성 시민 공지 😀'), findsOneWidget);
+  });
 }

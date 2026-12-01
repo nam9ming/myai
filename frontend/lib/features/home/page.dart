@@ -144,16 +144,18 @@ class HomePage extends StatelessWidget {
                     style: type(11, color: Palette.sub),
                   ),
                 ),
-                UiButton(
-                  '7일 내 마감',
-                  quiet: true,
-                  icon: 'chevron',
-                  onTap: () => env.go('/list', {
-                    'period': 'deadline',
-                    'open': '1',
-                    'sort': 'deadline',
-                  }),
-                ),
+                // 시민 API는 마감 판정 기준을 합의하기 전이라 마감 필터 바로가기를 두지 않는다.
+                if (app.mode != 'api')
+                  UiButton(
+                    '7일 내 마감',
+                    quiet: true,
+                    icon: 'chevron',
+                    onTap: () => env.go('/list', {
+                      'period': 'deadline',
+                      'open': '1',
+                      'sort': 'deadline',
+                    }),
+                  ),
               ],
             ),
           ),
@@ -292,10 +294,15 @@ class HomePage extends StatelessWidget {
               ),
             ),
           ] else ...[
-            const SectionHeading(
-              '공개 조회 결과',
-              description: '고정 예시 조건의 후보 결과입니다. 시민 전체 목록과 구분해주세요.',
-            ),
+            app.mode == 'api'
+                ? const SectionHeading(
+                    '공개된 소식',
+                    description: '사람이 검토해 공개한 공지예요. 신청 전 원문을 확인해주세요.',
+                  )
+                : const SectionHeading(
+                    '공개 조회 결과',
+                    description: '고정 예시 조건의 후보 결과입니다. 시민 전체 목록과 구분해주세요.',
+                  ),
             NoticeGrid(local),
           ],
         ],
