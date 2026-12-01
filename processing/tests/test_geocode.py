@@ -92,7 +92,8 @@ class GeocodeTest(unittest.TestCase):
             {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]},
             ("region", 127.2632): {"documents": [{"region_type": "H", "code": "41550X", "region_2depth_name": "안성시", "region_3depth_name": None}]}})
         row = build([{"locations": {"knowledge": "known", "value": "안성맞춤아트홀"}}], bad_region, None, NOW)["entries"][0]
-        self.assertEqual((row["status"], row["latitude"], row["region_code"]), ("unmatched", None, None))
+        # 행정동 이름이 없으면 조회 단계에서 안성 행정동이 아닌 것으로 보고 좌표를 만들지 않는다.
+        self.assertEqual((row["status"], row["latitude"], row["region_code"]), ("outside", None, None))
         prior = {"provider": PROVIDER, "entries": [{"location_text": "온라인", "status": "unmatched", "latitude": None, "longitude": None,
                   "region_code": None, "region_name": None, "matched_name": "이름\x07", "matched_address": None, "query_kind": None,
                   "geocoded_at": "2026-12-02T00:00:00Z"}]}
