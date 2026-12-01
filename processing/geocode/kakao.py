@@ -25,7 +25,7 @@ API = "https://dapi.kakao.com"
 CITY_HALL = (127.2797, 37.0080)  # (경도, 위도) 안성시청
 SCHEMA = "citizen-geocode-v1"
 # 판정 규칙이 바뀌면 올린다. 이전 결과는 같은 규칙으로 만든 것만 다시 쓴다(provider에 함께 적는다).
-PROVIDER = "kakao-local/rules-2026-12-02b"
+PROVIDER = "kakao-local/rules-2026-12-02c"
 GENERIC = re.compile(r"^(온라인|비대면|미정|추후\s*안내|추후\s*공지|별도\s*안내|각\s*.+|관내\s*.+|전\s*지역|안성시(\s*전체|\s*전역|\s*일원)?|해당\s*없음|"
                      r"줌|zoom|유튜브|youtube|카카오톡|전화|우편|이메일|홈페이지)$", re.IGNORECASE)
 
@@ -68,9 +68,10 @@ def variants(text: str) -> list[str]:
         candidate = " ".join(candidate.split()).strip(" ,·()[]")
         if candidate and candidate not in found and len(candidate) <= 100:
             found.append(candidate)
+    # 안성시가 아닌 시·군 이름(목록 밖 포함)이 하나라도 있으면 주소를 안성 주소로 바꾸지 않는다(놓치는 쪽으로 안전하게).
+    foreign = any(name != "안성" for name, _ in re.findall(r"([가-힣]{2,4})(시|군)(?=\s|$|\d)", text))
     for road in ROAD.findall(text):
-        # 다른 시군을 적은 원문이면 안성 주소로 바꾸지 않는다.
-        if "안성" in road or not OTHER_CITY.search(text):
+        if "안성" in road or not foreign:
             add(road if "안성" in road else f"경기도 안성시 {road}")
     outside = re.sub(r"\(.*?\)|\[.*?\]|<.*?>", " ", text)
     add(text)
