@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync, rmSync, readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +53,58 @@ test("묶음을 새 릴리스로 펼치고 빠진 웹은 직전 릴리스에서 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar2");
   assert.equal(readFileSync(join(root, "current", "web", "index.html"), "utf8"), "<p>1</p>");
+});
+
+test("웹 전용 키는 웹만 바꾸고 백엔드 커밋·JAR을 유지하며 재시작하지 않는다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  const WEB = "c".repeat(40);
+  assert.equal(receive(root, bundle(work, "base", { REVISION: `${SHA}\n`, "backend.jar": "jar1", "web/index.html": "<p>1</p>" }), SHA).status, 0);
+  assert.equal(readFileSync(join(root, "current", "WEB_REVISION"), "utf8"), `${SHA}\n`);
+  // 재시작을 부르면 실패하도록 해서, 웹 전용 배포가 재시작하지 않는 것을 확인한다.
+  const webOnly = { DEPLOY_WEB_ONLY: "1", DEPLOY_RESTART: "exit 9" };
+  const result = receive(root, bundle(work, "web", { REVISION: `${WEB}\n`, "web/index.html": "<p>2</p>" }), WEB, webOnly);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(root, "current", "web", "index.html"), "utf8"), "<p>2</p>");
+  assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar1");
+  assert.equal(readFileSync(join(root, "current", "REVISION"), "utf8"), `${SHA}\n`);
+  assert.equal(readFileSync(join(root, "current", "WEB_REVISION"), "utf8"), `${WEB}\n`);
+  // 웹 전용 키로는 JAR을 올릴 수 없고, 웹이 빠진 묶음도 받지 않는다.
+  assert.equal(receive(root, bundle(work, "jar", { REVISION: WEB, "backend.jar": "evil", "web/index.html": "x" }), WEB, webOnly).status, 2);
+  assert.equal(receive(root, bundle(work, "empty", { REVISION: WEB }), WEB, webOnly).status, 2);
+  assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar1");
+  // 이후 백엔드 배포는 웹과 그 커밋 기록을 이어받는다.
+  assert.equal(receive(root, bundle(work, "jar2", { REVISION: `${SHA2}\n`, "backend.jar": "jar2" }), SHA2).status, 0);
+  assert.equal(readFileSync(join(root, "current", "web", "index.html"), "utf8"), "<p>2</p>");
+  assert.equal(readFileSync(join(root, "current", "WEB_REVISION"), "utf8"), `${WEB}\n`);
+  assert.equal(readFileSync(join(root, "current", "REVISION"), "utf8"), `${SHA2}\n`);
+  // 웹 전용 배포가 보관 개수보다 많이 쌓여도, 지금 도는 백엔드가 시작한 릴리스는 지우지 않는다.
+  const running = readFileSync(join(root, ".backend-release"), "utf8").trim();
+  for (let i = 0; i < 7; i++) {
+    const sha = String(i).repeat(40);
+    assert.equal(receive(root, bundle(work, `web${i}`, { REVISION: sha, "web/index.html": `<p>${i}</p>` }), sha,
+      { ...webOnly, DEPLOY_KEEP: "2" }).status, 0);
+  }
+  assert.ok(existsSync(running), "백엔드 시작 릴리스가 남아야 한다");
+  assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar2");
+});
+
+test("기록 전 설치에서는 직전 릴리스를 백엔드 릴리스로 기록하고 보관 개수 정리는 계속한다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  assert.equal(receive(root, bundle(work, "base", { REVISION: SHA, "backend.jar": "jar1", "web/index.html": "<p>0</p>" }), SHA).status, 0);
+  // 이 기능 이전에 배포된 설치처럼 기록을 지운다.
+  rmSync(join(root, ".backend-release"));
+  const first = readlinkSync(join(root, "current"));
+  for (let i = 0; i < 4; i++) {
+    const sha = String(i + 1).repeat(40);
+    assert.equal(receive(root, bundle(work, `w${i}`, { REVISION: sha, "web/index.html": `<p>${i}</p>` }), sha,
+      { DEPLOY_WEB_ONLY: "1", DEPLOY_RESTART: "exit 9", DEPLOY_KEEP: "1" }).status, 0);
+  }
+  assert.ok(existsSync(first), "도는 백엔드가 시작한 릴리스는 남는다");
+  assert.equal(readFileSync(join(root, ".backend-release"), "utf8").trim(), first);
+  // 웹 릴리스는 보관 개수(현재·직전) + 백엔드 릴리스만 남고 나머지는 지운다.
+  assert.ok(readdirSync(join(root, "releases")).filter((n) => /^[0-9a-f]{40}-/.test(n)).length <= 3);
 });
 
 test("첫 배포가 실패하면 current를 남기지 않고, 임시 폴더를 못 만들어도 잠금을 남기지 않는다", () => {
@@ -110,6 +162,12 @@ test("배포 키는 제한 항목으로만 등록하고 같은 키의 제한 없
   assert.equal(readFileSync(file, "utf8"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST someone\n");
   writeFileSync(join(home, "rsa.pub"), "ssh-rsa AAAAB3Nza someone\n");
   assert.equal(run("--check", join(home, "rsa.pub")).status, 2);
+  // 웹 전용 키는 강제 명령에 DEPLOY_WEB_ONLY=1을 넣어 등록한다.
+  writeFileSync(file, "");
+  writeFileSync(join(home, "web.pub"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIWEB myai-web-deploy\n");
+  assert.equal(run("--web-only", "/srv/deploy", join(home, "web.pub")).status, 0);
+  assert.equal(readFileSync(file, "utf8"),
+    'restrict,command="DEPLOY_ROOT=/srv/deploy DEPLOY_WEB_ONLY=1 /srv/deploy/bin/receive.sh" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIWEB myai-web-deploy\n');
 });
 
 test("잘못된 커밋 값·REVISION 불일치·허용 밖 경로·링크·진행 중 배포를 거부한다", () => {
@@ -204,4 +262,10 @@ test("배포 작업은 develop 푸시에서 check 뒤에만 돌고 주소·키�
   const addresses = (text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b(?!\/)/g) || []).filter((ip) => ip !== "127.0.0.1");
   assert.deepEqual(addresses, []);
   assert.match(ci, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+  // 웹은 WEB_DEPLOY_OWNER가 develop일 때만 만들고(기본은 프런트 api 브랜치가 담당), 화면 모드는 api다.
+  assert.match(job, /FRONTEND_DATA_MODE: api/);
+  assert.match(job, /env\.WEB_DEPLOY_OWNER == 'develop' && hashFiles\('frontend\/pubspec\.yaml'\)/);
+  assert.match(job, /secrets\.KAKAO_MAP_JS_KEY/);
+  // 다른 배포의 잠금(종료 3)이면 최신 커밋을 다시 보고 재시도한다.
+  assert.match(job, /\[ "\$status" -ne 3 \] && exit "\$status"/);
 });
