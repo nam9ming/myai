@@ -51,6 +51,11 @@ def compact(text: str) -> str:
 
 ROOM = re.compile(r"\s*((지하\s*)?\d+\s*층|\d+\s*(호|강의실|회의실))(?![가-힣]).*$|\s+(다목적실|다목적홀|대회의실|회의실|소회의실|강의실|대강당|강당|"
                   r"소공연장|대공연장|세미나실|교육실|실습실|로비|입구|주차장|일원|일대)(\s|\(|$).*$")
+# 다른 시군 이름(안성과 맞닿거나 경기도). 원문이 다른 시군을 가리키면 안성 좌표를 붙이지 않는다.
+OTHER_CITY = re.compile(r"(수원|성남|의정부|안양|부천|광명|평택|동두천|안산|고양|과천|구리|남양주|오산|시흥|군포|의왕|하남|용인|파주|이천|김포|화성|"
+                        r"광주|양주|포천|여주|천안|아산|청주|세종|서울)시|(연천|가평|양평|진천|음성)군")
+# 위치 관계어가 있으면(시청 맞은편 등) 줄인 문구로 그 시설 좌표를 대신 쓰지 않는다.
+RELATION = re.compile(r"맞은편|건너편|옆|인근|주변|근처|부근|앞|뒤|사이|일대")
 ROAD = re.compile(r"(?:(?:경기도?\s*)?안성시\s*)?(?:[가-힣]{1,4}(?:읍|면|동)\s*)?[가-힣0-9]+(?:로|길)\s*\d+(?:-\d+)?")
 
 
@@ -58,14 +63,20 @@ def variants(text: str) -> list[str]:
     """조회할 문구를 정확한 것부터 고른다: 글 속 도로명 주소 → 원문 → 층·호실·방 이름을 뗀 문구 → 괄호 안 → 괄호 밖 →
     쉼표·가운뎃점 앞 → 첫 낱말(4자 이상)."""
     found = []
+    relational = RELATION.search(text) is not None
     def add(candidate):
         candidate = " ".join(candidate.split()).strip(" ,·()[]")
         if candidate and candidate not in found and len(candidate) <= 100:
             found.append(candidate)
     for road in ROAD.findall(text):
-        add(road if "안성" in road else f"경기도 안성시 {road}")
+        # 다른 시군을 적은 원문이면 안성 주소로 바꾸지 않는다.
+        if "안성" in road or not OTHER_CITY.search(text):
+            add(road if "안성" in road else f"경기도 안성시 {road}")
     outside = re.sub(r"\(.*?\)|\[.*?\]|<.*?>", " ", text)
-    for candidate in (text, ROOM.sub("", text), *re.findall(r"\((.*?)\)", text), outside, ROOM.sub("", outside),
+    add(text)
+    if relational:
+        return found
+    for candidate in (ROOM.sub("", text), *re.findall(r"\((.*?)\)", text), outside, ROOM.sub("", outside),
                       re.split(r"[,·/]", text)[0], re.sub(r"\s*(일원|일대|등|외\s*\d+\s*곳)$", "", text)):
         add(candidate)
     first = outside.split()[0] if outside.split() else ""
@@ -85,6 +96,9 @@ def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> di
     entry = {"location_text": text, "status": "unmatched", "latitude": None, "longitude": None, "region_code": None,
              "region_name": None, "matched_name": None, "matched_address": None, "query_kind": None, "geocoded_at": now()}
     if GENERIC.match(" ".join(text.split())):
+        return entry
+    if OTHER_CITY.search(text) and "안성" not in text:
+        entry["status"] = "outside"
         return entry
     outside = False
     try:
@@ -143,8 +157,12 @@ def address_match(query: str, doc: dict) -> bool:
     if pairs:
         # 도로명과 건물번호는 같은 도로명 주소 안에서 한 쌍으로 맞아야 한다(중앙로 21 ≠ 중앙로 31·지번 21).
         address = road.get("address_name") if isinstance(road.get("address_name"), str) else ""
-        return all(re.search(rf"{re.escape(r)}\s*{re.escape(n)}(?![\d-])", address) for r, n in pairs)
+        return all(re.search(rf"(?<![가-힣0-9]){re.escape(r)}\s*{re.escape(n)}(?![\d-])", address) for r, n in pairs)
     text = doc.get("address_name") if isinstance(doc.get("address_name"), str) else ""
+    # 지번은 리·동 이름과 번지를 함께 맞춘다(같은 번지의 다른 리를 쓰지 않게).
+    places = re.findall(r"[가-힣0-9]+(?:리|동)(?=\s*\d)", bare)
+    if any(not re.search(rf"(?<![가-힣0-9]){re.escape(p)}(?![가-힣])", text) for p in places):
+        return False
     return all(re.search(rf"(?<![\d-]){re.escape(n)}(?![\d-])", text) for n in numbers[:2])
 
 

@@ -66,6 +66,12 @@ class GeocodeTest(unittest.TestCase):
         pair = fake({("address.json", "경기도 안성시 중앙로 21"): {"documents": [{"address_name": "경기 안성시 현수동 21", "x": "127.2632", "y": "37.0049",
                                                                        "road_address": {"address_name": "경기 안성시 중앙로 31"}}]}})
         self.assertEqual(geocode("경기도 안성시 중앙로 21", pair, NOW)["status"], "unmatched")  # 지번 21이어도 도로명 번호가 31이면 쓰지 않는다
+        hall = fake({("keyword.json", "안성시청"): {"documents": [{"place_name": "안성시청", "address_name": "경기 안성시 봉산동 1", "x": "127.2797", "y": "37.0080"}]},
+                     ("address.json", "경기도 안성시 중앙로 21"): {"documents": [{"address_name": "경기 안성시 봉산동 21", "x": "127.2797", "y": "37.0080",
+                                                                          "road_address": {"address_name": "경기 안성시 새중앙로 21"}}]}})
+        self.assertEqual(geocode("평택시 중앙로 21", hall, NOW)["status"], "outside")  # 다른 시군 주소를 안성 주소로 바꾸지 않는다
+        self.assertEqual(geocode("안성시청 맞은편 야외광장", hall, NOW)["status"], "unmatched")  # 위치 관계어가 있으면 시설 좌표로 대신하지 않는다
+        self.assertEqual(geocode("경기도 안성시 중앙로 21", hall, NOW)["status"], "unmatched")  # '새중앙로'는 '중앙로'가 아니다
         # 다른 규칙으로 만든 이전 결과는 다시 쓰지 않는다.
         self.assertEqual(build([{"locations": {"knowledge": "known", "value": "온라인"}}], pair,
                                {"provider": "kakao-local", "entries": [{"location_text": "온라인", "status": "matched"}]}, NOW)["entries"][0]["status"], "unmatched")

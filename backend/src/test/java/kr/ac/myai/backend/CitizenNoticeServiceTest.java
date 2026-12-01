@@ -169,7 +169,11 @@ class CitizenNoticeServiceTest {
         revision(town).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "공도읍 제외 안성시 전역")
                 .putArray("evidence_ids").add("body-quote");
         revision(town).putObject("locations").put("knowledge", "not_stated").put("reason", "장소 없음").putNull("value").putArray("evidence_ids");
-        records.put(CURRENT, published(CURRENT, "synthetic", payload, town));
+        var partial = otherNotice(payload, "30000000-0000-4000-8000-000000000030", "30000000-0000-4000-8000-000000000031", "일부 지역 공지");
+        revision(partial).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "안성시 관내 일부 지역")
+                .putArray("evidence_ids").add("body-quote");
+        revision(partial).putObject("locations").put("knowledge", "not_stated").put("reason", "장소 없음").putNull("value").putArray("evidence_ids");
+        records.put(CURRENT, published(CURRENT, "synthetic", payload, town, partial));
         when(geocodes.find(any())).thenReturn(Map.of(
                 geocode("가상시민센터", "matched", "공도읍").locationSha256(), geocode("가상시민센터", "matched", "공도읍"),
                 geocode("가상도서관", "ambiguous", null).locationSha256(), geocode("가상도서관", "ambiguous", null)));
@@ -194,6 +198,8 @@ class CitizenNoticeServiceTest {
         assertThat(unknown.path("scope").asText()).isEqualTo("unknown");
         assertThat(unknown.path("districts")).isEmpty();
         assertThat(unknown.path("places")).isEmpty();
+        // '관내 일부'처럼 부분 범위는 전체가 아니다.
+        assertThat(byEvent.get("30000000-0000-4000-8000-000000000030").path("scope").asText()).isEqualTo("unknown");
         // 좌표 저장소가 없으면(가져오기 전) 좌표 없이 지역 원문만으로 판단한다.
         assertThat(service.places(null).path("data").path("geocoding").isNull()).isTrue();
     }
