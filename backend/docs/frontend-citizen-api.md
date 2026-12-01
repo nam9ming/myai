@@ -93,7 +93,7 @@ curl --get 'http://localhost:8080/api/v1/citizen/notices/<event_id>' --data-urle
 - 신청 자격이 맞는지
 - 취소됐는지
 
-특히 `cost`가 `null`이면 "무료"가 아니라 "비용 안내 없음"이다. 신청 마감은 행사 종료나 취소가 아니다.
+특히 `cost`의 value가 `null`이어도 무료가 아니다. `knowledge`가 `not_stated`일 때만 "비용 안내 없음"으로 표시하고, `ambiguous`·`not_applicable`은 위 표의 규칙을 따른다. 신청 마감은 행사 종료나 취소가 아니다.
 
 ### 근거(evidence)와 출처(sources)
 
