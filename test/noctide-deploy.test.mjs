@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync } from "node:fs";
+import { basename } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -33,7 +34,7 @@ function receive(root, file, sha, env = {}) {
 }
 
 test("배포 스크립트는 셸 문법이 맞다", () => {
-  for (const name of ["receive.sh", "run-backend.sh", "setup.sh"]) {
+  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh"]) {
     const result = spawnSync("bash", ["-n", `${dir}/${name}`], { encoding: "utf8" });
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
@@ -45,7 +46,7 @@ test("묶음을 새 릴리스로 펼치고 빠진 웹은 직전 릴리스에서 
   const first = bundle(work, "first", { REVISION: `${SHA}\n`, "backend.jar": "jar1", "web/index.html": "<p>1</p>" });
   let result = receive(root, first, SHA);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readlinkSync(join(root, "current")), join(root, "releases", SHA));
+  assert.match(basename(readlinkSync(join(root, "current"))), new RegExp(`^${SHA}-\\d{14}-\\d+$`));
   const second = bundle(work, "second", { REVISION: `${SHA2}\n`, "backend.jar": "jar2" });
   result = receive(root, second, SHA2);
   assert.equal(result.status, 0, result.stderr);
@@ -53,15 +54,40 @@ test("묶음을 새 릴리스로 펼치고 빠진 웹은 직전 릴리스에서 
   assert.equal(readFileSync(join(root, "current", "web", "index.html"), "utf8"), "<p>1</p>");
 });
 
-test("헬스체크가 실패하면 직전 릴리스로 되돌린다", () => {
+test("헬스체크·재시작이 실패하면 직전 릴리스로 되돌리고 같은 커밋 재배포도 직전을 지우지 않는다", () => {
   const work = mkdtempSync(join(tmpdir(), "noctide-"));
   const root = join(work, "root");
   assert.equal(receive(root, bundle(work, "ok", { REVISION: SHA, "backend.jar": "good" }), SHA).status, 0);
-  const result = receive(root, bundle(work, "bad", { REVISION: SHA2, "backend.jar": "bad" }), SHA2,
-    { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" });
-  assert.equal(result.status, 4);
-  assert.equal(readlinkSync(join(root, "current")), join(root, "releases", SHA));
-  assert.ok(!existsSync(join(root, ".lock")));
+  const good = readlinkSync(join(root, "current"));
+  const failures = [
+    ["bad-health", SHA2, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }],
+    ["bad-restart", SHA2, { DEPLOY_RESTART: "false" }],
+    ["same-sha", SHA, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }],
+  ];
+  for (const [name, sha, env] of failures) {
+    const result = receive(root, bundle(work, name, { REVISION: sha, "backend.jar": "bad" }), sha, env);
+    assert.equal(result.status, 4, `${name}: ${result.stderr}`);
+    assert.equal(readlinkSync(join(root, "current")), good, name);
+    assert.equal(readFileSync(join(good, "backend.jar"), "utf8"), "good", name);
+    assert.ok(!existsSync(join(root, ".lock")), name);
+  }
+});
+
+test("배포 키는 제한 항목으로만 등록하고 같은 키의 제한 없는 항목이 있으면 멈춘다", () => {
+  const home = mkdtempSync(join(tmpdir(), "noctide-home-"));
+  const pub = join(home, "deploy.pub");
+  writeFileSync(pub, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST myai-ci-deploy\n");
+  const run = (...args) => spawnSync("bash", [`${dir}/authorize-key.sh`, ...args], { encoding: "utf8", env: { ...process.env, HOME: home } });
+  const file = join(home, ".ssh", "authorized_keys");
+  assert.equal(run("/srv/deploy", pub).status, 0);
+  assert.equal(run("/srv/deploy", pub).status, 0);
+  assert.equal(readFileSync(file, "utf8"),
+    'restrict,command="/srv/deploy/bin/receive.sh" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST myai-ci-deploy\n');
+  writeFileSync(file, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST someone\n");
+  assert.equal(run("/srv/deploy", pub).status, 3);
+  assert.equal(readFileSync(file, "utf8"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST someone\n");
+  writeFileSync(join(home, "rsa.pub"), "ssh-rsa AAAAB3Nza someone\n");
+  assert.equal(run("--check", join(home, "rsa.pub")).status, 2);
 });
 
 test("잘못된 커밋 값·REVISION 불일치·허용 밖 경로·링크·진행 중 배포를 거부한다", () => {

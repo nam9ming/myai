@@ -1,0 +1,24 @@
+#!/bin/bash
+# CI 배포 키를 receive.sh만 실행하는 제한 항목으로 authorized_keys에 등록한다.
+#   사용: authorize-key.sh <배포 폴더> <공개키 파일>   |   authorize-key.sh --check <공개키 파일>
+# 같은 공개키가 다른 옵션(제한 없음 등)으로 이미 있으면 덮어쓰지 않고 멈춘다. 사람이 확인해 정리한다.
+set -euo pipefail
+umask 077
+
+if [[ ${1:-} == --check ]]; then pubkey=${2:?공개키 파일이 필요합니다.}; root=; else root=${1:?배포 폴더가 필요합니다.}; pubkey=${2:?공개키 파일이 필요합니다.}; fi
+key=$(tr -d '\n' < "$pubkey")
+[[ $key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ .*)?$ ]] || { echo "ed25519 공개키가 아닙니다." >&2; exit 2; }
+[[ -z $root ]] && exit 0
+
+file="$HOME/.ssh/authorized_keys"
+mkdir -p "$HOME/.ssh"; touch "$file"; chmod 600 "$file"
+expected="restrict,command=\"$root/bin/receive.sh\" $key"
+material="ssh-ed25519 $(cut -d' ' -f2 <<<"$key")"
+if grep -qF "$material" "$file"; then
+  if grep -F "$material" "$file" | grep -qvxF "$expected"; then
+    echo "같은 공개키가 다른 옵션으로 이미 등록돼 있습니다. $file 을 확인해 정리한 뒤 다시 실행하세요." >&2
+    exit 3
+  fi
+  exit 0
+fi
+printf '%s\n' "$expected" >> "$file"

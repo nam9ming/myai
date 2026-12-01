@@ -11,11 +11,9 @@ export PATH=/opt/homebrew/bin:$PATH
 ROOT=${DEPLOY_ROOT:-$HOME/myai-deploy}
 HERE=$(cd "$(dirname "$0")" && pwd)
 PUBKEY=${1:?CI 배포용 SSH 공개키 파일 경로를 인자로 주세요.}
+"$HERE/authorize-key.sh" --check "$PUBKEY"   # 잘못된 키면 아무것도 설치하기 전에 멈춘다.
 JAVA=/opt/homebrew/opt/openjdk@21/bin/java
 LABEL=dev.noctide.myai-backend
-
-key=$(tr -d '\n' < "$PUBKEY")
-[[ $key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ .*)?$ ]] || { echo "ed25519 공개키가 아닙니다." >&2; exit 2; }
 
 [[ -x $JAVA ]] || brew install openjdk@21
 mkdir -p "$ROOT"/{bin,shared,releases,logs,certs}
@@ -63,9 +61,6 @@ sed "s#__ROOT__#$ROOT#g" "$HERE/$LABEL.plist" > "$HOME/Library/LaunchAgents/$LAB
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist"
 
-mkdir -p "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"
-if ! grep -qF "${key%% *} $(cut -d' ' -f2 <<<"$key")" "$HOME/.ssh/authorized_keys"; then
-  printf 'restrict,command="%s/bin/receive.sh" %s\n' "$ROOT" "$key" >> "$HOME/.ssh/authorized_keys"
-fi
+"$HERE/authorize-key.sh" "$ROOT" "$PUBKEY"
 
 echo "준비 완료: $ROOT (MySQL 127.0.0.1:3307, 백엔드 127.0.0.1:8080, Caddy 블록 $ROOT/shared/Caddyfile.noctide)"

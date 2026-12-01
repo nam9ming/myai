@@ -62,27 +62,29 @@ done
 [[ -f $staging/backend.jar ]] || fail "backend.jar가 묶음에도 직전 릴리스에도 없습니다."
 chmod -R go-rwx "$staging"   # 웹 파일은 root로 도는 Caddy가 읽으므로 다른 사용자에게 열 필요가 없다.
 
-release="$ROOT/releases/$sha"
-rm -rf "$release"
+# 같은 커밋을 다시 올려도 직전 릴리스를 덮어쓰지 않도록 배포마다 다른 폴더를 쓴다.
+release="$ROOT/releases/$sha-$(date +%Y%m%d%H%M%S)-$$"
 mv "$staging" "$release"
 ln -sfn "$release" "$ROOT/current"
-restart
 
-for ((second = 0; second < HEALTH_SECONDS; second++)); do
-  if healthy; then
-    # 현재·직전을 빼고 오래된 릴리스부터 지운다.
-    ls -1t "$ROOT/releases" | grep -E '^[0-9a-f]{40}$' | tail -n +$((KEEP + 1)) | while read -r old; do
-      [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" ]] || rm -rf "${ROOT:?}/releases/$old"
-    done
-    echo "배포 완료: $sha"
-    exit 0
-  fi
-  sleep 1
-done
+if restart; then
+  for ((second = 0; second < HEALTH_SECONDS; second++)); do
+    if healthy; then
+      # 현재·직전을 빼고 오래된 릴리스부터 지운다.
+      ls -1t "$ROOT/releases" | grep -E '^[0-9a-f]{40}-' | tail -n +$((KEEP + 1)) | while read -r old; do
+        [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" ]] || rm -rf "${ROOT:?}/releases/$old"
+      done
+      echo "배포 완료: $sha"
+      exit 0
+    fi
+    sleep 1
+  done
+fi
 
+# 재시작 실패나 헬스체크 실패 모두 직전 릴리스로 되돌린다.
 if [[ -n $previous && -d $previous ]]; then
   ln -sfn "$previous" "$ROOT/current"
-  restart
-  fail "헬스체크 실패로 직전 릴리스로 되돌렸습니다." 4
+  restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
+  fail "새 릴리스가 뜨지 않아 직전 릴리스로 되돌렸습니다." 4
 fi
-fail "헬스체크 실패, 되돌릴 릴리스가 없습니다." 4
+fail "새 릴리스가 뜨지 않았고 되돌릴 릴리스가 없습니다." 4

@@ -26,9 +26,9 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 3. `deploy`는 `noctide` 환경의 비밀값으로 맥미니에 SSH 접속한다. 묶음을 표준 입력으로 보내고 커밋 SHA를 인자로 준다.
 4. 맥미니의 배포 키는 `restrict,command=".../bin/receive.sh"`로 묶여 있어 이 스크립트만 실행한다. `receive.sh`가 하는 일은 다음과 같다.
    - 묶음의 크기, 경로, 파일 종류, REVISION을 검사한다.
-   - `releases/<SHA>`에 펼친다. 빠진 `backend.jar`나 `web/`은 직전 릴리스에서 가져온다.
+   - `releases/<SHA>-<시각>-<프로세스 번호>`에 펼친다. 같은 커밋을 다시 올려도 직전 릴리스를 덮어쓰지 않는다. 빠진 `backend.jar`나 `web/`은 직전 릴리스에서 가져온다.
    - `current` 링크를 바꾸고 백엔드를 다시 띄운다.
-   - `/health`가 120초 안에 응답하지 않으면 직전 릴리스로 되돌린다.
+   - 재시작이 실패하거나 `/health`가 120초 안에 응답하지 않으면 직전 릴리스로 되돌린다.
    - 릴리스는 최근 5개를 남긴다.
 
 PR과 외부 포크는 `deploy`를 실행하지 않고 `noctide` 비밀값도 받지 못한다. 비밀값이 아직 없으면 `deploy`는 경고만 남기고 보내지 않는다.
@@ -49,10 +49,12 @@ PR과 외부 포크는 `deploy`를 실행하지 않고 `noctide` 비밀값도 �
 - MySQL 8.4.13 컨테이너 `myai-mysql`(127.0.0.1:3307, 볼륨 `myai-mysql-data`)을 띄운다.
 - 자체 서명 원본 인증서(`certs/origin.*`, noctide.dev와 `*.noctide.dev`)를 만든다.
 - launchd 서비스를 설치한다.
-- 배포 키를 강제 명령으로 등록한다.
+- `authorize-key.sh`로 배포 키를 강제 명령으로 등록한다. 같은 공개키가 다른 옵션으로 이미 있으면 덮어쓰지 않고 중단한다.
 - `shared/Caddyfile.noctide`를 만든다.
 
 다시 실행해도 이미 만든 비밀값, DB, 인증서는 그대로 둔다. root 권한이 필요한 Caddy 적용은 아래처럼 직접 한다.
+
+맥미니와 noctide.dev의 기존 사이트(presentation, mon, comfy)는 연구실 서비스가 아니라 맥미니 소유자의 개인 서비스다. presentation 블록은 소유자 요청(2026-12-02)으로 내린다. mon·comfy가 가리키던 인증서 파일은 이미 지워져 있다. 그대로 두면 Caddy를 다시 적용할 때 두 사이트가 함께 내려가므로 새 인증서로 경로만 바꾼다.
 
 ```bash
 sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)
@@ -68,7 +70,7 @@ sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
 - 직전 릴리스로 되돌리려면 맥미니에서 아래를 실행한다.
 
   ```bash
-  ln -sfn ~/myai-deploy/releases/<SHA> ~/myai-deploy/current
+  ln -sfn ~/myai-deploy/releases/<되돌릴 릴리스 폴더> ~/myai-deploy/current
   launchctl kickstart -k gui/$(id -u)/dev.noctide.myai-backend
   ```
 
