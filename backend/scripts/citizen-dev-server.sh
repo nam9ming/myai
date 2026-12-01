@@ -26,7 +26,12 @@ WORK=$(mktemp -d)
 container=""
 server=""
 cleanup() {
-  [ -n "$server" ] && kill "$server" 2>/dev/null || true
+  if [ -n "$server" ]; then
+    # 서버가 정상 종료를 마칠 때까지(최대 15초) 기다린 뒤 DB를 멈춘다. 남으면 강제로 끝낸다.
+    kill "$server" 2>/dev/null || true
+    for _ in $(seq 15); do kill -0 "$server" 2>/dev/null || break; sleep 1; done
+    kill -9 "$server" 2>/dev/null || true
+  fi
   [ -n "$container" ] && docker stop "$container" >/dev/null || true
   rm -rf "$WORK"
 }

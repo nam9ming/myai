@@ -71,3 +71,11 @@ test("준비 확인은 요청마다 시간 제한을 두고 경과 시간으로 
   assert.match(text, /deadline=\$\(\(SECONDS \+ 90\)\)/);
   assert.match(text, /while \[ "\$SECONDS" -lt "\$deadline" \]; do/);
 });
+
+test("정리할 때 서버 종료를 기다린 뒤 DB를 멈춘다", () => {
+  const text = readFileSync(script, "utf8");
+  const cleanup = text.slice(text.indexOf("cleanup() {"), text.indexOf("\n}\n", text.indexOf("cleanup() {")));
+  const waitIndex = cleanup.indexOf('kill -0 "$server"');
+  assert.ok(waitIndex > 0 && waitIndex < cleanup.indexOf("docker stop"));
+  assert.match(cleanup, /kill -9 "\$server"/);
+});
