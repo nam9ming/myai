@@ -55,6 +55,8 @@ class CitizenNoticeApiTest {
         empty = new PublicSnapshotRepository.Published(row, "citizen-snapshot-v1", Instant.parse("2026-11-01T00:00:00Z"), ID);
         when(repository.head("citizen:current")).thenReturn(Optional.of(ID));
         when(repository.citizenPublished(ID)).thenReturn(Optional.of(empty));
+        when(repository.citizenAudits(ID, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(0, java.util.List.of(
+                new PublicSnapshotRepository.CitizenHistoric(ID, null, Instant.parse("2026-11-01T00:00:01Z"), "publish", 0, null))));
         var shared = new PublicationContent(new ReviewedImportReader(), mapper);
         var service = new CitizenNoticeService(repository, new CitizenPublicationContent(shared, mapper), shared, mapper);
         mvc = MockMvcBuilders.standaloneSetup(new CitizenNoticeController(service)).setControllerAdvice(new ApiExceptionHandler())
@@ -73,6 +75,20 @@ class CitizenNoticeApiTest {
             assertThat(body.path("data").has("points")).isFalse();
             assertThat(Instant.parse(body.path("generated_at").asText())).isAfter(empty.createdAt());
         }
+    }
+
+    @Test
+    void placesAndChangesAreLiteralPathsWithClosedQueries() throws Exception {
+        mvc.perform(get(BASE + "/places")).andExpect(status().isOk()).andExpect(jsonPath("$.schema_version").value("citizen-api-v1"))
+                .andExpect(jsonPath("$.data.notices").isEmpty()).andExpect(jsonPath("$.data.unresolved_count").value(0));
+        mvc.perform(get(BASE + "/places?snapshot_id=" + ID)).andExpect(status().isOk());
+        mvc.perform(get(BASE + "/changes?limit=5")).andExpect(status().isOk()).andExpect(jsonPath("$.data.changes").isEmpty())
+                .andExpect(jsonPath("$.data.window.publications").value(1));
+        for (String bad : new String[] {"/changes?limit=0", "/changes?limit=abc", "/changes?limit=1&limit=2", "/changes?limit=101",
+                "/changes?q=x", "/places?category=education", "/places?snapshot_id=" + ID.toUpperCase()}) {
+            mvc.perform(get(BASE + bad)).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+        }
+        mvc.perform(get(BASE + "/changes?snapshot_id=" + OTHER)).andExpect(status().isNotFound());
     }
 
     @Test

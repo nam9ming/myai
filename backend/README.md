@@ -176,6 +176,22 @@ V4의 부모 운영 두 열은 `source_review_no=0`/`source_review_sha256=null`�
 
 `source-root`는 신규 verified에만 필수다. 같은 ID·입력 바이트의 재실행은 후속 이력·원문 부재에도 최초 결과를 재사용하며 `expected_review_no`를 자동 보충하지 않는다. 권한만 변경하는 요청·실패 확인은 원문 파일 없이 기록할 수 있다. 새 제한은 과거 공개본을 자동 철회하지 않는다. SELECT 전용 preview는 V4 적용 후 `--spring.flyway.enabled=false`로 실행할 수 있으며 source-review 쓰기는 일반 쓰기 계정이 필요하다.
 
+## 장소 좌표 가져오기
+
+시민 공지의 장소 원문을 좌표·행정동으로 바꾼 결과(`citizen-geocode-v1`, 파생 자료)를 `citizen_location_geocodes`에 넣는다. 공개본·revision은 바꾸지 않는다. 한 번 실행이 표 전체를 한 트랜잭션으로 교체하고, 같은 파일을 다시 넣으면 바꾸지 않고 기존 결과를 돌려준다.
+
+```bash
+# 1) 공개 목록에서 장소를 모아 카카오 로컬 API로 좌표를 구한다(키는 환경변수로만 넘긴다).
+curl -s http://127.0.0.1:8080/api/v1/citizen/notices > /tmp/notices.json
+KAKAO_REST_API_KEY=... python3.13 -B -m processing.geocode --notices /tmp/notices.json --output data/private/geocodes.json \
+  [--previous data/private/geocodes-old.json]
+# 2) 좌표 표를 교체한다.
+java -jar backend/build/libs/myai-backend-0.1.0.jar --spring.profiles.active=local-geocode-import \
+  --myai.geocode.file=data/private/geocodes.json --myai.geocode.actor=geocode-operator
+```
+
+stdout은 결과 JSON 한 건이다(성공0, 입력 오류2, DB 미준비4, 내부 오류1). 안성시를 감싸는 범위 밖 좌표, 안성시(41550)가 아닌 행정동 코드, `matched`가 아닌데 좌표가 있는 항목, 같은 장소 문자열 중복은 거부한다. 조회 결과는 `GET /api/v1/citizen/notices/places`가 공지별로 돌려준다.
+
 ## 검증·빌드
 
 승인·미리보기·공개·복구 명령은 [검토 승인·공개 안내](docs/review-publication.md)를 따른다. 공개 조회는 snapshot에 고정된 지점·사건을 사용하며 최신 작업 행을 섞지 않는다. 교체된 공개본은409와 현행 ID를 반환하고, 복구하면 이전본을 다시 조회할 수 있다.

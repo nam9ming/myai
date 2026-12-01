@@ -6,6 +6,7 @@ import kr.ac.myai.backend.config.LocalExportStartupGuard;
 import kr.ac.myai.backend.config.LocalExtractionStartupGuard;
 import kr.ac.myai.backend.config.LocalImportStartupGuard;
 import kr.ac.myai.backend.config.LocalSourceReviewStartupGuard;
+import kr.ac.myai.backend.config.LocalGeocodeImportStartupGuard;
 import kr.ac.myai.backend.config.LocalReviewReportStartupGuard;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -40,6 +41,9 @@ public class MyaiBackendApplication {
         catch (LocalReviewReportStartupGuard.ModeException ex) {
             fail("REPORT_VALIDATION_ERROR", ex.getMessage(), ex.field(), false, 2); return;
         }
+        catch (LocalGeocodeImportStartupGuard.ModeException ex) {
+            fail("GEOCODE_VALIDATION_ERROR", ex.getMessage(), ex.field(), false, 2); return;
+        }
         catch (LocalSourceReviewStartupGuard.ModeException ex) {
             fail("SOURCE_REVIEW_VALIDATION_ERROR", ex.getMessage(), ex.field(), false, 2); return;
         }
@@ -53,11 +57,12 @@ public class MyaiBackendApplication {
             fail("EXTRACTION_VALIDATION_ERROR", ex.getMessage(), ex.field(), false, 2); return;
         }
         catch (RuntimeException ex) {
-            if (environment.get() == null || !environment.get().matchesProfiles("local-import", "local-extraction", "local-source-review", "local-review-report", "local-api")) throw ex;
+            if (environment.get() == null || !environment.get().matchesProfiles("local-import", "local-extraction", "local-source-review", "local-review-report", "local-api", "local-geocode-import")) throw ex;
             boolean importing = environment.get().matchesProfiles("local-import");
             boolean sourceReview = environment.get().matchesProfiles("local-source-review");
             boolean report = environment.get().matchesProfiles("local-review-report");
             boolean local = environment.get().matchesProfiles("local-api");
+            boolean geocode = environment.get().matchesProfiles("local-geocode-import");
             boolean database = false, retryable = false;
             for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
                 if (cause instanceof SQLException sql) {
@@ -66,16 +71,17 @@ public class MyaiBackendApplication {
                     retryable |= connection;
                 }
             }
-            String prefix = local ? "LOCAL_API_" : report ? "REPORT_" : sourceReview ? "SOURCE_REVIEW_" : importing ? "IMPORT_" : "EXTRACTION_";
+            String prefix = local ? "LOCAL_API_" : geocode ? "GEOCODE_" : report ? "REPORT_" : sourceReview ? "SOURCE_REVIEW_" : importing ? "IMPORT_" : "EXTRACTION_";
             fail(prefix + (database ? "DATABASE_UNAVAILABLE" : "INTERNAL_ERROR"),
                     local ? "로컬 관리 API를 시작하지 못했습니다. DB·실행 설정을 확인해 주세요."
+                            : geocode ? "좌표 가져오기 명령을 시작하지 못했습니다. DB·실행 설정을 확인해 주세요."
                             : report ? "검토 보고서를 시작하지 못했습니다. DB·실행 설정을 확인해 주세요."
                             : sourceReview ? "원문 검토 명령을 시작하지 못했습니다. DB·실행 설정을 확인해 주세요."
                             : importing ? "import 명령을 시작하지 못했습니다. DB·실행 설정을 확인해 주세요."
                             : "AI 실행 기록 명령을 시작하지 못했습니다. DB·실행 설정을 확인해 주세요.", null, retryable, database ? 4 : 1);
             return;
         }
-        if (context.getEnvironment().matchesProfiles("local-import", "local-publication", "local-export", "local-extraction", "local-source-review", "local-review-report")) {
+        if (context.getEnvironment().matchesProfiles("local-import", "local-publication", "local-export", "local-extraction", "local-source-review", "local-review-report", "local-geocode-import")) {
             System.exit(SpringApplication.exit(context));
         }
     }

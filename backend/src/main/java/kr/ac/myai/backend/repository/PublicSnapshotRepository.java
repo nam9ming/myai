@@ -102,4 +102,22 @@ public class PublicSnapshotRepository {
                 eventId, Math.max(0, start - 1), end, limit + 2);
         return new CitizenHistory(head.get(), start, end, audits);
     }
+
+    /** 선택한 시민 head까지의 공개 감사를 최근 count개 버전만 오래된 순으로 읽는다(변경 피드용). head가 아니면 빈 목록. */
+    public record CitizenAudits(long headVersion, List<CitizenHistoric> audits) { }
+
+    public CitizenAudits citizenAudits(String selectedSnapshot, int count) {
+        var head = jdbc.query("SELECT lock_version FROM publication_heads WHERE channel_key='citizen:current' AND snapshot_id=?",
+                (row, i) -> row.getLong(1), selectedSnapshot).stream().findFirst();
+        if (head.isEmpty()) return new CitizenAudits(-1, List.of());
+        long end = head.get(), start = Math.max(0, end - count + 1);
+        return new CitizenAudits(end, jdbc.query("""
+                SELECT a.after_snapshot_id, NULL, a.happened_at, a.action, a.head_version, a.before_snapshot_id
+                FROM publication_audits a
+                WHERE a.channel_key = 'citizen:current' AND a.head_version BETWEEN ? AND ?
+                ORDER BY a.head_version, a.audit_id
+                LIMIT ?
+                """, (row, i) -> new CitizenHistoric(row.getString(1), null, row.getTimestamp(3).toInstant(), row.getString(4),
+                row.getLong(5), row.getString(6)), start, end, count + 1));
+    }
 }
