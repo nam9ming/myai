@@ -188,8 +188,7 @@ class _FilterDialogState extends State<_FilterDialog> {
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
               key: ValueKey(draft.district),
-              initialValue:
-                  widget.state.districts.contains(draft.district)
+              initialValue: widget.state.districts.contains(draft.district)
                   ? draft.district
                   : citywide,
               decoration: const InputDecoration(labelText: '동네'),
