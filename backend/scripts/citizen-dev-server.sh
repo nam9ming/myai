@@ -16,7 +16,8 @@ fi
 java21 "$JAVA" || { echo "Java 21이 필요합니다(JAVA_HOME 확인)." >&2; exit 1; }
 [ -n "${JAVA_HOME:-}" ] && export JAVA_HOME  # Gradle(bootJar)도 같은 Java 21을 쓴다.
 JAR=backend/build/libs/myai-backend-0.1.0.jar
-[ -f "$JAR" ] || ./backend/gradlew -p backend bootJar
+# 백엔드를 고친 뒤에도 예전 JAR을 쓰지 않게 매번 빌드한다(바뀐 것이 없으면 Gradle이 건너뛴다).
+./backend/gradlew -q -p backend bootJar
 
 WORK=$(mktemp -d)
 container=""
@@ -67,10 +68,14 @@ step local-publication --myai.publication.file="$WORK/publish.json" \
 
 CORS_ALLOWED_ORIGIN="$ORIGIN" "$JAVA" -jar "$JAR" --server.port="$PORT" >"$WORK/server.log" 2>&1 &
 server=$!
+ready=""
 for _ in $(seq 90); do
-  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && break
-  kill -0 "$server" 2>/dev/null || { echo "서버가 시작되지 않았습니다." >&2; tail -20 "$WORK/server.log" >&2; exit 1; }
+  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && { ready=1; break; }
+  kill -0 "$server" 2>/dev/null || break
   sleep 1
 done
+if [ -z "$ready" ]; then
+  echo "서버가 90초 안에 준비되지 않았습니다." >&2; tail -20 "$WORK/server.log" >&2; exit 1
+fi
 echo "시민 API 준비: http://localhost:$PORT/api/v1/citizen/notices (합성 공지 1건, CORS $ORIGIN). Ctrl-C로 종료."
 wait "$server"

@@ -32,3 +32,13 @@ test("스크립트는 일회용 컨테이너만 쓰고 개발 DB를 건드리지
   assert.match(text, /MYSQL_DATABASE=myai_citizen_dev/);
   assert.doesNotMatch(text, /docker compose|MYSQL_DATABASE=myai_dev\b|\/myai_dev\?|-v [^ ]*:\/var\/lib\/mysql/);
 });
+
+test("스크립트는 매번 JAR을 빌드하고 준비되지 않은 서버를 실패로 끝낸다", () => {
+  const text = readFileSync(script, "utf8");
+  assert.match(text, /^\.\/backend\/gradlew -q -p backend bootJar$/m);
+  assert.doesNotMatch(text, /\[ -f "\$JAR" \] \|\|/);
+  // 준비 확인이 끝까지 실패하면 준비 문구 전에 실패 종료한다(정리는 trap).
+  const failure = text.indexOf('if [ -z "$ready" ]; then');
+  assert.ok(failure > 0 && failure < text.indexOf("시민 API 준비"));
+  assert.match(text.slice(failure, text.indexOf("fi", failure)), /exit 1/);
+});
