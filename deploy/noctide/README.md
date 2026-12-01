@@ -74,6 +74,7 @@ sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
   launchctl kickstart -k gui/$(id -u)/dev.noctide.myai-backend
   ```
 
+- macOS에서 손으로 묶음을 만들 때는 `COPYFILE_DISABLE=1 tar -czf …`로 만든다. 그냥 만들면 확장 속성용 `._*` 항목이 들어가 `receive.sh`가 거부한다.
 - 로그는 `~/myai-deploy/logs/backend.log`에 쌓인다. 50MiB를 넘으면 시작할 때 `.1`로 한 세대만 보관한다.
 
 ## 한계

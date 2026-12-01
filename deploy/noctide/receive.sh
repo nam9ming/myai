@@ -10,7 +10,8 @@ umask 077
 
 ROOT=${DEPLOY_ROOT:-$HOME/myai-deploy}
 SERVICE=${DEPLOY_SERVICE:-dev.noctide.myai-backend}
-MAX_BYTES=${DEPLOY_MAX_BYTES:-314572800}   # 300MiB
+MAX_BYTES=${DEPLOY_MAX_BYTES:-314572800}          # 압축 묶음 300MiB
+MAX_UNPACKED=${DEPLOY_MAX_UNPACKED:-1073741824}  # 풀린 뒤 총크기 1GiB
 KEEP=${DEPLOY_KEEP:-5}
 HEALTH_SECONDS=${DEPLOY_HEALTH_SECONDS:-120}
 
@@ -27,8 +28,15 @@ restart() {
   if [[ -n ${DEPLOY_RESTART:-} ]]; then bash -c "$DEPLOY_RESTART"; else launchctl kickstart -k "gui/$(id -u)/$SERVICE"; fi
 }
 
+service_pid() { launchctl print "gui/$(id -u)/$SERVICE" 2>/dev/null | awk '$1 == "pid" {print $3; exit}'; }
+
 healthy() {
   if [[ -n ${DEPLOY_HEALTH:-} ]]; then bash -c "$DEPLOY_HEALTH"; return; fi
+  # 기존 프로세스나 다른 프로그램의 응답을 새 릴리스로 착각하지 않도록, 재시작 뒤 새 PID가 8080을 열었는지 본다.
+  local pid
+  pid=$(service_pid)
+  [[ -n $pid && $pid != "${old_pid:-}" ]] || return 1
+  [[ $(lsof -nP -t -iTCP@127.0.0.1:8080 -sTCP:LISTEN 2>/dev/null | head -1) == "$pid" ]] || return 1
   curl -sf --connect-timeout 1 --max-time 2 http://127.0.0.1:8080/health >/dev/null
 }
 
@@ -44,18 +52,22 @@ head -c $((MAX_BYTES + 1)) > "$staging.tgz"
 size=$(wc -c < "$staging.tgz")
 (( size > 0 && size <= MAX_BYTES )) || fail "묶음 크기가 0이거나 한도를 넘었습니다."
 
-# 목록을 먼저 검사한다: 절대 경로·상위 경로·허용 밖 항목·링크·장치 파일을 받지 않는다.
-tar -tvzf "$staging.tgz" > "$staging/.listing" 2>/dev/null || fail "tar.gz를 읽을 수 없습니다."
-while IFS= read -r line; do
-  [[ ${line:0:1} == "-" || ${line:0:1} == "d" ]] || fail "일반 파일·폴더가 아닌 항목이 있습니다."
-done < "$staging/.listing"
-while IFS= read -r name; do
-  name=${name#./}
-  [[ -z $name || $name == "REVISION" || $name == "backend.jar" || $name == "web" || $name == web/* ]] \
-    || fail "허용하지 않은 경로가 있습니다."
-  [[ $name != /* && $name != *..* ]] || fail "절대·상위 경로가 있습니다."
-done < <(tar -tzf "$staging.tgz")
-rm "$staging/.listing"
+# 풀기 전에 목록을 검사한다: 일반 파일·폴더만, 허용한 경로만, 절대·상위 경로 없이, 풀린 총크기·항목 수 한도 안.
+python3 - "$staging.tgz" "$MAX_UNPACKED" <<'CHECK' || fail "묶음 항목·경로·크기가 규칙에 맞지 않습니다."
+import sys, tarfile
+path, limit = sys.argv[1], int(sys.argv[2])
+total = count = 0
+with tarfile.open(path, "r:gz") as archive:
+    for member in archive:
+        name = member.name[2:] if member.name.startswith("./") else member.name
+        parts = name.split("/")
+        allowed = name in ("", ".", "REVISION", "backend.jar", "web") or parts[0] == "web"
+        if not allowed or name.startswith("/") or ".." in parts or not (member.isfile() or member.isdir()):
+            sys.exit(1)
+        count, total = count + 1, total + member.size
+        if count > 20000 or total > limit:
+            sys.exit(1)
+CHECK
 tar -xzf "$staging.tgz" -C "$staging"
 
 [[ -f $staging/REVISION && $(tr -d '\n' < "$staging/REVISION") == "$sha" ]] || fail "REVISION이 커밋 값과 다릅니다."
@@ -73,6 +85,7 @@ release="$ROOT/releases/$sha-$(date +%Y%m%d%H%M%S)-$$"
 mv "$staging" "$release"
 point_current "$release"
 
+old_pid=$(service_pid 2>/dev/null || true)
 if restart; then
   for ((second = 0; second < HEALTH_SECONDS; second++)); do
     if healthy; then

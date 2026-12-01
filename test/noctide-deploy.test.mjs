@@ -19,7 +19,8 @@ function bundle(work, name, files, { link } = {}) {
   }
   if (link) symlinkSync("/etc/hosts", join(source, link));
   const file = join(work, `${name}.tgz`);
-  const result = spawnSync("tar", ["-czf", file, "-C", source, "."]);
+  // macOS tar가 확장 속성용 ._ 파일을 넣지 않게 한다(CI의 GNU tar 묶음과 같은 모양).
+  const result = spawnSync("tar", ["-czf", file, "-C", source, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
   assert.equal(result.status, 0, String(result.stderr));
   return file;
 }
@@ -100,6 +101,9 @@ test("잘못된 커밋 값·REVISION 불일치·허용 밖 경로·링크·진�
   assert.equal(receive(root, bundle(work, "extra", { REVISION: SHA, "backend.jar": "jar", "other.txt": "x" }), SHA).status, 2);
   assert.equal(receive(root, bundle(work, "link", { REVISION: SHA, "backend.jar": "jar" }, { link: "web" }), SHA).status, 2);
   assert.equal(receive(root, bundle(work, "nojar", { REVISION: SHA }), SHA).status, 2);
+  // 풀린 뒤 크기가 한도를 넘으면 압축 크기가 작아도 거부한다.
+  const big = bundle(work, "big", { REVISION: SHA, "backend.jar": "0".repeat(4096) });
+  assert.equal(receive(root, big, SHA, { DEPLOY_MAX_UNPACKED: "1024" }).status, 2);
   mkdirSync(join(root, ".lock"), { recursive: true });
   assert.equal(receive(root, good, SHA).status, 3);
   assert.ok(!existsSync(join(root, "current")));
@@ -109,6 +113,9 @@ test("current 링크는 임시 링크의 rename으로 바꾸고 launchd에 설�
   const receiveText = readFileSync(`${dir}/receive.sh`, "utf8");
   assert.doesNotMatch(receiveText, /ln -sfn "\$(release|previous)" "\$ROOT\/current"/);
   assert.match(receiveText, /rename\(\$ARGV\[0\], \$ARGV\[1\]\)/);
+  // 기본 헬스체크는 재시작 전과 다른 launchd PID가 8080을 열었을 때만 성공으로 본다.
+  assert.match(receiveText, /\$pid != "\$\{old_pid:-\}"/);
+  assert.match(receiveText, /lsof -nP -t -iTCP@127\.0\.0\.1:8080 -sTCP:LISTEN/);
   assert.match(readFileSync(`${dir}/dev.noctide.myai-backend.plist`, "utf8"), /<key>DEPLOY_ROOT<\/key>\s*<string>__ROOT__<\/string>/);
 });
 
