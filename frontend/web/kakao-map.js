@@ -198,7 +198,7 @@ function nearbyQueryRect(width, height, fullHeight) {
         if (disposed || payload === lastPayload) return;
         try {
           const data=JSON.parse(payload);
-          if (!data || !Array.isArray(data.items) || data.items.length>100) throw new Error();
+          if (!data || !Array.isArray(data.items) || data.items.length>1000) throw new Error();
           if (data.shop != null && (typeof data.shop.label !== 'string' || !data.shop.label.trim() ||
               !Number.isFinite(data.shop.lat) || !Number.isFinite(data.shop.lng) ||
               Math.abs(data.shop.lat)>90 || Math.abs(data.shop.lng)>180)) throw new Error();
