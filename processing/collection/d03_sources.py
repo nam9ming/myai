@@ -185,18 +185,26 @@ def _tcs_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict[str
     """TCS 공사정보는 CSV 파일 하나라 안성 선택 행(`rows`)의 CSV 줄 번호가 원본 키다.
 
     `read_tcs_snapshot`이 원본 해시와 선택 결과를 먼저 다시 만든다. 원본이 늘 깨진 줄을 내므로 `partial`도 받는다.
-    모든 행이 같은 원본·레퍼런스 주소를 쓰므로 주소 중복 대조(`ITEM_METHODS`)에서 빠진다. 내려받은 시각은 기록에 없어
-    들여온 시각(`imported_at`, 내려받은 뒤)을 수신 시각으로 쓴다.
-    shortcut: 다른 날 받은 CSV의 같은 공사(seq)는 줄 번호가 달라 대조하지 않는다. 날마다 등록하게 되면 seq로 대조한다.
+    모든 행이 같은 원본·레퍼런스 주소를 쓰므로 주소 중복 대조(`ITEM_METHODS`)에서 빠지고, D03이 공사 일련번호(`seq`,
+    원본에는 넣지 않음)로 따로 대조한다. 내려받은 시각은 기록에 없어 들여온 시각(`imported_at`, 내려받은 뒤)을 수신 시각으로 쓴다.
     """
     selection, receipt = read_tcs_snapshot(private_root, name)
-    lines = {str(row["record"]["line"]) for row in json.loads(selection)["rows"]}
-    if not asset_keys <= lines:
+    lines = _tcs_seqs(selection)
+    if not asset_keys <= lines.keys():
         raise ValueError("선택한 줄이 TCS 안성 선택 결과(rows)에 없습니다.")
     asset = {"raw_asset_path": (Path(TCS_SECTION) / name / receipt["source_file"]).as_posix(),
              "raw_sha256": receipt["sha256"], "official_url": receipt["reference_url"],
              "collected_at": receipt["imported_at"], "collection_method": TCS_METHOD}
-    return {key: dict(asset) for key in sorted(asset_keys, key=int)}
+    return {key: {**asset, "seq": lines[key]} for key in sorted(asset_keys, key=int)}
+
+
+def _tcs_seqs(selection: bytes) -> dict[str, str]:
+    return {str(row["record"]["line"]): row["record"]["fields"]["seq"] for row in json.loads(selection)["rows"]}
+
+
+def tcs_lines(private_root: Path, name: str) -> dict[str, str]:
+    """다시 대조한 TCS 묶음의 안성 선택 행 CSV 줄 번호 → 공사 일련번호(seq)."""
+    return _tcs_seqs(read_tcs_snapshot(private_root, name)[0])
 
 
 def _welfare_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict[str, dict]:

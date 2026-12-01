@@ -289,19 +289,41 @@ class NewKindD03Test(unittest.TestCase):
                           for d in self.prepared("tcs-ok")},
                          {(f"{tcs_works.TCS_SECTION}/works/source.csv", hashlib.sha256(raw).hexdigest(), "utic-tcs-csv", url,
                            receipt["imported_at"].replace("+00:00", "Z"))})
-        # 모든 행이 같은 주소라 주소 중복 대조에서 빠진다. 같은 줄을 다른 준비에서 다시 써도 된다.
-        prepare(self.raw_review("tcs", "works", ["2"], url), "tcs-again", self.private)
+        # 모든 행이 같은 주소라 주소 대신 공사 일련번호(seq)로 대조한다. 다른 날 받은 CSV에서 같은 공사가 다른 줄에 있어도
+        # 다른 문서 ID로는 준비할 수 없고, 기존 문서 ID의 새 버전으로는 준비한다.
+        later = works.csv_bytes(tcs_works.HEADER, works.row(9, road="경기도 안성시 합성로 2"), works.row(1, road="경기도 안성시 합성로"))
+        source.write_bytes(later)
+        self.assertEqual(tcs_works.import_tcs(source, "later", root)["status"], "complete")
+        first = self.prepared("tcs-ok")[1]["document_id"]
+        with self.assertRaisesRegex(ValueError, "9999-2026-000001가 D03 준비본 tcs-ok에 다른 문서 ID"):
+            prepare(self.raw_review("tcs", "later", ["3"], url), "tcs-again", self.private)
+        again = self.raw_review("tcs", "later", ["3", "2"], url)
+        documents = json.loads(again.read_text(encoding="utf-8"))
+        documents["documents"][0].update(document_id=first, version_no=2)
+        again.write_text(json.dumps(documents, ensure_ascii=False))
+        self.assertEqual(prepare(again, "tcs-version", self.private)["documents"], 2)
         # 안성이 아닌 줄·거부된 줄·같은 줄 두 번·다른 주소·실패 기록은 거부한다.
         for review in (self.raw_review("tcs", "works", ["3"], url), self.raw_review("tcs", "works", ["5"], url),
                        self.raw_review("tcs", "works", ["2", "2"], url), self.raw_review("tcs", "works", ["portal"], url),
                        self.raw_review("tcs", "works", ["2"], url + "?x=1"), self.raw_review("tcs", "broken", ["2"], url)):
             with self.subTest(review=review.name), self.assertRaises(ValueError):
                 prepare(review, f"tcs-bad-{self.count}", self.private)
+        # 한 입력에서 같은 seq를 여러 문서로 고르면 거부한다(파서가 CSV 안의 seq 중복을 막지만 그에 기대지 않는다).
+        with (patch("processing.collection.d03_sources._tcs_seqs", return_value={"2": "s", "4": "s"}),
+              self.assertRaisesRegex(ValueError, "같은 TCS 공사")):
+            prepare(self.raw_review("tcs", "works", ["2", "4"], url), "tcs-same-seq", self.private)
         stored = root / "works" / "source.csv"
         stored.chmod(0o600)
         stored.write_bytes(raw.replace("안성시".encode(), "평택시".encode()))
         with self.assertRaisesRegex(ValueError, "해시"):
             prepare(self.raw_review("tcs", "works", ["2"], url), "tcs-tampered", self.private)
+        # 기존 준비본의 TCS 묶음을 다시 확인할 수 없거나 검토 입력이 없으면 대조할 수 없어 거부한다.
+        with self.assertRaisesRegex(ValueError, "tcs-ok의 TCS 묶음 works"):
+            prepare(self.raw_review("tcs", "later", ["2"], url), "tcs-unchecked", self.private)
+        stored.write_bytes(raw)
+        (self.private / "collection-d03" / "tcs-version" / "review.json").unlink()
+        with self.assertRaisesRegex(ValueError, "기존 D03 준비본을 확인할 수 없습니다"):
+            prepare(self.raw_review("tcs", "works", ["4"], url), "tcs-no-review", self.private)
 
     def test_sports_robots_unavailable_record_is_accepted(self):
         private = self.private / "unavailable"
