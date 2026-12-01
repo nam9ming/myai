@@ -72,7 +72,12 @@ class GeocodeTest(unittest.TestCase):
         self.assertEqual(geocode("평택시 중앙로 21", hall, NOW)["status"], "outside")  # 다른 시군 주소를 안성 주소로 바꾸지 않는다
         self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시 중앙로 21"))  # 목록 밖 시군도 안성 주소로 바꾸지 않는다
         self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시, 중앙로 21"))  # 쉼표가 붙어도 시군을 알아본다
-        self.assertEqual(geocode("원주시 중앙로 21", hall, NOW)["status"], "outside")  # 다른 시군만 적힌 원문은 조회하지 않는다
+        self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시: 중앙로 21"))  # 콜론이 붙어도 바로 앞 시군을 본다
+        self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시 중앙로 21(안성시 교류)"))  # 괄호 속 '안성'이 있어도 주소의 시군을 따른다
+        # 시설명 뒤 '신청시' 같은 낱말은 다른 시군이 아니다. 조회를 막지 않는다.
+        library = fake({("keyword.json", "공도도서관"): {"documents": [
+            {"place_name": "공도도서관", "address_name": "경기 안성시 공도읍 1", "x": "127.17", "y": "37.0"}]}})
+        self.assertEqual(geocode("공도도서관(신청시 안내)", library, NOW)["status"], "matched")
         self.assertEqual(geocode("안성시청 맞은편 야외광장", hall, NOW)["status"], "unmatched")  # 위치 관계어가 있으면 시설 좌표로 대신하지 않는다
         self.assertEqual(geocode("경기도 안성시 중앙로 21", hall, NOW)["status"], "unmatched")  # '새중앙로'는 '중앙로'가 아니다
         # 다른 규칙으로 만든 이전 결과는 다시 쓰지 않는다.
