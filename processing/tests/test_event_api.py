@@ -127,6 +127,14 @@ class CollectTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "해시"):
             ev.read_event_snapshot(self.private, "run")
 
+    def test_full_last_page_stops_without_extra_request(self):
+        for total, pages in ((20, 1), (40, 2)):
+            with self.subTest(total=total):
+                responses = [page(numbered(100 - 20 * index, 20), current=index + 1, total=total) for index in range(pages)]
+                summary = self.collect(f"full-{total}", responses + [AssertionError("다음 쪽을 요청함")])
+                self.assertEqual((summary["status"], summary["pages"], summary["items"]), ("complete", pages, total))
+                self.assertEqual(ev.read_event_snapshot(self.private, f"full-{total}")[1]["status"], "complete")
+
     def test_page_shift_and_limits(self):
         # 새 행사가 등록되어 쪽이 밀리면 앞 쪽 행사 번호가 다시 온다.
         shifted = self.collect("shift", [page(numbered(30, 20), total=40), page(numbered(25, 20), current=2, total=40)])

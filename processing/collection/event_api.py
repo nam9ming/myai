@@ -180,7 +180,8 @@ def collect_events(name: str, root: Path, key: str, *, start: int = 1, max_pages
                 pages.append(entry)
                 total, entry["items"] = _read(raw, page, total, seen, rows, review)
                 received += entry["items"]
-                if entry["items"] < PAGE_SIZE:
+                # 마지막 쪽이 꽉 차도 전체 건수에 닿으면 빈 다음 쪽을 요청하지 않는다.
+                if entry["items"] < PAGE_SIZE or (page - 1) * PAGE_SIZE + entry["items"] >= total:
                     break
             selection, receipt["selection"] = _selection(rows, review)
             write_new(directory, "events.json", selection)
