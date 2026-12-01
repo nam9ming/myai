@@ -331,7 +331,8 @@ class NewKindD03Test(unittest.TestCase):
         responses = {"now": gits.incidents_xml(gits.item_xml(regSeq="900000000001", place1="안성대로"),
                                               gits.item_xml(regSeq="900000000002")),
                      "later": gits.incidents_xml(gits.item_xml(regSeq="900000000001", place1="안성대로"),
-                                                gits.item_xml(regSeq="900000000003"), gits.item_xml(regSeq="900000000003")),
+                                                gits.item_xml(regSeq="900000000003"), gits.item_xml(regSeq="900000000003"),
+                                                gits.item_xml(regSeq="900000000004", x="127.1125", y="36.9921")),
                      "failed": gits.incidents_xml(code="6", message="등록되지 않은 키 입니다.")}
         for name, raw in responses.items():
             with patch.object(gits_incidents, "fetch_incidents", return_value=raw):
@@ -355,7 +356,9 @@ class NewKindD03Test(unittest.TestCase):
         review["documents"][0].update(document_id=self.prepared("gits-ok")[1]["document_id"], version_no=2)
         again.write_text(json.dumps(review, ensure_ascii=False))
         self.assertEqual(prepare(again, "gits-version", self.private)["documents"], 1)
-        # 없는 번호·응답 안에서 반복된 번호·다른 주소·실패 기록은 거부한다.
+        # 없는 번호·응답 안에서 반복된 번호·경계 밖 돌발(평택시청 좌표)·다른 주소·실패 기록은 거부한다.
+        with self.assertRaisesRegex(ValueError, "법정경계 밖"):
+            prepare(self.raw_review("gits", "later", ["900000000004"], url), "gits-outside", self.private)
         for review in (self.raw_review("gits", "now", ["900000000009"], url),
                        self.raw_review("gits", "later", ["900000000003"], url),
                        self.raw_review("gits", "now", ["900000000002"], url + "?x=1"),
