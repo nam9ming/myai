@@ -63,6 +63,19 @@ class GeocodeTest(unittest.TestCase):
                                                                  "road_address": {"address_name": "경기 안성시 발화대길 21"}}]}})
         self.assertEqual(geocode("복지센터", one, NOW)["status"], "unmatched")  # 시설 종류만 적힌 질의는 정확히 같아야 한다
         self.assertEqual(geocode("경기도 안성시 중앙로 21", one, NOW)["status"], "unmatched")  # 도로명이 다르면 쓰지 않는다
+        attached = fake({("address.json", "안성시발화대길 21"): {"documents": [{"address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049",
+                                                                       "road_address": {"address_name": "경기 안성시 발화대길 21"}}]},
+                         ("keyword.json", "가상누리복지센터"): {"documents": [
+                             {"place_name": "가상누리복지센터 본관", "address_name": "경기 안성시 공도읍 1", "x": "127.2632", "y": "37.0049"}]}})
+        self.assertEqual(geocode("안성시발화대길 21", attached, NOW)["status"], "matched")  # 붙여 쓴 시 이름은 떼고 대조한다
+        self.assertEqual(geocode("가상누리복지센터", attached, NOW)["status"], "matched")  # 고유한 이름의 시설은 하나로 좁혀지면 쓴다
+        # 이전 결과라도 지금 규칙(경계·읍면동)을 통과하지 않으면 다시 조회한다.
+        stale = {"entries": [{"location_text": "안성맞춤아트홀", "status": "matched", "latitude": 36.99, "longitude": 127.11,
+                              "region_code": "4155025000", "region_name": "평택", "query_kind": "keyword"}]}
+        notices = [{"locations": {"knowledge": "known", "value": "안성맞춤아트홀"}}]
+        again = fake({("keyword.json", "안성맞춤아트홀"): {"documents": [
+            {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]}})
+        self.assertEqual(build(notices, again, stale, NOW)["entries"][0]["region_name"], "안성1동")
         ambiguous = geocode("작은도서관", fetch, NOW)
         self.assertEqual(ambiguous["status"], "ambiguous")
         self.assertIsNone(ambiguous["latitude"])

@@ -54,7 +54,9 @@ public class CitizenNoticeService {
     // 적용 지역이 안성시 전역임이 분명한 표현만 '전체'로 본다(특정 읍면동이 함께 있으면 전체가 아니다).
     private static final Pattern CITYWIDE = Pattern.compile(
             "^(경기도\\s*)?안성시(\\s*(전체|전역|전 지역|전지역|관내|관내 전체|전 읍면동))?$|안성시\\s*(전체|전역)|전\\s*읍면동|읍면동\\s*전체");
-    private static final Pattern OTHER_CITY = Pattern.compile("[가-힣]{1,4}(시|군)(?![가-힣])");
+    // 실제 시군 이름만 대조한다('신청시'처럼 '시'로 끝나는 낱말을 다른 시로 보지 않게). 안성과 맞닿거나 경기도인 시군.
+    private static final Pattern OTHER_CITY = Pattern.compile("(수원|성남|의정부|안양|부천|광명|평택|동두천|안산|고양|과천|구리|남양주|오산|시흥|군포"
+            + "|의왕|하남|용인|파주|이천|김포|화성|광주|양주|포천|여주|천안|아산|청주|세종|서울)시|(연천|가평|양평|진천|음성)군");
     // 변경 피드에서 대표로 먼저 보일 필드 순서. 나머지는 계약 순서.
     private static final List<String> CHANGE_PRIORITY = List.of("application_period", "occurrences", "locations", "cost");
     private final PublicSnapshotRepository repository;

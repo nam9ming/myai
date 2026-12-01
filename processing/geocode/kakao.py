@@ -93,7 +93,8 @@ def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> di
             named = [d for d in inside if len(q) >= 2 and names(d) and (q in names(d) or names(d) in q)]
             # 이름이 질의와 같거나, 구체적인 질의(4자 이상, 일반 시설어로 끝나지 않음)에 이름이 하나로 좁혀질 때만 쓴다.
             # '복지센터'·'도서관'처럼 시설 종류만 적힌 질의는 이름이 정확히 같을 때만 쓴다.
-            generic = re.search(r"(센터|회관|도서관|학교|복지관|체육관|공원|사무소|주민센터|행정복지센터|경로당)$", q) is not None
+            generic = re.fullmatch(r"(행정|주민|노인|청소년|복지|문화|체육|평생학습|가족|작은)?"
+                                   r"(센터|회관|도서관|학교|복지관|체육관|공원|사무소|복지센터|주민센터|행정복지센터|경로당)", q) is not None
             if named and not (names(named[0]) == q or len(q) >= 4 and not generic and len({names(d) for d in named}) == 1):
                 named = []
             if named:
@@ -119,7 +120,9 @@ def address_match(query: str, doc: dict) -> bool:
     road = doc.get("road_address") if isinstance(doc.get("road_address"), dict) else {}
     text = " ".join(x for x in (doc.get("address_name"), road.get("address_name")) if isinstance(x, str))
     # 질의에 도로명(…로·…길)이 있으면 결과 주소에도 같은 도로명이 있어야 한다(발화대길 21 ≠ 중앙로 21).
-    roads = re.findall(r"[가-힣0-9]+(?:로|길)(?=\s*\d)", query)
+    # 시·읍면동 접두어가 붙어 쓰인 경우('안성시발화대길')를 위해 먼저 떼어 낸다.
+    bare = re.sub(r"경기(도)?|안성시|[가-힣]{1,3}(읍|면)(?=[가-힣])", " ", query)
+    roads = re.findall(r"[가-힣0-9]+(?:로|길)(?=\s*\d)", bare)
     if any(r not in text for r in roads):
         return False
     return all(re.search(rf"(?<![\d-]){re.escape(n)}(?![\d-])", text) for n in numbers[:2])
@@ -160,8 +163,25 @@ def known_locations(notices: list[dict]) -> list[str]:
     return list(found)
 
 
+DISTRICTS = ("공도읍", "보개면", "금광면", "서운면", "미양면", "대덕면", "양성면", "원곡면", "일죽면", "죽산면", "삼죽면", "고삼면",
+             "안성1동", "안성2동", "안성3동")
+
+
+def reusable(entry: dict) -> bool:
+    """이전 결과를 다시 쓸 수 있는지. 채택 좌표는 지금 규칙(경계·읍면동)으로 다시 확인한다."""
+    if entry.get("status") == "error":
+        return False
+    if entry.get("status") != "matched":
+        return True
+    try:
+        position = boundary_position(f"{float(entry['longitude']):.7f}", f"{float(entry['latitude']):.7f}")
+    except (TypeError, ValueError, KeyError):
+        return False
+    return position in ("inside", "near") and entry.get("region_name") in DISTRICTS and str(entry.get("region_code", "")).startswith("41550")
+
+
 def build(notices: list[dict], fetch: Fetch, previous: dict | None = None, now: Callable[[], str] | None = None) -> dict:
-    """이전 결과 중 error가 아닌 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
-    reuse = {e["location_text"]: e for e in (previous or {}).get("entries", []) if e.get("status") != "error"}
+    """이전 결과 중 지금 규칙을 통과하는 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
+    reuse = {e["location_text"]: e for e in (previous or {}).get("entries", []) if reusable(e)}
     entries = [reuse.get(text) or geocode(text, fetch, now) for text in known_locations(notices)]
     return {"schema_version": SCHEMA, "provider": "kakao-local", "entries": entries}

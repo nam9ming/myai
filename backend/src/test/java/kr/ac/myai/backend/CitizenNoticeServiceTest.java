@@ -164,7 +164,7 @@ class CitizenNoticeServiceTest {
         revision(payload).putObject("locations").put("knowledge", "known").putNull("reason").put("value", (String) null)
                 .putArray("evidence_ids").add("body-quote");
         ((ObjectNode) revision(payload).path("locations")).putArray("value").add("가상시민센터").add("가상도서관");
-        revision(payload).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "안성시").putArray("evidence_ids").add("body-quote");
+        revision(payload).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "안성시 전역(신청시 거주)").putArray("evidence_ids").add("body-quote");
         var town = otherNotice(payload, "30000000-0000-4000-8000-000000000020", "30000000-0000-4000-8000-000000000021", "공도읍 공지");
         revision(town).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "공도읍 제외 안성시 전역")
                 .putArray("evidence_ids").add("body-quote");
