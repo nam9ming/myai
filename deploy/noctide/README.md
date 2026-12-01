@@ -16,14 +16,14 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 - **백엔드:** `127.0.0.1`에만 열어 외부에서 직접 접속할 수 없다. Caddy는 Cloudflare 주소대역에서 온 요청만 받고, 시민 공개 조회만 넘긴다.
 - **프런트:** 같은 출처의 `/api/v1`을 부른다. 앱 기본값이 그대로 맞는다.
 - **공개 자료(API):** 시민 API에는 실제 공지만 나온다. 수집 → AI 추출 → 사람 검토·승인 → 공개를 거친 것뿐이다. 공개 전에는 `503 PUBLIC_DATA_NOT_READY`다.
-- **화면(현재 시제품):** 지금 배포하는 Flutter 웹은 `FRONTEND_DATA_MODE=prototype` 빌드라서 백엔드를 부르지 않는다. 앱 안의 예시 자료를 보여 주므로, 화면에 보이는 공지는 실제 공지가 아니다. 앱을 시민 API에 연결하고 `api` 모드로 바꾼 뒤에야 위 실제 공지가 화면에 나온다.
+- **화면:** 웹은 `DATA_MODE=api` 빌드라 같은 출처의 시민 API를 부른다. 웹을 보내는 곳은 한 곳뿐이다(아래 [웹 전용 배포](#웹-전용-배포프런트-api-브랜치)). 지도 키(`map-config.js`)는 배포 때 저장소 비밀값 `KAKAO_MAP_JS_KEY`에서 넣는다.
 
 ## 자동 배포 흐름
 
 1. develop에 푸시되면 `.github/workflows/ci.yml`의 `check`가 돌아간다. 이 작업은 린트, 시험, MySQL 시험, `bootJar`를 하고 `backend-<SHA>` JAR을 보관한다.
 2. `check`가 통과하면 같은 워크플로의 `deploy`가 돈다.
    - JAR을 받는다.
-   - `frontend/pubspec.yaml`이 develop에 있으면 Flutter 3.50.0(고정 커밋)으로 웹을 빌드한다. `FRONTEND_DATA_MODE`의 기본은 `prototype`이다.
+   - 저장소 변수 `WEB_DEPLOY_OWNER`가 `develop`이고 `frontend/pubspec.yaml`이 develop에 있을 때만 Flutter 3.50.0(고정 커밋)으로 웹을 `api` 모드로 빌드한다. 그 밖에는 웹을 보내지 않으며 맥미니는 직전 릴리스의 웹을 그대로 쓴다.
    - `REVISION`, `backend.jar`, `web/`을 tar.gz로 묶는다.
 3. `deploy`는 `noctide` 환경의 비밀값으로 맥미니에 SSH 접속한다. 묶음을 표준 입력으로 보내고 커밋 SHA를 인자로 준다.
 4. 맥미니의 배포 키는 `restrict,command=".../bin/receive.sh"`로 묶여 있어 이 스크립트만 실행한다. `receive.sh`가 하는 일은 다음과 같다.
@@ -33,7 +33,7 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
    - 재시작이 실패하거나 `/health`가 120초 안에 응답하지 않으면 직전 릴리스로 되돌린다.
    - 릴리스는 최근 5개를 남긴다.
 
-검사가 늦게 끝난 옛 커밋은 그 사이 develop에 새 커밋이 들어왔으면 보내지 않는다. 최신 커밋의 CI가 배포한다. PR과 외부 포크는 `deploy`를 실행하지 않고 `noctide` 비밀값도 받지 못한다. 비밀값이 아직 없으면 `deploy`는 경고만 남기고 보내지 않는다.
+검사가 늦게 끝난 옛 커밋은 그 사이 develop에 새 커밋이 들어왔으면 보내지 않는다. 최신 커밋의 CI가 배포한다. 웹 전용 배포가 진행 중이면 `receive.sh`가 잠금으로 거부(종료 3)하므로, 최신 커밋인지 다시 확인한 뒤 30초 간격으로 최대 6번 다시 보낸다. PR과 외부 포크는 `deploy`를 실행하지 않고 `noctide` 비밀값도 받지 못한다. 비밀값이 아직 없으면 `deploy`는 경고만 남기고 보내지 않는다.
 
 비밀값은 `noctide` 환경(develop 브랜치만 쓰도록 제한 가능)이나 저장소 Actions 비밀값 중 한 곳에 둔다. 같은 이름이면 환경 쪽이 우선한다. 저장소 비밀값은 쓰기 권한이 있는 사람이 다른 브랜치의 워크플로에서도 읽을 수 있으니, 관리자가 환경을 설정하면 그쪽으로 옮긴다.
 
@@ -43,6 +43,15 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 | `DEPLOY_USER` | 맥미니 배포 계정 |
 | `DEPLOY_SSH_KEY` | 배포 전용 ed25519 개인키 전체 |
 | `DEPLOY_KNOWN_HOSTS` | `<공인 주소> ssh-ed25519 <맥미니 호스트 공개키>` 한 줄 |
+
+## 웹 전용 배포(프런트 api 브랜치)
+
+시민 API에 연결한 앱은 아직 develop에 합치지 않고 `frontend/yeogi-it-flutter-api` 브랜치에서 관리한다. 이 브랜치의 `frontend.yml`이 검사(`flutter`) 뒤 웹만 맥미니로 보낸다.
+
+- **담당 한 곳:** 저장소 변수 `WEB_DEPLOY_OWNER`가 없거나 `frontend-api`면 이 브랜치가 웹을 보낸다. `develop`이면 develop CI가 보내고 브랜치는 보내지 않는다. 프런트를 develop에 합치면 변수를 `develop`으로 바꾸고 브랜치의 배포 작업을 지운다.
+- **웹 전용 키:** 별도 ed25519 키를 `authorize-key.sh --web-only <배포 폴더> <공개키>`로 등록한다. 강제 명령에 `DEPLOY_WEB_ONLY=1`이 붙어 `receive.sh`는 `web/`만 받고 `backend.jar`가 든 묶음을 거부한다. 백엔드를 재시작하지 않고, 백엔드 커밋(`REVISION`)과 JAR은 직전 릴리스 것을 유지한다. 웹 커밋은 `WEB_REVISION`에 남는다.
+- **비밀값:** `DEPLOY_WEB_SSH_KEY`(웹 전용 개인키 전체). 주소·계정·호스트 키는 위 표의 비밀값을 함께 쓴다. 지도 키는 `KAKAO_MAP_JS_KEY`(도메인 제한 JavaScript 키).
+- **순서:** 두 워크플로는 서로의 대기 작업을 취소하지 않도록 동시성 그룹을 따로 쓰고, `receive.sh`의 잠금으로 한 번에 하나만 반영한다. 잠금(종료 3)이면 각자 브랜치 최신 커밋인지 다시 확인한 뒤 재시도한다.
 
 ## 맥미니 최초 준비
 

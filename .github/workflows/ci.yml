@@ -148,8 +148,10 @@ jobs:
       group: deploy-noctide
       cancel-in-progress: false
     env:
-      # 앱을 시민 API에 연결한 뒤 api로 바꾼다.
-      FRONTEND_DATA_MODE: prototype
+      FRONTEND_DATA_MODE: api
+      # 웹(current/web)을 보내는 곳은 한 곳뿐이다. 저장소 변수 WEB_DEPLOY_OWNER가 develop일 때만 여기서 웹을 만든다.
+      # 그 밖(기본값 frontend-api)에는 frontend/yeogi-it-flutter-api 브랜치가 웹 전용 키로 웹을 보내고 develop은 JAR만 보낸다.
+      WEB_DEPLOY_OWNER: ${{ vars.WEB_DEPLOY_OWNER }}
     steps:
       - uses: actions/checkout@v7
 
@@ -169,7 +171,9 @@ jobs:
           path: jar
 
       - name: 프런트 웹 빌드
-        if: env.SKIP_DEPLOY != '1' && hashFiles('frontend/pubspec.yaml') != ''
+        if: env.SKIP_DEPLOY != '1' && env.WEB_DEPLOY_OWNER == 'develop' && hashFiles('frontend/pubspec.yaml') != ''
+        env:
+          KAKAO_MAP_JS_KEY: ${{ secrets.KAKAO_MAP_JS_KEY }}
         run: |
           git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
@@ -179,6 +183,10 @@ jobs:
           flutter build web --dart-define=DATA_MODE="$FRONTEND_DATA_MODE"
           python3 tool/compress_web_assets.py build/web
           python3 tool/check_web_build.py build/web
+          # 도메인 제한이 걸린 브라우저용 JavaScript 키만 넣는다. 키는 로그에 남기지 않는다.
+          if [ -n "$KAKAO_MAP_JS_KEY" ]; then
+            printf '// 도메인 제한을 적용한 브라우저용 JavaScript 키입니다.\nwindow.myaiMapKey = "%s";\n' "$KAKAO_MAP_JS_KEY" > build/web/map-config.js
+          fi
 
       - name: 배포 묶음 만들기
         if: env.SKIP_DEPLOY != '1'
@@ -207,6 +215,19 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA" < bundle.tgz
+          # 웹 배포(다른 워크플로)가 진행 중이면 수신 측이 잠금으로 거부(종료 3)한다. 최신 커밋인지 다시 보고 기다렸다 재시도한다.
+          for attempt in 1 2 3 4 5 6; do
+            tip=$(git ls-remote origin refs/heads/develop | cut -f1)
+            if [ "$tip" != "$GITHUB_SHA" ]; then
+              echo "::notice::기다리는 동안 develop이 바뀌어 배포를 멈춥니다. 최신 커밋의 CI가 배포한다."
+              exit 0
+            fi
+            status=0
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA" < bundle.tgz || status=$?
+            [ "$status" -ne 3 ] && exit "$status"
+            echo "다른 배포가 진행 중이라 30초 뒤 다시 시도합니다($attempt/6)."
+            sleep 30
+          done
+          exit 3
 
