@@ -137,10 +137,10 @@ prune() {
   # 현재·직전과, 지금 도는 백엔드가 시작한 릴리스(.backend-release)를 빼고 오래된 릴리스부터 지운다.
   # 웹 전용 배포는 백엔드를 재시작하지 않으므로, 웹 배포가 쌓여도 백엔드의 릴리스는 남겨 둔다.
   local running
+  # 기록 전 설치(이 기능 이전 배포)는 매 배포마다 백엔드를 재시작했으므로, 이번 배포 직전 current가 도는 백엔드의 릴리스다.
+  # 그 릴리스를 기록해 지우지 않으면서 보관 개수 정리는 그대로 한다(웹 배포가 쌓여 디스크를 채우지 않게).
+  if [[ ! -s $ROOT/.backend-release && -n $previous ]]; then printf '%s\n' "$previous" > "$ROOT/.backend-release"; fi
   running=$(cat "$ROOT/.backend-release" 2>/dev/null || true)
-  # 기록 전 설치(이 기능 이전 배포)에서는 도는 백엔드의 릴리스를 알 수 없으니, 웹 전용 배포는 정리를 미룬다.
-  # 다음 일반 배포가 재시작에 성공하면 기록이 생기고 정리가 다시 돈다.
-  if [[ -z $running ]] && (( WEB_ONLY )); then return 0; fi
   ls -1t "$ROOT/releases" | grep -E '^[0-9a-f]{40}-' | tail -n +$((KEEP + 1)) | while read -r old; do
     [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" || $ROOT/releases/$old == "$running" ]] \
       || rm -rf "${ROOT:?}/releases/$old"
