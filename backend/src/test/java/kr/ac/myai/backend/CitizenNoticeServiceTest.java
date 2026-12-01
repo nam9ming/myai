@@ -198,6 +198,18 @@ class CitizenNoticeServiceTest {
         assertThat(unknown.path("scope").asText()).isEqualTo("unknown");
         assertThat(unknown.path("districts")).isEmpty();
         assertThat(unknown.path("places")).isEmpty();
+        // 포함·제외가 섞인 문구는 제외 조각만 빼고 포함 지역은 쓴다.
+        var mixed = otherNotice(payload, "30000000-0000-4000-8000-000000000040", "30000000-0000-4000-8000-000000000041", "섞인 지역 공지");
+        revision(mixed).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "공도읍 대상, 대덕면 제외")
+                .putArray("evidence_ids").add("body-quote");
+        revision(mixed).putObject("locations").put("knowledge", "not_stated").put("reason", "장소 없음").putNull("value").putArray("evidence_ids");
+        records.put(CURRENT, published(CURRENT, "synthetic", payload, town, partial, mixed));
+        var mixedData = places.places(null).path("data");
+        JsonNode mixedNotice = null;
+        for (var n : mixedData.path("notices")) if (n.path("event_id").asText().equals("30000000-0000-4000-8000-000000000040")) mixedNotice = n;
+        assertThat(mixedNotice.path("scope").asText()).isEqualTo("places");
+        assertThat(mixedNotice.path("districts")).hasSize(1);
+        assertThat(mixedNotice.path("districts").get(0).asText()).isEqualTo("공도읍");
         // '관내 일부'처럼 부분 범위는 전체가 아니다.
         assertThat(byEvent.get("30000000-0000-4000-8000-000000000030").path("scope").asText()).isEqualTo("unknown");
         // 좌표 저장소가 없으면(가져오기 전) 좌표 없이 지역 원문만으로 판단한다.

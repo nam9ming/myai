@@ -116,9 +116,12 @@ public class CitizenNoticeService {
             var districts = new LinkedHashSet<String>();
             var regionDistricts = new LinkedHashSet<String>();
             boolean citywide = false;
-            for (var region : known(notice.path("regions"))) {
-                // '제외'가 붙은 문장의 읍면동은 적용 지역이 아니다.
-                if (region.contains("제외")) continue;
+            // 쉼표·가운뎃점·빗금·세미콜론으로 나눈 조각마다 본다. '제외'가 든 조각의 읍면동만 빼고 나머지 포함 지역은 쓴다.
+            var segments = new ArrayList<String>();
+            for (var region : known(notice.path("regions"))) segments.addAll(List.of(region.split("[,·/;，]")));
+            for (var region : segments) {
+                region = region.strip();
+                if (region.isEmpty() || region.contains("제외")) continue;
                 // 부정·한정 표현('전체가 아닌', '일부')이 있으면 전체로 보지 않는다(읍면동 이름은 그대로 쓴다).
                 boolean limited = region.contains("아닌") || region.contains("아니") || region.contains("일부");
                 var named = DISTRICTS.stream().filter(region::contains).toList();
