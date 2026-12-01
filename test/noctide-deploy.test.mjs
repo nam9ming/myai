@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { basename } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +87,21 @@ test("웹 전용 키는 웹만 바꾸고 백엔드 커밋·JAR을 유지하며 �
   }
   assert.ok(existsSync(running), "백엔드 시작 릴리스가 남아야 한다");
   assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar2");
+});
+
+test("기록 전 설치에서는 웹 전용 배포가 릴리스를 지우지 않는다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  assert.equal(receive(root, bundle(work, "base", { REVISION: SHA, "backend.jar": "jar1", "web/index.html": "<p>0</p>" }), SHA).status, 0);
+  // 이 기능 이전에 배포된 설치처럼 기록을 지운다.
+  rmSync(join(root, ".backend-release"));
+  const first = readlinkSync(join(root, "current"));
+  for (let i = 0; i < 4; i++) {
+    const sha = String(i + 1).repeat(40);
+    assert.equal(receive(root, bundle(work, `w${i}`, { REVISION: sha, "web/index.html": `<p>${i}</p>` }), sha,
+      { DEPLOY_WEB_ONLY: "1", DEPLOY_RESTART: "exit 9", DEPLOY_KEEP: "1" }).status, 0);
+  }
+  assert.ok(existsSync(first), "도는 백엔드를 알 수 없으면 정리를 미룬다");
 });
 
 test("첫 배포가 실패하면 current를 남기지 않고, 임시 폴더를 못 만들어도 잠금을 남기지 않는다", () => {

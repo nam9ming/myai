@@ -138,6 +138,9 @@ prune() {
   # 웹 전용 배포는 백엔드를 재시작하지 않으므로, 웹 배포가 쌓여도 백엔드의 릴리스는 남겨 둔다.
   local running
   running=$(cat "$ROOT/.backend-release" 2>/dev/null || true)
+  # 기록 전 설치(이 기능 이전 배포)에서는 도는 백엔드의 릴리스를 알 수 없으니, 웹 전용 배포는 정리를 미룬다.
+  # 다음 일반 배포가 재시작에 성공하면 기록이 생기고 정리가 다시 돈다.
+  if [[ -z $running ]] && (( WEB_ONLY )); then return 0; fi
   ls -1t "$ROOT/releases" | grep -E '^[0-9a-f]{40}-' | tail -n +$((KEEP + 1)) | while read -r old; do
     [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" || $ROOT/releases/$old == "$running" ]] \
       || rm -rf "${ROOT:?}/releases/$old"

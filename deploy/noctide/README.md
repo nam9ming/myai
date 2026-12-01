@@ -48,6 +48,8 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 
 시민 API에 연결한 앱은 아직 develop에 합치지 않고 `frontend/yeogi-it-flutter-api` 브랜치에서 관리한다. 이 브랜치의 `frontend.yml`이 검사(`flutter`) 뒤 웹만 맥미니로 보낸다.
 
+> 프로토타입 기간에 한해 사용자가 승인한 예외다(2026-12-02). 기능 브랜치가 develop 검토를 거치지 않고 개발 서버 웹을 바꾸므로, 정식 운영 전에는 프런트를 develop에 병합하고 `WEB_DEPLOY_OWNER=develop`으로 되돌린다.
+
 - **담당 한 곳:** 저장소 변수 `WEB_DEPLOY_OWNER`가 없거나 `frontend-api`면 이 브랜치가 웹을 보낸다. `develop`이면 develop CI가 보내고 브랜치는 보내지 않는다. 프런트를 develop에 합치면 변수를 `develop`으로 바꾸고 브랜치의 배포 작업을 지운다.
 - **웹 전용 키:** 별도 ed25519 키를 `authorize-key.sh --web-only <배포 폴더> <공개키>`로 등록한다. 강제 명령에 `DEPLOY_WEB_ONLY=1`이 붙어 `receive.sh`는 `web/`만 받고 `backend.jar`가 든 묶음을 거부한다. 백엔드를 재시작하지 않고, 백엔드 커밋(`REVISION`)과 JAR은 직전 릴리스 것을 유지한다. 웹 커밋은 `WEB_REVISION`에 남는다.
 - **비밀값:** `DEPLOY_WEB_SSH_KEY`(웹 전용 개인키 전체). 주소·계정·호스트 키는 위 표의 비밀값을 함께 쓴다. 지도 키는 `KAKAO_MAP_JS_KEY`(도메인 제한 JavaScript 키).
