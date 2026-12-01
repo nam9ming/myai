@@ -55,8 +55,8 @@ class CitizenNoticeApiTest {
         empty = new PublicSnapshotRepository.Published(row, "citizen-snapshot-v1", Instant.parse("2026-11-01T00:00:00Z"), ID);
         when(repository.head("citizen:current")).thenReturn(Optional.of(ID));
         when(repository.citizenPublished(ID)).thenReturn(Optional.of(empty));
-        when(repository.citizenAudits(ID, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(java.util.List.of(
-                new PublicSnapshotRepository.CitizenHistoric(ID, null, Instant.parse("2026-11-01T00:00:01Z"), "publish", 0, null)));
+        when(repository.citizenAudits(ID, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(0, java.util.List.of(
+                new PublicSnapshotRepository.CitizenHistoric(ID, null, Instant.parse("2026-11-01T00:00:01Z"), "publish", 0, null))));
         var shared = new PublicationContent(new ReviewedImportReader(), mapper);
         var service = new CitizenNoticeService(repository, new CitizenPublicationContent(shared, mapper), shared, mapper);
         mvc = MockMvcBuilders.standaloneSetup(new CitizenNoticeController(service)).setControllerAdvice(new ApiExceptionHandler())

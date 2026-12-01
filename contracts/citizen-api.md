@@ -85,7 +85,7 @@ V6는 `publication_audits(channel_key,head_version,audit_id)`의 일반 색인�
   - `changes[]`는 `kind/event_id/title/snapshot_id/published_at/head_version/in_current_snapshot/fields`이며 최신 head부터, 같은 버전은 `event_id` 순이다.
   - `changed`: 두 공개본의 revision이 다르고 title·categories·12사실의 값(FieldValue는 `value`) 중 바뀐 것이 있을 때. `fields[]`는 `field/before/after`이며 신청 기간 → 진행 일정 → 장소 → 비용 → 나머지 계약 순서다.
   - `withdrawn`: 직전 공개본에 있던 공지가 빠짐. 제목만 주고 이전 내용(`fields`)은 비운다. `restored`: 조회 범위 안에서 있었다가 빠진 뒤 다시 들어옴. 처음 공개(`first_observed`)는 넣지 않는다.
-  - `in_current_snapshot=false`면 현행 공개본에 없으므로 상세를 열 수 없다.
+  - `in_current_snapshot=false`면 현행 공개본에 없으므로 상세를 열 수 없고, 그 공지는 `changed`여도 `fields`가 빈 배열(제목만)이다.
 
 ## 오류·일관성
 

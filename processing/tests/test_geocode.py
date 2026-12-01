@@ -57,6 +57,12 @@ class GeocodeTest(unittest.TestCase):
             {"place_name": "죽산면 주민센터", "address_name": "경기 안성시 죽산면 1", "x": "127.43", "y": "37.07"},
             {"place_name": None, "address_name": "경기 안성시 죽산면 2", "x": "127.43", "y": "37.07"}]}})
         self.assertEqual(geocode("주민센터", broad, NOW)["status"], "unmatched")  # 다른 이름 후보가 여럿이면 정하지 않는다
+        one = fake({("keyword.json", "복지센터"): {"documents": [
+            {"place_name": "안성시 노인복지센터", "address_name": "경기 안성시 공도읍 1", "x": "127.17", "y": "37.0"}]},
+            ("address.json", "경기도 안성시 중앙로 21"): {"documents": [{"address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049",
+                                                                 "road_address": {"address_name": "경기 안성시 발화대길 21"}}]}})
+        self.assertEqual(geocode("복지센터", one, NOW)["status"], "unmatched")  # 시설 종류만 적힌 질의는 정확히 같아야 한다
+        self.assertEqual(geocode("경기도 안성시 중앙로 21", one, NOW)["status"], "unmatched")  # 도로명이 다르면 쓰지 않는다
         ambiguous = geocode("작은도서관", fetch, NOW)
         self.assertEqual(ambiguous["status"], "ambiguous")
         self.assertIsNone(ambiguous["latitude"])

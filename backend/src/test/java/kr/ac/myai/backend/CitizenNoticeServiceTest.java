@@ -209,8 +209,8 @@ class CitizenNoticeServiceTest {
         records.put(first, published(first, "synthetic", payload, other));
         records.put(second, published(second, "synthetic", changed));
         records.put(CURRENT, published(CURRENT, "synthetic", changed, other));
-        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(List.of(
-                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish")));
+        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(2, List.of(
+                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish"))));
         var data = service.changes(null, 20).path("data");
         assertThat(data.path("window").path("publications").intValue()).isEqualTo(3);
         var changes = data.path("changes");
@@ -236,6 +236,10 @@ class CitizenNoticeServiceTest {
         verify(repository, times(1)).citizenPublished(first);
         verify(repository, times(1)).citizenPublished(second);
         assertThatThrownBy(() -> service.changes(null, 0)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
+        // 롤백 등으로 head 버전이 바뀌면 새로 계산하고, 마지막 감사가 빠진 창(head 3인데 감사는 2까지)은 무결성 오류다.
+        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(3, List.of(
+                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish"))));
+        assertThatThrownBy(() -> service.changes(null, 20)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
         assertThatThrownBy(() -> service.changes(null, CitizenNoticeService.MAX_CHANGES + 1)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
     }
 
@@ -249,8 +253,8 @@ class CitizenNoticeServiceTest {
         records.put(first, published(first, "synthetic", payload, other));
         records.put(second, published(second, "synthetic", payload, changed));
         records.put(CURRENT, published(CURRENT, "synthetic", payload));
-        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(List.of(
-                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish")));
+        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(2, List.of(
+                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish"))));
         var changes = service.changes(null, 20).path("data").path("changes");
         assertThat(changes.toString()).doesNotContain("비공개였으면 하는 값");
         for (var change : changes) assertThat(change.path("fields")).isEmpty();

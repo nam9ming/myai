@@ -34,3 +34,13 @@ CREATE TABLE citizen_location_geocodes (
             AND region_name IS NULL AND query_kind IS NULL)),
     CONSTRAINT ck_geocode_query CHECK (query_kind IS NULL OR query_kind IN ('address', 'keyword'))
 );
+
+-- 반입을 한 줄로 세우는 고정 행. 빈 표의 간격 잠금 대신 이 행을 잠그고, 지금 좌표를 만든 반입 ID를 기록한다.
+CREATE TABLE citizen_geocode_state (
+    state_key TINYINT NOT NULL PRIMARY KEY,
+    current_import_id CHAR(36) NULL,
+    CONSTRAINT ck_geocode_state_key CHECK (state_key = 1),
+    CONSTRAINT fk_geocode_state_import FOREIGN KEY (current_import_id) REFERENCES citizen_geocode_imports (import_id)
+);
+INSERT INTO citizen_geocode_state (state_key, current_import_id) VALUES (1, NULL);
+

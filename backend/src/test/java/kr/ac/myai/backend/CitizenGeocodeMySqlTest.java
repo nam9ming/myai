@@ -51,7 +51,7 @@ class CitizenGeocodeMySqlTest {
             var found = repository.find(List.of(entry("안성맞춤아트홀", "matched").locationSha256(), entry("온라인", "x").locationSha256()));
             assertThat(found).hasSize(1);
             assertThat(found.values().iterator().next().regionName()).isEqualTo("안성1동");
-            assertThat(repository.latestImport().orElseThrow().importId()).isEqualTo(second.importId());
+            assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(second.importId());
             assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(second.importId());
             // 채택하지 않은 장소에 좌표를 넣으면 DB 제약이 막고, 트랜잭션 안의 교체는 통째로 되돌아가 이전 좌표가 남는다.
             var bad = new Geocode("b".repeat(64), "가짜", "unmatched", new BigDecimal("37"), new BigDecimal("127.2"), null, null, null, null, null, Instant.now());

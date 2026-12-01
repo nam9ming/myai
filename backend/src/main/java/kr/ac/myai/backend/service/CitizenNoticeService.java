@@ -54,6 +54,7 @@ public class CitizenNoticeService {
     // 적용 지역이 안성시 전역임이 분명한 표현만 '전체'로 본다(특정 읍면동이 함께 있으면 전체가 아니다).
     private static final Pattern CITYWIDE = Pattern.compile(
             "^(경기도\\s*)?안성시(\\s*(전체|전역|전 지역|전지역|관내|관내 전체|전 읍면동))?$|안성시\\s*(전체|전역)|전\\s*읍면동|읍면동\\s*전체");
+    private static final Pattern OTHER_CITY = Pattern.compile("[가-힣]{1,4}(시|군)(?![가-힣])");
     // 변경 피드에서 대표로 먼저 보일 필드 순서. 나머지는 계약 순서.
     private static final List<String> CHANGE_PRIORITY = List.of("application_period", "occurrences", "locations", "cost");
     private final PublicSnapshotRepository repository;
@@ -116,8 +117,9 @@ public class CitizenNoticeService {
                 var named = DISTRICTS.stream().filter(region::contains).toList();
                 regionDistricts.addAll(named);
                 districts.addAll(named);
-                // 다른 시군의 '전 읍면동'을 안성 전체로 보지 않도록 안성을 명시한 문구만 받는다.
-                if (named.isEmpty() && region.contains("안성") && CITYWIDE.matcher(region.strip()).find()) citywide = true;
+                // 다른 시군의 '전 읍면동'을 안성 전체로 보지 않도록, 안성을 명시하고 다른 시군 이름이 없는 문구만 받는다.
+                if (named.isEmpty() && region.contains("안성") && !OTHER_CITY.matcher(region.replace("안성시", "")).find()
+                        && CITYWIDE.matcher(region.strip()).find()) citywide = true;
             }
             var places = mapper.createArrayNode();
             int index = 0;
@@ -150,33 +152,35 @@ public class CitizenNoticeService {
         JsonNode selected = select(snapshotId, new Reads(HISTORY_BYTES));
         String selectedId = selected.path("snapshot_id").textValue();
         // 롤백으로 같은 공개본이 다시 head가 되면 버전이 바뀌므로 head 버전까지 키에 넣는다.
-        var audits = repository.citizenAudits(selectedId, CHANGES_WINDOW);
-        if (audits.isEmpty()) throw invalid();
-        var key = List.<Object>of(selectedId, selected.path("created_at").asText(), audits.getLast().version());
+        var window = repository.citizenAudits(selectedId, CHANGES_WINDOW);
+        var audits = window.audits();
+        if (window.headVersion() < 0 || audits.isEmpty()) throw invalid();
+        var key = List.<Object>of(selectedId, selected.path("created_at").asText(), window.headVersion());
         ObjectNode full = changesCache.get(key);
         if (full == null) {
             // 동시에 캐시가 비어 있어도 한 번만 계산한다(공개본 여러 개 읽기는 무겁다).
             synchronized (changesBuild) {
                 full = changesCache.get(key);
                 if (full == null) {
-                    full = buildChanges(selected, audits);
+                    full = buildChanges(selected, window.headVersion(), audits);
                     changesCache.put(key, full);
                 }
             }
         }
-        var data = full.deepCopy();
-        var all = (ArrayNode) data.remove("changes");
+        // 요청한 항목만 복사한다.
+        var data = shared.select(full, "created_at data_kind mode timezone window");
+        var all = full.path("changes");
         var changes = data.putArray("changes");
-        for (int i = 0; i < Math.min(limit, all.size()); i++) changes.add(all.get(i));
+        for (int i = 0; i < Math.min(limit, all.size()); i++) changes.add(all.get(i).deepCopy());
         return envelope(selected, data);
     }
 
-    private ObjectNode buildChanges(JsonNode selected, List<PublicSnapshotRepository.CitizenHistoric> audits) {
+    private ObjectNode buildChanges(JsonNode selected, long head, List<PublicSnapshotRepository.CitizenHistoric> audits) {
         String selectedId = selected.path("snapshot_id").textValue();
-        // head 버전에서 기대 범위를 다시 계산해, 감사가 빠지거나 끝이 다른 공개본이면 쓰지 않는다.
-        long end = audits.getLast().version(), start = Math.max(0, end - CHANGES_WINDOW + 1);
-        if (!selectedId.equals(audits.getLast().snapshotId()) || audits.getFirst().version() != start
-                || audits.size() != end - start + 1) throw invalid();
+        // DB의 실제 head 버전에서 기대 범위를 계산해, 감사가 빠지거나 끝이 다른 공개본이면 쓰지 않는다.
+        long start = Math.max(0, head - CHANGES_WINDOW + 1);
+        if (audits.getLast().version() != head || !selectedId.equals(audits.getLast().snapshotId())
+                || audits.getFirst().version() != start || audits.size() != head - start + 1) throw invalid();
         var reads = new Reads(CHANGES_BYTES);
         var current = new HashSet<String>();
         selected.path("notices").forEach(n -> current.add(n.path("event_id").textValue()));
@@ -223,7 +227,8 @@ public class CitizenNoticeService {
         data.putObject("window").put("from_version", audits.getFirst().version()).put("to_version", audits.getLast().version())
                 .put("publications", audits.size());
         var changes = data.putArray("changes");
-        entries.forEach(entry -> changes.add(entry.node()));
+        // 요청 한도(최대 100)보다 많이 둘 필요가 없어 캐시에는 100건까지만 담는다.
+        entries.stream().limit(MAX_CHANGES).forEach(entry -> changes.add(entry.node()));
         return data;
     }
 

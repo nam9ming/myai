@@ -30,29 +30,19 @@ public class CitizenGeocodeRepository {
     public record GeocodeImport(String importId, String inputSha256, String provider, String actor, int entryCount,
                                 int matchedCount, Instant importedAt) { }
 
-    /** 지금 좌표 표를 채운 가져오기(행이 가리키는 import_id). 표가 비었으면 가장 최근 가져오기. */
+    /** 지금 좌표 표를 만든 반입(고정 상태 행이 가리키는 것). 아직 없으면 빈 값. */
     public Optional<GeocodeImport> currentImport() {
-        var current = jdbc.query("""
-                SELECT i.import_id, i.input_sha256, i.provider, i.actor, i.entry_count, i.matched_count, i.imported_at
-                FROM citizen_geocode_imports i
-                WHERE i.import_id = (SELECT g.import_id FROM citizen_location_geocodes g LIMIT 1)
-                """, (row, i) -> new GeocodeImport(row.getString(1), row.getString(2), row.getString(3), row.getString(4),
-                row.getInt(5), row.getInt(6), row.getTimestamp(7).toInstant())).stream().findFirst();
-        return current.isPresent() ? current : latestImport();
-    }
-
-    /** 가져오기 기록을 잠가 동시 가져오기를 한 줄로 세운다(트랜잭션 안에서 호출). */
-    public void lockImports() {
-        jdbc.query("SELECT import_id FROM citizen_geocode_imports FOR UPDATE", (row, i) -> row.getString(1));
-    }
-
-    public Optional<GeocodeImport> latestImport() {
-        // 표 전체를 교체하므로 남아 있는 좌표가 가리키는 가져오기가 현재 것이다. 좌표가 0건이면 마지막 가져오기를 쓴다.
         return jdbc.query("""
-                SELECT import_id, input_sha256, provider, actor, entry_count, matched_count, imported_at
-                FROM citizen_geocode_imports ORDER BY imported_at DESC, import_id DESC LIMIT 1
+                SELECT i.import_id, i.input_sha256, i.provider, i.actor, i.entry_count, i.matched_count, i.imported_at
+                FROM citizen_geocode_state s JOIN citizen_geocode_imports i ON i.import_id = s.current_import_id
+                WHERE s.state_key = 1
                 """, (row, i) -> new GeocodeImport(row.getString(1), row.getString(2), row.getString(3), row.getString(4),
                 row.getInt(5), row.getInt(6), row.getTimestamp(7).toInstant())).stream().findFirst();
+    }
+
+    /** 고정 상태 행을 잠가 동시 반입을 한 줄로 세운다(트랜잭션 안에서 호출). 빈 표의 간격 잠금 교착을 피한다. */
+    public void lockImports() {
+        jdbc.query("SELECT state_key FROM citizen_geocode_state WHERE state_key = 1 FOR UPDATE", (row, i) -> row.getInt(1));
     }
 
     public Map<String, Geocode> find(Collection<String> locationSha256s) {
@@ -85,6 +75,7 @@ public class CitizenGeocodeRepository {
                 """, header.importId(), header.inputSha256(), header.provider(), header.actor(), header.entryCount(),
                 header.matchedCount(), Timestamp.from(header.importedAt()));
         jdbc.update("DELETE FROM citizen_location_geocodes");
+        jdbc.update("UPDATE citizen_geocode_state SET current_import_id = ? WHERE state_key = 1", header.importId());
         jdbc.batchUpdate("""
                 INSERT INTO citizen_location_geocodes (location_sha256, location_text, status, latitude, longitude, region_code,
                     region_name, matched_name, matched_address, query_kind, geocoded_at, import_id)

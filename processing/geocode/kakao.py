@@ -91,8 +91,10 @@ def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> di
             q = compact(query)
             names = lambda d: compact(d["place_name"]) if isinstance(d.get("place_name"), str) else ""  # noqa: E731
             named = [d for d in inside if len(q) >= 2 and names(d) and (q in names(d) or names(d) in q)]
-            # 이름이 질의와 같거나, 넉넉히 구체적인 질의(4자 이상)에 이름이 하나로 좁혀질 때만 쓴다('센터' 같은 넓은 질의는 버린다).
-            if named and not (names(named[0]) == q or len(q) >= 4 and len({names(d) for d in named}) == 1):
+            # 이름이 질의와 같거나, 구체적인 질의(4자 이상, 일반 시설어로 끝나지 않음)에 이름이 하나로 좁혀질 때만 쓴다.
+            # '복지센터'·'도서관'처럼 시설 종류만 적힌 질의는 이름이 정확히 같을 때만 쓴다.
+            generic = re.search(r"(센터|회관|도서관|학교|복지관|체육관|공원|사무소|주민센터|행정복지센터|경로당)$", q) is not None
+            if named and not (names(named[0]) == q or len(q) >= 4 and not generic and len({names(d) for d in named}) == 1):
                 named = []
             if named:
                 top = named[0]
@@ -116,6 +118,10 @@ def address_match(query: str, doc: dict) -> bool:
         return False
     road = doc.get("road_address") if isinstance(doc.get("road_address"), dict) else {}
     text = " ".join(x for x in (doc.get("address_name"), road.get("address_name")) if isinstance(x, str))
+    # 질의에 도로명(…로·…길)이 있으면 결과 주소에도 같은 도로명이 있어야 한다(발화대길 21 ≠ 중앙로 21).
+    roads = re.findall(r"[가-힣0-9]+(?:로|길)(?=\s*\d)", query)
+    if any(r not in text for r in roads):
+        return False
     return all(re.search(rf"(?<![\d-]){re.escape(n)}(?![\d-])", text) for n in numbers[:2])
 
 

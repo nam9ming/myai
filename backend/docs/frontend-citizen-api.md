@@ -47,7 +47,7 @@ curl --get 'http://localhost:8080/api/v1/citizen/notices/<event_id>' --data-urle
 
 - **지도:** 마커는 `places[].place_id`마다 하나, 카드·상세는 `event_id`로 연다. 좌표가 없는 공지는 지도에 올리지 않는다.
 - **동네 필터:** 고른 읍면동이 `districts`에 있거나 `scope=citywide`인 공지만 보인다. `scope=unknown`은 '안성시 전체'에서만 보인다.
-- **달라진 소식:** `kind`별 문구를 쓰고 `changed`는 `fields[0]`을 대표로 보여 준다. `withdrawn`은 제목만 있으며, `in_current_snapshot=false`면 상세 링크를 걸지 않는다.
+- **달라진 소식:** `kind`별 문구를 쓰고 `changed`는 `fields[0]`을 대표로 보여 준다. `fields`가 빈 배열이면(철회, 지금 공개본에 없는 공지) 제목만 보여 준다. `in_current_snapshot=false`면 상세 링크를 걸지 않는다.
 - 자세한 규칙은 [시민 API 계약](../../contracts/citizen-api.md#장소변경-피드)을 따른다.
 
 ## 3. 응답 구조
