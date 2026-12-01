@@ -160,6 +160,9 @@ def render_prompt(document, version=PROMPT_VERSION):
     return (json.dumps(prompt, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
 
 
+_ABSENT = object()  # occurrence 키 생략과 명시적 null을 구별한다.
+
+
 def locate(content, document):
     """API 응답의 인용문을 원문에서 찾아 위치·hash를 채운 extract-citizen-v1 출력 bytes를 만든다.
 
@@ -172,7 +175,7 @@ def locate(content, document):
     for i, evidence in enumerate(check_array(value.get('evidence'), '$.evidence')):
         path = f'$.evidence[{i}]'
         require(type(evidence) is dict, path)
-        nth = evidence.pop('occurrence', None)
+        nth = evidence.pop('occurrence', _ABSENT)
         shape(evidence, 'evidence_id block_id quote', path)
         block = blocks.get(text(evidence['block_id'], path + '.block_id'))
         require(block is not None, path + '.block_id', 'review')
@@ -182,7 +185,7 @@ def locate(content, document):
             starts.append(at)
             at = block.find(quote, at + 1)
         require(starts, path + '.quote', code='EVIDENCE_QUOTE_NOT_FOUND')
-        if nth is None:
+        if nth is _ABSENT:
             require(len(starts) == 1, path + '.quote', code='EVIDENCE_QUOTE_AMBIGUOUS')
             nth = 1
         require(type(nth) is int and 1 <= nth <= len(starts), path + '.occurrence', code='EVIDENCE_OCCURRENCE_INVALID')

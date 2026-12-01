@@ -16,6 +16,8 @@ from .validation import MAX_BYTES, ExtractionError, decode, parse_input, parse_o
 
 REQUEST_TIMEOUT = 120
 DEFAULT_MODEL = 'gpt-6.1-sol'
+# 재시도 피드백으로 붙는 오류 경로의 상한(검증기가 만드는 경로는 100자 안팎). 크기 사전 검사에만 쓴다.
+FEEDBACK_RESERVE = '$' + 'x' * 255
 
 
 def request_bytes(document, model, error_path=None, prompt_version=API_PROMPT_VERSION, chunk=None):
@@ -186,7 +188,8 @@ def run_api(input_path, preprocessing_version, root=archive.DEFAULT_ROOT, run_id
     require(all(33 <= ord(c) <= 126 for c in key), kind='input', code='OPENAI_API_KEY_INVALID')
     from .chunks import REQUEST_LIMIT_BYTES
     # 시민 추출은 chunk 계약이 없으므로 큰 문서는 기록을 만들기 전에 거부한다.
-    require(not citizen_run or len(request_bytes(document, model, None, prompt_version)) <= REQUEST_LIMIT_BYTES,
+    # 재시도 요청에는 오류 경로가 붙으므로 그 여유분까지 포함해 검사한다.
+    require(not citizen_run or len(request_bytes(document, model, FEEDBACK_RESERVE, prompt_version)) <= REQUEST_LIMIT_BYTES,
             kind='input', code='CITIZEN_REQUEST_TOO_LARGE')
     archive._root(base)
     try:

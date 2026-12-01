@@ -69,7 +69,8 @@ class LocateTest(unittest.TestCase):
                          hashlib.sha256('무료 행사 무료'.encode('utf-8')).hexdigest())
         cases = [(base, 'EVIDENCE_QUOTE_AMBIGUOUS', '$.evidence[0].quote'),
                  (dict(base, quote='유료'), 'EVIDENCE_QUOTE_NOT_FOUND', '$.evidence[0].quote')]
-        cases += [(dict(base, occurrence=bad), 'EVIDENCE_OCCURRENCE_INVALID', '$.evidence[0].occurrence') for bad in (0, 3, True, '1')]
+        cases += [(dict(base, occurrence=bad), 'EVIDENCE_OCCURRENCE_INVALID', '$.evidence[0].occurrence') for bad in (0, 3, True, '1', None)]
+        cases.append((dict(base, quote='행사', occurrence=None), 'EVIDENCE_OCCURRENCE_INVALID', '$.evidence[0].occurrence'))
         for evidence, code, path in cases:
             with self.subTest(evidence=evidence), self.assertRaises(ExtractionError) as caught:
                 located(evidence)
@@ -165,7 +166,14 @@ class CitizenApiRunTest(unittest.TestCase):
         self.assertEqual(summary['status'], 'declared_reviewed')
 
     def test_large_document_and_unknown_schema_fail_before_any_record(self):
-        from processing.extraction.api import run_api
+        from processing.extraction.api import request_bytes, run_api
+        # 첫 요청은 한도 안이어도 오류 경로가 붙는 재시도 요청이 넘칠 수 있으면 거부한다.
+        base = len(request_bytes(DOCUMENT, citizen.DEFAULT_MODEL, None, citizen.API_PROMPT_VERSION))
+        with patch('processing.extraction.chunks.REQUEST_LIMIT_BYTES', base + 100), \
+                patch('processing.extraction.api._exchange', side_effect=AssertionError('network')):
+            with self.assertRaises(ExtractionError) as caught:
+                run_api(self.input, 'fixture-nfc-v1', self.root, RUN, schema_version=citizen.SCHEMA_VERSION)
+        self.assertEqual(caught.exception.code, 'CITIZEN_REQUEST_TOO_LARGE')
         with patch('processing.extraction.chunks.REQUEST_LIMIT_BYTES', 10), \
                 patch('processing.extraction.api._exchange', side_effect=AssertionError('network')):
             with self.assertRaises(ExtractionError) as caught:
