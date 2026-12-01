@@ -64,3 +64,10 @@ test("종료 신호를 받으면 정리 후 바로 끝낸다", () => {
   assert.match(text, /^trap 'exit 143' TERM$/m);
   assert.doesNotMatch(text, /trap cleanup [A-Z ]*(INT|TERM)/);
 });
+
+test("준비 확인은 요청마다 시간 제한을 두고 경과 시간으로 끝낸다", () => {
+  const text = readFileSync(script, "utf8");
+  assert.match(text, /curl -sf --connect-timeout 1 --max-time 2 "http:\/\/127\.0\.0\.1:\$PORT\/health"/);
+  assert.match(text, /deadline=\$\(\(SECONDS \+ 90\)\)/);
+  assert.match(text, /while \[ "\$SECONDS" -lt "\$deadline" \]; do/);
+});

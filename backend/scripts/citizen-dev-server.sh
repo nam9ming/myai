@@ -76,9 +76,11 @@ port_free "$PORT" || { echo "준비하는 사이 포트 ${PORT}를 다른 프로
 CORS_ALLOWED_ORIGIN="$ORIGIN" "$JAVA" -jar "$JAR" --server.port="$PORT" >"$WORK/server.log" 2>&1 &
 server=$!
 ready=""
-for _ in $(seq 90); do
+deadline=$((SECONDS + 90))  # 응답하지 않는 서버에도 90초 안에 끝나게 경과 시간으로 제한한다.
+while [ "$SECONDS" -lt "$deadline" ]; do
   kill -0 "$server" 2>/dev/null || break  # 이 스크립트가 띄운 서버가 살아 있을 때만 준비로 본다.
-  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && kill -0 "$server" 2>/dev/null && { ready=1; break; }
+  curl -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null \
+    && kill -0 "$server" 2>/dev/null && { ready=1; break; }
   sleep 1
 done
 if [ -z "$ready" ]; then
