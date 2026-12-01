@@ -301,7 +301,7 @@ class HomePage extends StatelessWidget {
             app.mode == 'api'
                 ? const SectionHeading(
                     '공개된 소식',
-                    description: '사람이 검토해 공개한 공지예요. 신청 전 원문을 확인해주세요.',
+                    description: '공지 원문을 AI로 정리한 내용이에요. 신청 전 원문을 확인해주세요.',
                   )
                 : const SectionHeading(
                     '공개 조회 결과',
