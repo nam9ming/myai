@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync } from "node:fs";
 import { basename } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +53,22 @@ test("묶음을 새 릴리스로 펼치고 빠진 웹은 직전 릴리스에서 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar2");
   assert.equal(readFileSync(join(root, "current", "web", "index.html"), "utf8"), "<p>1</p>");
+});
+
+test("첫 배포가 실패하면 current를 남기지 않고, 임시 폴더를 못 만들어도 잠금을 남기지 않는다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  const first = bundle(work, "first", { REVISION: SHA, "backend.jar": "bad" });
+  assert.equal(receive(root, first, SHA, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }).status, 4);
+  assert.ok(!existsSync(join(root, "current")));
+  assert.ok(!existsSync(join(root, ".lock")));
+  chmodSync(join(root, "releases"), 0o500);
+  try {
+    assert.notEqual(receive(root, first, SHA).status, 0);
+    assert.ok(!existsSync(join(root, ".lock")));
+  } finally {
+    chmodSync(join(root, "releases"), 0o700);
+  }
 });
 
 test("헬스체크·재시작이 실패하면 직전 릴리스로 되돌리고 같은 커밋 재배포도 직전을 지우지 않는다", () => {

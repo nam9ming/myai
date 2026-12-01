@@ -45,16 +45,22 @@ sha=${SSH_ORIGINAL_COMMAND:-${1:-}}
 
 mkdir -p "$ROOT/releases"
 mkdir "$ROOT/.lock" 2>/dev/null || fail "다른 배포가 진행 중입니다." 3
-staging=$(mktemp -d "$ROOT/releases/.incoming.XXXXXX")
+# 잠금을 잡은 직후에 정리를 등록해, 이후 어느 단계에서 실패해도 잠금이 남지 않게 한다.
+staging=
 previous=
 switched=0
 finished=0
 cleanup() {
-  rm -rf "$staging" "$staging.tgz"
+  [[ -n $staging ]] && rm -rf "$staging" "$staging.tgz"
   # current를 바꾼 뒤 성공 전에 끝났으면(신호·연결 끊김·예상 못 한 오류) 직전 릴리스로 되돌린다.
-  if (( switched && !finished )) && [[ -n $previous && -d $previous ]]; then
-    point_current "$previous"
-    restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
+  # 직전 릴리스가 없으면 실패한 릴리스를 서비스하지 않도록 current를 지운다.
+  if (( switched && !finished )); then
+    if [[ -n $previous && -d $previous ]]; then
+      point_current "$previous"
+      restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
+    else
+      rm -f "$ROOT/current"
+    fi
   fi
   rmdir "$ROOT/.lock" 2>/dev/null || true
 }
@@ -62,6 +68,7 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+staging=$(mktemp -d "$ROOT/releases/.incoming.XXXXXX")
 
 head -c $((MAX_BYTES + 1)) > "$staging.tgz"
 size=$(wc -c < "$staging.tgz")
@@ -124,4 +131,4 @@ if [[ -n $previous && -d $previous ]]; then
   restart || echo "직전 릴리스 재시작도 실패했습니다." >&2
   fail "새 릴리스가 뜨지 않아 직전 릴리스로 되돌렸습니다." 4
 fi
-fail "새 릴리스가 뜨지 않았고 되돌릴 릴리스가 없습니다." 4
+fail "새 릴리스가 뜨지 않았고 되돌릴 릴리스가 없어 current를 지웁니다." 4
