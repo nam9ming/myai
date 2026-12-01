@@ -59,7 +59,16 @@ sed "s#__ROOT__#$ROOT#g" "$HERE/Caddyfile.noctide" > "$ROOT/shared/Caddyfile.noc
 mkdir -p "$HOME/Library/LaunchAgents"
 sed "s#__ROOT__#$ROOT#g" "$HERE/$LABEL.plist" > "$HOME/Library/LaunchAgents/$LABEL.plist"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist"
+# bootout은 비동기라 해제가 끝나기 전에 bootstrap하면 실패한다. 해제를 기다렸다가 몇 번 다시 시도한다.
+for ((attempt = 0; attempt < 15; attempt++)); do
+  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+  sleep 1
+done
+for ((attempt = 0; attempt < 5; attempt++)); do
+  launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist" 2>/dev/null && break
+  sleep 2
+done
+launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || { echo "백엔드 launchd 서비스를 등록하지 못했습니다." >&2; exit 1; }
 
 "$HERE/authorize-key.sh" "$ROOT" "$PUBKEY"
 
