@@ -174,7 +174,7 @@ class CitizenNoticeServiceTest {
                 .putArray("evidence_ids").add("body-quote");
         revision(partial).putObject("locations").put("knowledge", "not_stated").put("reason", "장소 없음").putNull("value").putArray("evidence_ids");
         records.put(CURRENT, published(CURRENT, "synthetic", payload, town, partial));
-        when(geocodes.find(any())).thenReturn(Map.of(
+        when(geocodes.find(any(), any())).thenReturn(Map.of(
                 geocode("가상시민센터", "matched", "공도읍").locationSha256(), geocode("가상시민센터", "matched", "공도읍"),
                 geocode("가상도서관", "ambiguous", null).locationSha256(), geocode("가상도서관", "ambiguous", null)));
         when(geocodes.currentImport()).thenReturn(Optional.of(new kr.ac.myai.backend.repository.CitizenGeocodeRepository.GeocodeImport(
@@ -217,6 +217,16 @@ class CitizenNoticeServiceTest {
         for (var n : places.places(null).path("data").path("notices"))
             if (n.path("event_id").asText().equals("30000000-0000-4000-8000-000000000040"))
                 assertThat(n.path("scope").asText()).isEqualTo("unknown");
+        // 제외한 읍면동(공도읍)에 진행 장소가 있어도 그 읍면동 필터로 다시 넣지 않는다. 지도 표시는 그대로 둔다.
+        revision(mixed).putObject("locations").put("knowledge", "known").putNull("reason").put("value", "가상시민센터")
+                .putArray("evidence_ids").add("body-quote");
+        records.put(CURRENT, published(CURRENT, "synthetic", payload, town, partial, mixed));
+        for (var n : places.places(null).path("data").path("notices"))
+            if (n.path("event_id").asText().equals("30000000-0000-4000-8000-000000000040")) {
+                assertThat(n.path("districts")).isEmpty();
+                assertThat(n.path("scope").asText()).isEqualTo("unknown");
+                assertThat(n.path("places")).hasSize(1);
+            }
         // '관내 일부'처럼 부분 범위는 전체가 아니다.
         assertThat(byEvent.get("30000000-0000-4000-8000-000000000030").path("scope").asText()).isEqualTo("unknown");
         // 좌표 저장소가 없으면(가져오기 전) 좌표 없이 지역 원문만으로 판단한다.

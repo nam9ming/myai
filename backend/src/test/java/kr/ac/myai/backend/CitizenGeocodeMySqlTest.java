@@ -43,12 +43,16 @@ class CitizenGeocodeMySqlTest {
             Flyway.configure().dataSource(database.url(), database.username(), database.password()).load().migrate();
             var jdbc = database.jdbc();
             var repository = new CitizenGeocodeRepository(jdbc);
-            repository.replace(header(2, 1), List.of(entry("안성맞춤아트홀", "matched"), entry("온라인", "unmatched")));
+            var first = header(2, 1);
+            repository.replace(first, List.of(entry("안성맞춤아트홀", "matched"), entry("온라인", "unmatched")));
             var second = header(1, 1);
             repository.replace(second, List.of(entry("안성맞춤아트홀", "matched")));
             // 두 번째 가져오기가 표 전체를 바꾼다. 앞 가져오기의 행은 남지 않는다.
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM citizen_location_geocodes", Long.class)).isEqualTo(1);
-            var found = repository.find(List.of(entry("안성맞춤아트홀", "matched").locationSha256(), entry("온라인", "x").locationSha256()));
+            var keys = List.of(entry("안성맞춤아트홀", "matched").locationSha256(), entry("온라인", "x").locationSha256());
+            // 이전 반입 ID로는 아무 행도 읽히지 않는다(반입 정보와 좌표가 섞이지 않는다).
+            assertThat(repository.find(first.importId(), keys)).isEmpty();
+            var found = repository.find(second.importId(), keys);
             assertThat(found).hasSize(1);
             assertThat(found.values().iterator().next().regionName()).isEqualTo("안성1동");
             assertThat(repository.currentImport().orElseThrow().importId()).isEqualTo(second.importId());

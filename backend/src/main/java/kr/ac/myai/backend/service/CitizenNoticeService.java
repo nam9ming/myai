@@ -103,8 +103,9 @@ public class CitizenNoticeService {
             texts.put(notice.path("event_id").textValue(), list);
             for (var text : list) keys.add(sha(text));
         }
-        var found = geocodes == null ? Map.<String, CitizenGeocodeRepository.Geocode>of() : geocodes.find(keys);
+        // 반입 정보를 먼저 읽고 그 반입의 행만 읽어, 응답의 좌표와 반입 정보가 항상 같은 반입이다.
         var latest = geocodes == null ? java.util.Optional.<CitizenGeocodeRepository.GeocodeImport>empty() : geocodes.currentImport();
+        var found = latest.isEmpty() ? Map.<String, CitizenGeocodeRepository.Geocode>of() : geocodes.find(latest.get().importId(), keys);
         if (latest.isPresent()) data.putObject("geocoding").put("import_id", latest.get().importId()).put("provider", latest.get().provider())
                 .put("imported_at", latest.get().importedAt().toString());
         else data.putNull("geocoding");
@@ -121,6 +122,9 @@ public class CitizenNoticeService {
             for (var region : known(notice.path("regions"))) segments.addAll(List.of(region.split("[,·/;，]")));
             // 제외 조각이 하나라도 있으면 '전체'에서 일부를 뺀 것이라 citywide로 두지 않는다(그 동네에 보이지 않게).
             boolean excluded = segments.stream().anyMatch(part -> part.contains("제외"));
+            // 제외 조각에 나온 읍면동은 진행 장소 좌표로도 다시 넣지 않는다.
+            var excludedDistricts = segments.stream().filter(part -> part.contains("제외"))
+                    .flatMap(part -> DISTRICTS.stream().filter(part::contains)).toList();
             for (var region : segments) {
                 region = region.strip();
                 if (region.isEmpty() || region.contains("제외")) continue;
@@ -146,6 +150,7 @@ public class CitizenNoticeService {
                         .put("matched_name", "keyword".equals(geocode.queryKind()) ? geocode.matchedName() : null);
                 if (DISTRICTS.contains(geocode.regionName())) districts.add(geocode.regionName());
             }
+            districts.removeAll(excludedDistricts);
             // 적용 지역에 특정 읍면동이 함께 나오면 전체가 아니다(진행 장소의 읍면동은 적용 범위를 줄이지 않는다).
             // 지역도 장소도 모르면 unknown이며 '안성시 전체'에서만 보인다.
             String scope = citywide && !excluded && regionDistricts.isEmpty() ? "citywide" : districts.isEmpty() ? "unknown" : "places";

@@ -45,7 +45,8 @@ public class CitizenGeocodeRepository {
         jdbc.query("SELECT state_key FROM citizen_geocode_state WHERE state_key = 1 FOR UPDATE", (row, i) -> row.getInt(1));
     }
 
-    public Map<String, Geocode> find(Collection<String> locationSha256s) {
+    /** 지정한 반입이 만든 행만 읽는다. 읽는 도중 표가 교체돼도 다른 반입의 좌표가 섞이지 않는다(없으면 미해결). */
+    public Map<String, Geocode> find(String importId, Collection<String> locationSha256s) {
         var result = new HashMap<String, Geocode>();
         if (locationSha256s.isEmpty()) return result;
         var named = new NamedParameterJdbcTemplate(jdbc);
@@ -56,8 +57,8 @@ public class CitizenGeocodeRepository {
             named.query("""
                     SELECT location_sha256, location_text, status, latitude, longitude, region_code, region_name,
                            matched_name, matched_address, query_kind, geocoded_at
-                    FROM citizen_location_geocodes WHERE location_sha256 IN (:keys)
-                    """, new MapSqlParameterSource("keys", chunk), (java.sql.ResultSet row) -> {
+                    FROM citizen_location_geocodes WHERE import_id = :importId AND location_sha256 IN (:keys)
+                    """, new MapSqlParameterSource("keys", chunk).addValue("importId", importId), (java.sql.ResultSet row) -> {
                 var geocode = new Geocode(row.getString(1), row.getString(2), row.getString(3), row.getBigDecimal(4),
                         row.getBigDecimal(5), row.getString(6), row.getString(7), row.getString(8), row.getString(9),
                         row.getString(10), row.getTimestamp(11).toInstant());
