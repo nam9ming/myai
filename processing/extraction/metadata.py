@@ -41,7 +41,11 @@ def parse_metadata(content, document, attempt_count):
     if value['schema_version'] != SCHEMA_VERSION:
         from .citizen import SCHEMA_VERSION as CITIZEN_SCHEMA_VERSION
         require(value['schema_version'] == CITIZEN_SCHEMA_VERSION, '$.schema_version', 'input')
-        require(value['execution_mode'] == 'manual_import', '$.execution_mode', 'input')
+    if value['execution_mode'] == 'api':
+        # 시민 API 실행은 위치를 계산하는 citizen-prompt-v2로만 기록하고, 기존 계약은 그 버전을 쓰지 않는다.
+        from .citizen import API_PROMPT_VERSION as CITIZEN_API_PROMPT_VERSION
+        require((value['schema_version'] != SCHEMA_VERSION) == (value['prompt_version'] == CITIZEN_API_PROMPT_VERSION),
+                '$.prompt_version', 'input')
     reasons = value['unavailable_reasons']
     require(type(reasons) is dict and set(reasons) <= set(NULLABLE), '$.unavailable_reasons', 'input')
     for key, reason in reasons.items():

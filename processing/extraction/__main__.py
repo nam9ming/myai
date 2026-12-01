@@ -26,7 +26,7 @@ def main():
             command.add_argument('run_id')
         else:
             command.add_argument('--input', required=True)
-        if name == 'prepare':
+        if name in ('prepare', 'run'):
             command.add_argument('--schema-version', default=SCHEMA_VERSION)
         if name == 'import':
             command.add_argument('--metadata', required=True)
@@ -49,7 +49,8 @@ def main():
             result = import_run(args.input, args.metadata, args.attempt, args.root)
         elif args.command == 'run':
             from .api import run_api
-            result = run_api(args.input, args.preprocessing_version, args.root, args.run_id, args.model)
+            result = run_api(args.input, args.preprocessing_version, args.root, args.run_id, args.model,
+                             args.schema_version)
         elif args.command == 'rules-run':
             result = run_rules(args.input, args.profile, args.preprocessing_version, args.root, args.run_id)
         elif args.command == 'rules-verify':
