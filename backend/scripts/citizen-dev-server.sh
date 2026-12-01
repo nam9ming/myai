@@ -30,7 +30,10 @@ cleanup() {
   [ -n "$container" ] && docker stop "$container" >/dev/null || true
   rm -rf "$WORK"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# 신호를 받으면 그 자리에서 끝낸다(정리는 EXIT 트랩). 정리만 하고 계속 진행하지 않게 한다.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 MYSQL_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
 MYSQL_ROOT_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(16))')

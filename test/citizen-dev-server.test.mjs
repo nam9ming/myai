@@ -56,3 +56,11 @@ test("다른 프로그램이 포트를 쓰고 있으면 Docker·Java 전에 실�
     blocker.close();
   }
 });
+
+test("종료 신호를 받으면 정리 후 바로 끝낸다", () => {
+  const text = readFileSync(script, "utf8");
+  assert.match(text, /^trap cleanup EXIT$/m);
+  assert.match(text, /^trap 'exit 130' INT$/m);
+  assert.match(text, /^trap 'exit 143' TERM$/m);
+  assert.doesNotMatch(text, /trap cleanup [A-Z ]*(INT|TERM)/);
+});
