@@ -35,7 +35,7 @@ function receive(root, file, sha, env = {}) {
 }
 
 test("배포 스크립트는 셸 문법이 맞다", () => {
-  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh"]) {
+  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh", "install-daemons.sh"]) {
     const result = spawnSync("bash", ["-n", `${dir}/${name}`], { encoding: "utf8" });
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
@@ -140,12 +140,22 @@ test("current 링크는 임시 링크의 rename으로 바꾸고 launchd에 설�
   assert.match(readFileSync(`${dir}/dev.noctide.myai-backend.plist`, "utf8"), /<key>DEPLOY_ROOT<\/key>\s*<string>__ROOT__<\/string>/);
 });
 
-test("로그인할 때 colima를 한 번 켜는 서비스를 설치하고 계속 다시 띄우지는 않는다", () => {
-  const plist = readFileSync(`${dir}/dev.noctide.colima.plist`, "utf8");
-  assert.match(plist, /<string>\/opt\/homebrew\/bin\/colima<\/string>\s*<string>start<\/string>/);
-  assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
-  assert.doesNotMatch(plist, /KeepAlive/);
-  assert.match(readFileSync(`${dir}/setup.sh`, "utf8"), /install_agent dev\.noctide\.colima\ninstall_agent "\$LABEL"/);
+test("MySQL·백엔드는 배포 계정 권한의 시스템 서비스로 로그인 없이 뜨고 설치는 sudo에서만 된다", () => {
+  for (const label of ["dev.noctide.myai-mysql", "dev.noctide.myai-backend"]) {
+    const plist = readFileSync(`${dir}/${label}.plist`, "utf8");
+    assert.match(plist, /<key>UserName<\/key>\s*<string>__USER__<\/string>/, label);
+    assert.match(plist, /<key>KeepAlive<\/key>\s*<true\/>/, label);
+  }
+  const setup = readFileSync(`${dir}/setup.sh`, "utf8");
+  assert.match(setup, /bind-address=127\.0\.0\.1\nport=3307/);
+  assert.doesNotMatch(setup, /docker|colima|launchctl bootstrap/);
+  const receiveText = readFileSync(`${dir}/receive.sh`, "utf8");
+  assert.match(receiveText, /launchctl print "system\/\$SERVICE"/);
+  assert.doesNotMatch(receiveText, /gui\//);
+  const install = readFileSync(`${dir}/install-daemons.sh`, "utf8");
+  assert.match(install, /plutil -extract UserName raw/);
+  const result = spawnSync("bash", [`${dir}/install-daemons.sh`], { encoding: "utf8" });
+  assert.equal(result.status, 2, "sudo 없이 실행하면 설치하지 않는다");
 });
 
 test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔드는 루프백에만 연다", () => {

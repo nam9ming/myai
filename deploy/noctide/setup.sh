@@ -1,9 +1,9 @@
 #!/bin/bash
 # 맥미니 최초 준비(배포 계정으로 실행, sudo 불필요). 다시 실행해도 이미 만든 비밀값·DB·인증서는 그대로 둔다.
 #   사용: deploy/noctide/setup.sh <CI 배포용 SSH 공개키 파일>
-# 하는 일: Java 21 설치, 배포 폴더·DB 접속값, MySQL 8.4.13 컨테이너(127.0.0.1:3307), 자체 서명 원본 인증서,
-#          백엔드 launchd 서비스, 배포 키(강제 명령 receive.sh), Caddy 사이트 블록 생성.
-# Caddy 적용(/etc/caddy)은 root 권한이 필요해 하지 않는다. README의 직접 할 일을 따른다.
+# 하는 일: Java 21·MySQL 8.4 설치, 배포 폴더·DB 접속값, MySQL 데이터 폴더 초기화(127.0.0.1:3307),
+#          자체 서명 원본 인증서, 배포 키(강제 명령 receive.sh), Caddy 사이트 블록과 시스템 서비스 plist 생성.
+# 시스템 서비스 설치(install-daemons.sh)와 Caddy 적용(/etc/caddy)은 root 권한이 필요해 하지 않는다. README를 따른다.
 set -euo pipefail
 umask 077
 export PATH=/opt/homebrew/bin:$PATH
@@ -13,10 +13,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 PUBKEY=${1:?CI 배포용 SSH 공개키 파일 경로를 인자로 주세요.}
 "$HERE/authorize-key.sh" --check "$PUBKEY"   # 잘못된 키면 아무것도 설치하기 전에 멈춘다.
 JAVA=/opt/homebrew/opt/openjdk@21/bin/java
-LABEL=dev.noctide.myai-backend
+MYSQL=/opt/homebrew/opt/mysql@8.4/bin
 
 [[ -x $JAVA ]] || brew install openjdk@21
-mkdir -p "$ROOT"/{bin,shared,releases,logs,certs}
+[[ -x $MYSQL/mysqld ]] || brew install mysql@8.4
+mkdir -p "$ROOT"/{bin,shared/launchd,releases,logs,certs,mysql}
 install -m 700 "$HERE/receive.sh" "$HERE/run-backend.sh" "$ROOT/bin/"
 
 if [[ ! -f $ROOT/shared/env ]]; then
@@ -29,25 +30,42 @@ if [[ ! -f $ROOT/shared/env ]]; then
     printf "JAVA='%s'\n" "$JAVA"
   } > "$ROOT/shared/env"
 fi
+set -a
+# shellcheck source=/dev/null
+source "$ROOT/shared/env"
+set +a
 
-if [[ $(docker inspect -f '{{.State.Running}}' myai-mysql 2>/dev/null) == false ]]; then
-  docker start myai-mysql >/dev/null
-elif ! docker inspect myai-mysql >/dev/null 2>&1; then
-  (
-    set -a
-    # shellcheck source=/dev/null
-    source "$ROOT/shared/env"
-    set +a
-    docker run -d --name myai-mysql --restart unless-stopped -p 127.0.0.1:3307:3306 \
-      -v myai-mysql-data:/var/lib/mysql -e MYSQL_DATABASE=myai -e MYSQL_USER=myai \
-      -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD mysql:8.4.13 >/dev/null
-  )
+# MySQL은 루프백 3307에만 연다. 소켓·데이터·로그는 배포 폴더 안에 둔다.
+cat > "$ROOT/shared/my.cnf" <<EOF
+[mysqld]
+datadir=$ROOT/mysql/data
+socket=$ROOT/mysql/mysqld.sock
+pid-file=$ROOT/mysql/mysqld.pid
+log-error=$ROOT/logs/mysql.err
+bind-address=127.0.0.1
+port=3307
+mysqlx=OFF
+EOF
+
+if [[ ! -d $ROOT/mysql/data ]]; then
+  ! nc -z 127.0.0.1 3307 2>/dev/null || { echo "127.0.0.1:3307을 다른 프로그램이 쓰고 있습니다." >&2; exit 1; }
+  "$MYSQL/mysqld" --defaults-file="$ROOT/shared/my.cnf" --initialize-insecure
+  # 처음 한 번만 임시로 띄워 DB·계정을 만들고 root 비밀번호를 정한 뒤 내린다. 이후는 시스템 서비스가 띄운다.
+  "$MYSQL/mysqld" --defaults-file="$ROOT/shared/my.cnf" &
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    "$MYSQL/mysqladmin" --socket="$ROOT/mysql/mysqld.sock" -uroot ping --silent >/dev/null 2>&1 && break
+    sleep 1
+  done
+  "$MYSQL/mysql" --socket="$ROOT/mysql/mysqld.sock" -uroot <<EOF
+CREATE DATABASE myai CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'myai'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+CREATE USER 'myai'@'localhost' IDENTIFIED BY '$DB_PASSWORD';
+GRANT ALL PRIVILEGES ON myai.* TO 'myai'@'127.0.0.1', 'myai'@'localhost';
+ALTER USER 'root'@'localhost' IDENTIFIED BY '$MYSQL_ROOT_PASSWORD';
+EOF
+  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$MYSQL/mysqladmin" --socket="$ROOT/mysql/mysqld.sock" -uroot shutdown
+  wait
 fi
-for ((attempt = 0; attempt < 90; attempt++)); do
-  docker exec myai-mysql mysqladmin ping -h 127.0.0.1 --silent >/dev/null 2>&1 && break
-  sleep 1
-done
-(( attempt < 90 )) || { echo "MySQL 컨테이너가 준비되지 않았습니다." >&2; exit 1; }
 
 if [[ ! -f $ROOT/certs/origin.key ]]; then
   # Cloudflare SSL "Full" 모드용 원본 인증서. 브라우저는 Cloudflare 인증서를 보므로 자체 서명으로 충분하다.
@@ -60,27 +78,13 @@ openssl x509 -in "$ROOT/certs/origin.crt" -noout -text | grep -q 'DNS:\*\.noctid
   || { echo "원본 인증서에 *.noctide.dev SAN이 없습니다." >&2; exit 1; }
 
 sed "s#__ROOT__#$ROOT#g" "$HERE/Caddyfile.noctide" > "$ROOT/shared/Caddyfile.noctide"
-
-install_agent() {
-  local label=$1 plist="$HOME/Library/LaunchAgents/$1.plist"
-  sed "s#__ROOT__#$ROOT#g" "$HERE/$label.plist" > "$plist"
-  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-  # bootout은 비동기라 해제가 끝나기 전에 bootstrap하면 실패한다. 해제를 기다렸다가 몇 번 다시 시도한다.
-  for ((attempt = 0; attempt < 15; attempt++)); do
-    launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || break
-    sleep 1
-  done
-  for ((attempt = 0; attempt < 5; attempt++)); do
-    launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null && break
-    sleep 2
-  done
-  launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || { echo "launchd 서비스 $label을 등록하지 못했습니다." >&2; exit 1; }
-}
-mkdir -p "$HOME/Library/LaunchAgents"
-# 로그인할 때 colima를 켠다(이미 켜져 있으면 그대로). MySQL 컨테이너는 unless-stopped라 Docker와 함께 뜬다.
-install_agent dev.noctide.colima
-install_agent "$LABEL"
+for label in dev.noctide.myai-mysql dev.noctide.myai-backend; do
+  sed -e "s#__ROOT__#$ROOT#g" -e "s#__USER__#$(id -un)#g" -e "s#__HOME__#$HOME#g" -e "s#__MYSQLD__#$MYSQL/mysqld#g" \
+    "$HERE/$label.plist" > "$ROOT/shared/launchd/$label.plist"
+  plutil -lint "$ROOT/shared/launchd/$label.plist" >/dev/null
+done
 
 "$HERE/authorize-key.sh" "$ROOT" "$PUBKEY"
 
-echo "준비 완료: $ROOT (MySQL 127.0.0.1:3307, 백엔드 127.0.0.1:8080, Caddy 블록 $ROOT/shared/Caddyfile.noctide)"
+echo "준비 완료: $ROOT (MySQL 127.0.0.1:3307, 백엔드 127.0.0.1:8080)"
+echo "다음: sudo $HERE/install-daemons.sh 로 시스템 서비스를 설치하고, Caddy 블록 $ROOT/shared/Caddyfile.noctide 를 적용한다."

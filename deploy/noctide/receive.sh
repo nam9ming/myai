@@ -24,16 +24,24 @@ point_current() {
 }
 
 restart() {
-  # 시험은 DEPLOY_RESTART로 대신한다. 실제로는 사용자 launchd 서비스를 다시 띄운다.
-  if [[ -n ${DEPLOY_RESTART:-} ]]; then bash -c "$DEPLOY_RESTART"; else launchctl kickstart -k "gui/$(id -u)/$SERVICE"; fi
+  # 시험은 DEPLOY_RESTART로 대신한다. 시스템 서비스는 일반 계정이 kickstart할 수 없으므로,
+  # 배포 계정이 소유한 프로세스를 끝내 launchd(KeepAlive)가 새로 띄우게 한다.
+  if [[ -n ${DEPLOY_RESTART:-} ]]; then bash -c "$DEPLOY_RESTART"; return; fi
+  launchctl print "system/$SERVICE" >/dev/null 2>&1 || return 1
+  local pid
+  pid=$(service_pid)
+  if [[ -n $pid ]]; then kill -TERM "$pid"; fi
 }
 
 stop_service() {
   # current가 없으면 launchd가 다시 띄워도 JAR을 찾지 못해 응답하지 않는다. 다음 배포의 restart가 다시 띄운다.
-  if [[ -n ${DEPLOY_STOP:-} ]]; then bash -c "$DEPLOY_STOP"; else launchctl kill TERM "gui/$(id -u)/$SERVICE" 2>/dev/null || true; fi
+  if [[ -n ${DEPLOY_STOP:-} ]]; then bash -c "$DEPLOY_STOP"; return; fi
+  local pid
+  pid=$(service_pid)
+  if [[ -n $pid ]]; then kill -TERM "$pid" 2>/dev/null || true; fi
 }
 
-service_pid() { launchctl print "gui/$(id -u)/$SERVICE" 2>/dev/null | awk '$1 == "pid" {print $3; exit}'; }
+service_pid() { launchctl print "system/$SERVICE" 2>/dev/null | awk '$1 == "pid" {print $3; exit}'; }
 
 healthy() {
   if [[ -n ${DEPLOY_HEALTH:-} ]]; then bash -c "$DEPLOY_HEALTH"; return; fi

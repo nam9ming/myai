@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 시스템 서비스(LaunchDaemon). 로그인 없이 배포 계정 권한으로 MySQL 8.4를 127.0.0.1:3307에 띄운다.
+     setup.sh가 __ROOT__·__USER__·__MYSQLD__를 바꿔 shared/launchd에 만들고, install-daemons.sh가 sudo로 설치한다. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.noctide.myai-mysql</string>
+  <key>UserName</key>
+  <string>__USER__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__MYSQLD__</string>
+    <string>--defaults-file=__ROOT__/shared/my.cnf</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+</dict>
+</plist>
