@@ -17,7 +17,7 @@ from .capture import (
     CAPTURE_ROOT, bundle_directory, open_archive, private_stat, read_receipt, validate_name, write_complete, write_new,
 )
 from .cli import CollectionArguments
-from .d03_sources import ITEM_METHODS, capture_assets
+from .d03_sources import ITEM_METHODS, TCS_METHOD, capture_assets, tcs_lines
 from .official_web import BOARDS, board_detail_url, detail_url
 
 PRIVATE_ROOT = CAPTURE_ROOT.parent
@@ -139,20 +139,66 @@ def _prepared_documents(private_root: Path) -> list[tuple[str, dict]]:
             try:
                 private_stat(directory)
                 receipt = read_receipt(directory, "source-import.json")
+                documents = receipt.get("documents")
+                if not isinstance(documents, list) or not all(
+                        isinstance(document, dict) and isinstance(document.get("official_url"), str)
+                        and isinstance(document.get("document_id"), str)
+                        # 등록 방식이 없거나 형식이 다르면 본문 중복 대조를 할 수 없으므로 준비본 전체를 믿지 않는다.
+                        and re.fullmatch(r"[a-z0-9-]{1,100}", str(document.get("collection_method"))) is not None
+                        for document in documents):
+                    raise ValueError("기존 D03 준비본을 확인할 수 없습니다.")
+                if any(document["collection_method"] == TCS_METHOD for document in documents):
+                    try:
+                        review = read_receipt(directory, "review.json")
+                    except FileNotFoundError:  # 완료 파일보다 먼저 쓰므로 없으면 바뀐 준비본이다.
+                        raise ValueError("기존 D03 준비본을 확인할 수 없습니다.") from None
+                    _attach_tcs_source(review, documents)
             except FileNotFoundError:
                 continue
             finally:
                 os.close(directory)
-            documents = receipt.get("documents")
-            if not isinstance(documents, list) or not all(
-                    isinstance(document, dict) and isinstance(document.get("official_url"), str)
-                    and isinstance(document.get("document_id"), str)
-                    # 등록 방식이 없거나 형식이 다르면 본문 중복 대조를 할 수 없으므로 준비본 전체를 믿지 않는다.
-                    and re.fullmatch(r"[a-z0-9-]{1,100}", str(document.get("collection_method"))) is not None
-                    for document in documents):
-                raise ValueError("기존 D03 준비본을 확인할 수 없습니다.")
             found.extend((name, document) for document in documents)
     return found
+
+
+def _attach_tcs_source(review: dict, documents: list[dict]) -> None:
+    """TCS 문서는 원문 주소가 모두 같아, 함께 보관한 검토 입력의 묶음 이름·줄 번호를 `tcs_source`로 붙인다(대조용, 저장 안 함)."""
+    choices = review.get("documents")
+    if (review.get("archive_kind") != "tcs" or not isinstance(review.get("archive_name"), str)
+            or not isinstance(choices, list) or len(choices) != len(documents)
+            or any(not isinstance(choice, dict) or choice.get("document_id") != document["document_id"]
+                   or not isinstance(choice.get("asset"), str) or document["collection_method"] != TCS_METHOD
+                   for choice, document in zip(choices, documents))):
+        raise ValueError("기존 D03 준비본을 확인할 수 없습니다.")
+    for choice, document in zip(choices, documents):
+        document["tcs_source"] = (review["archive_name"], choice["asset"])
+
+
+def _check_tcs_works(private_root: Path, documents: list[dict], seqs: list[str]) -> None:
+    """TCS 행은 모두 같은 원문 주소를 쓰므로 주소 대신 공사 일련번호(seq)로 대조한다. 같은 seq는 모든 준비본에서 한 문서 ID
+    (그 문서의 새 버전 포함)만 받는다. 기존 준비본의 줄 번호는 그 TCS 묶음을 다시 대조해 seq로 바꾼다.
+
+    shortcut: 준비마다 기존 TCS 묶음을 다시 읽는다(묶음마다 한 번). 묶음이 많아져 느려지면 준비 기록에 seq를 남긴다.
+    """
+    if not seqs:
+        return
+    keys = dict(zip(seqs, (document["document_id"] for document in documents)))
+    lines: dict[str, dict[str, str]] = {}
+    for source, other in _prepared_documents(private_root):
+        if other["collection_method"] != TCS_METHOD:
+            continue
+        archive, line = other["tcs_source"]
+        if archive not in lines:
+            try:
+                lines[archive] = tcs_lines(private_root, archive)
+            except (OSError, ValueError):
+                raise ValueError(f"기존 D03 준비본 {source}의 TCS 묶음 {archive}을 다시 확인할 수 없습니다.") from None
+        seq = lines[archive].get(line)
+        if seq is None:
+            raise ValueError(f"기존 D03 준비본 {source}의 TCS 줄 {line}을 묶음 {archive}에서 찾을 수 없습니다.")
+        if seq in keys and keys[seq] != other["document_id"]:
+            raise ValueError(f"TCS 공사 {seq}가 D03 준비본 {source}에 다른 문서 ID로 이미 있습니다. "
+                             "내용이 바뀌었으면 기존 문서 ID의 새 버전으로 준비합니다.")
 
 
 def _check_board_notices(private_root: Path, name: str, documents: list[dict]) -> None:
@@ -245,6 +291,8 @@ def prepare(input_path: Path, name: str, private_root: Path) -> dict:
     }
     _check_board_notices(private_root, name, result["documents"])
     _check_items(private_root, result["documents"])
+    _check_tcs_works(private_root, result["documents"],
+                     [assets[item["asset"]]["seq"] for item in choices] if kind == "tcs" else [])
     output = (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(output) > MAX_BYTES:
         raise ValueError("D03 등록 입력이 8 MiB를 초과했습니다.")
