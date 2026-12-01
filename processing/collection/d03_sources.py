@@ -1,6 +1,7 @@
 """수집 기록과 비공개 원본을 대조해 등록에 필요한 정보를 돌려준다."""
 
 import hashlib
+import json
 from pathlib import Path
 import re
 
@@ -19,6 +20,7 @@ from .odcloud import ODCLOUD_SECTION, read_odcloud_snapshot
 from .portal import read_portal_snapshot
 from .road_closures import CLOSURE_SECTION, read_road_closure_snapshot
 from .road_works import PARSER_VERSION as ROAD_PARSER_VERSION, parse_road_detail
+from .tcs_works import TCS_SECTION, read_tcs_snapshot
 
 
 _ARCHIVES = {
@@ -176,6 +178,27 @@ _API_ARCHIVES = {
 }
 
 
+TCS_METHOD = "utic-tcs-csv"
+
+
+def _tcs_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict[str, dict]:
+    """TCS 공사정보는 CSV 파일 하나라 안성 선택 행(`rows`)의 CSV 줄 번호가 원본 키다.
+
+    `read_tcs_snapshot`이 원본 해시와 선택 결과를 먼저 다시 만든다. 원본이 늘 깨진 줄을 내므로 `partial`도 받는다.
+    모든 행이 같은 원본·레퍼런스 주소를 쓰므로 주소 중복 대조(`ITEM_METHODS`)에서 빠진다. 내려받은 시각은 기록에 없어
+    들여온 시각(`imported_at`, 내려받은 뒤)을 수신 시각으로 쓴다.
+    shortcut: 다른 날 받은 CSV의 같은 공사(seq)는 줄 번호가 달라 대조하지 않는다. 날마다 등록하게 되면 seq로 대조한다.
+    """
+    selection, receipt = read_tcs_snapshot(private_root, name)
+    lines = {str(row["record"]["line"]) for row in json.loads(selection)["rows"]}
+    if not asset_keys <= lines:
+        raise ValueError("선택한 줄이 TCS 안성 선택 결과(rows)에 없습니다.")
+    asset = {"raw_asset_path": (Path(TCS_SECTION) / name / receipt["source_file"]).as_posix(),
+             "raw_sha256": receipt["sha256"], "official_url": receipt["reference_url"],
+             "collected_at": receipt["imported_at"], "collection_method": TCS_METHOD}
+    return {key: dict(asset) for key in sorted(asset_keys, key=int)}
+
+
 def _welfare_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict[str, dict]:
     """보관한 목록·상세 응답의 해시와 파싱 결과를 현재 파서로 다시 만들어 대조한다."""
     if not isinstance(asset_keys, set) or not asset_keys:
@@ -313,7 +336,7 @@ def capture_assets(private_root: Path, archive_kind: str, archive_name: str,
     """정해진 수집 경로 안의 원본만 읽으며 파일이나 기록을 바꾸지 않는다."""
     if not isinstance(archive_kind, str) or (archive_kind not in _ARCHIVES and archive_kind not in _WEB_ARCHIVES
                                              and archive_kind not in _API_ARCHIVES and archive_kind not in _READ_ARCHIVES
-                                             and archive_kind not in ("media", "welfare")):
+                                             and archive_kind not in ("media", "welfare", "tcs")):
         raise ValueError("지원하지 않는 수집 기록 종류입니다.")
     if not isinstance(archive_name, str):
         raise ValueError("수집 이름이 유효하지 않습니다.")
@@ -328,6 +351,8 @@ def capture_assets(private_root: Path, archive_kind: str, archive_name: str,
         raise ValueError("선택한 수집 원본 키가 유효하지 않습니다.")
     if archive_kind == "media":
         return read_media_assets(private_root, archive_name, asset_keys)
+    if archive_kind == "tcs":
+        return _tcs_assets(private_root, archive_name, asset_keys)
     if archive_kind in _WEB_ARCHIVES:
         return _web_assets(private_root, archive_kind, archive_name, asset_keys)
     if archive_kind in _API_ARCHIVES:
