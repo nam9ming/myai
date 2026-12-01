@@ -36,7 +36,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
-    final f = app.prototype.districts.contains(widget.query.district)
+    final f = app.districts.contains(widget.query.district)
         ? widget.query
         : widget.query.copyWith(district: citywide);
     final items = filterNotices(app.items, f, app.settings, app.day);

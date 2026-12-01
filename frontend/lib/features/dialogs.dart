@@ -72,7 +72,7 @@ class _RegionDialogState extends State<_RegionDialog> {
               _select(
                 '동네',
                 draft.district,
-                widget.state.prototype.districts,
+                widget.state.districts,
                 (v) => setState(() => draft = draft.copyWith(district: v)),
               ),
             ],
@@ -189,13 +189,13 @@ class _FilterDialogState extends State<_FilterDialog> {
             DropdownButtonFormField<String>(
               key: ValueKey(draft.district),
               initialValue:
-                  widget.state.prototype.districts.contains(draft.district)
+                  widget.state.districts.contains(draft.district)
                   ? draft.district
                   : citywide,
               decoration: const InputDecoration(labelText: '동네'),
               isExpanded: true,
               items: [
-                for (final v in widget.state.prototype.districts)
+                for (final v in widget.state.districts)
                   DropdownMenuItem(
                     value: v,
                     child: Text(v, style: type(13)),

@@ -41,6 +41,28 @@ class AppState extends ChangeNotifier {
   }
   DateTime get day => repository.day;
   bool get isPrototype => mode == 'prototype';
+  // api 모드의 동네 선택지는 장소 API가 주는 안성시 15개 읍면동이다.
+  // 시제품 설정의 '기타 읍·면' 묶음은 공지 districts와 맞지 않아 그 동네 소식이 보이지 않는다.
+  static const citizenDistricts = [
+    citywide,
+    '안성1동',
+    '안성2동',
+    '안성3동',
+    '공도읍',
+    '대덕면',
+    '보개면',
+    '고삼면',
+    '금광면',
+    '미양면',
+    '삼죽면',
+    '서운면',
+    '양성면',
+    '원곡면',
+    '일죽면',
+    '죽산면',
+  ];
+  List<String> get districts =>
+      mode == 'api' ? citizenDistricts : prototype.districts;
   String get savedKey => 'yeogi-saved-v2-$mode';
   dynamic _read(String key) {
     try {
@@ -65,7 +87,7 @@ class AppState extends ChangeNotifier {
       settings = settings.copyWith(
         city: prototype.cities[settings.province]?.first ?? '안성시',
       );
-    if (!prototype.districts.contains(settings.district))
+    if (!districts.contains(settings.district))
       settings = settings.copyWith(district: citywide);
     onboarding = settings.copyWith();
     final existing = _read(savedKey);
