@@ -123,13 +123,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # 검사가 늦게 끝난 옛 커밋이 최신 배포를 덮지 않도록, develop 최신 커밋일 때만 보낸다.
+      - name: develop 최신 커밋인지 확인
+        run: |
+          tip=$(git ls-remote origin refs/heads/develop | cut -f1)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::notice::develop 최신 커밋이 아니라 배포를 건너뜁니다. 최신 커밋의 CI가 배포한다."
+            echo "SKIP_DEPLOY=1" >> "$GITHUB_ENV"
+          fi
+
       - uses: actions/download-artifact@v8
+        if: env.SKIP_DEPLOY != '1'
         with:
           name: backend-${{ github.sha }}
           path: jar
 
       - name: 프런트 웹 빌드
-        if: hashFiles('frontend/pubspec.yaml') != ''
+        if: env.SKIP_DEPLOY != '1' && hashFiles('frontend/pubspec.yaml') != ''
         run: |
           git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
@@ -141,6 +151,7 @@ jobs:
           python3 tool/check_web_build.py build/web
 
       - name: 배포 묶음 만들기
+        if: env.SKIP_DEPLOY != '1'
         run: |
           mkdir bundle
           jars=(jar/*.jar)
@@ -151,6 +162,7 @@ jobs:
           tar -czf bundle.tgz -C bundle .
 
       - name: 맥미니로 보내기
+        if: env.SKIP_DEPLOY != '1'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}

@@ -136,6 +136,12 @@ test("배포 작업은 develop 푸시에서 check 뒤에만 돌고 주소·키�
   assert.match(job, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/develop'/);
   assert.match(job, /environment: noctide/);
   assert.match(job, /StrictHostKeyChecking=yes/);
+  // 옛 커밋이 늦게 끝나도 최신 배포를 덮지 않게, 보내는 단계는 develop 최신 커밋일 때만 돈다.
+  assert.match(job, /git ls-remote origin refs\/heads\/develop/);
+  for (const step of ["download-artifact", "배포 묶음 만들기", "맥미니로 보내기"]) {
+    const at = job.indexOf(step);
+    assert.ok(at > 0 && job.slice(at, at + 200).includes("SKIP_DEPLOY != '1'"), step);
+  }
   const text = ci + readFileSync(`${dir}/README.md`, "utf8") + readFileSync(`${dir}/setup.sh`, "utf8");
   const addresses = (text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b(?!\/)/g) || []).filter((ip) => ip !== "127.0.0.1");
   assert.deepEqual(addresses, []);

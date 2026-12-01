@@ -51,10 +51,13 @@ done
 
 if [[ ! -f $ROOT/certs/origin.key ]]; then
   # Cloudflare SSL "Full" 모드용 원본 인증서. 브라우저는 Cloudflare 인증서를 보므로 자체 서명으로 충분하다.
-  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=noctide.dev" \
-    -addext "subjectAltName=DNS:noctide.dev,DNS:*.noctide.dev" \
+  # -addext가 없는 LibreSSL에서도 되도록 SAN을 설정 파일로 넘긴다.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -config <(printf '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\nCN=noctide.dev\n[v3]\nsubjectAltName=DNS:noctide.dev,DNS:*.noctide.dev\n') \
     -keyout "$ROOT/certs/origin.key" -out "$ROOT/certs/origin.crt" 2>/dev/null
 fi
+openssl x509 -in "$ROOT/certs/origin.crt" -noout -text | grep -q 'DNS:\*\.noctide\.dev' \
+  || { echo "원본 인증서에 *.noctide.dev SAN이 없습니다." >&2; exit 1; }
 
 sed "s#__ROOT__#$ROOT#g" "$HERE/Caddyfile.noctide" > "$ROOT/shared/Caddyfile.noctide"
 
