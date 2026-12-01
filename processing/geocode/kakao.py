@@ -27,7 +27,7 @@ SCHEMA = "citizen-geocode-v1"
 # 장소 원문은 보통 짧다. 이보다 긴 원문은 조회하지 않는다(정규식 탐색 시간을 입력 길이로 묶는다).
 MAX_TEXT = 300
 # 판정 규칙이 바뀌면 올린다. 이전 결과는 같은 규칙으로 만든 것만 다시 쓴다(provider에 함께 적는다).
-PROVIDER = "kakao-local/rules-2026-12-02i"
+PROVIDER = "kakao-local/rules-2026-12-02j"
 # 반입기(GeocodeImportService) 한도. 파일 전체가 거부되지 않도록 내보내기 전에 같은 한도로 맞춘다.
 MAX_ENTRIES, MAX_BYTES = 20_000, 8 * 1024 * 1024
 GENERIC = re.compile(r"^(온라인|비대면|미정|추후\s*안내|추후\s*공지|별도\s*안내|각\s*.+|관내\s*.+|전\s*지역|안성시(\s*전체|\s*전역|\s*일원)?|해당\s*없음|"
@@ -246,6 +246,8 @@ def known_locations(notices: list[dict]) -> list[str]:
     return list(found)
 
 
+# 안성시 행정동(H) 이름 → 코드(카카오 행정구역 조회 결과, 2026-12-02). 반입기와 같은 대응표다.
+DISTRICT_CODES = {"공도읍": "4155025000", "보개면": "4155031000", "금광면": "4155032000", "서운면": "4155033000", "미양면": "4155034000", "대덕면": "4155035000", "양성면": "4155036000", "원곡면": "4155038000", "일죽면": "4155039000", "죽산면": "4155040000", "삼죽면": "4155041000", "고삼면": "4155042000", "안성1동": "4155051000", "안성2동": "4155052000", "안성3동": "4155053000"}
 DISTRICTS = ("공도읍", "보개면", "금광면", "서운면", "미양면", "대덕면", "양성면", "원곡면", "일죽면", "죽산면", "삼죽면", "고삼면",
              "안성1동", "안성2동", "안성3동")
 
@@ -295,8 +297,8 @@ def conform(entry: dict) -> dict | None:
         lat, lng = entry.get("latitude"), entry.get("longitude")
         code, region, kind = str(entry.get("region_code") or ""), entry.get("region_name"), entry.get("query_kind")
         ok = (isinstance(lat, (int, float)) and isinstance(lng, (int, float)) and 36.85 <= lat <= 37.25 and 127.05 <= lng <= 127.65
-              and round(lat, 7) == lat and round(lng, 7) == lng and re.fullmatch(r"41550[0-9]{5}", code) is not None
-              and region in DISTRICTS and kind in ("address", "keyword"))
+              and round(lat, 7) == lat and round(lng, 7) == lng and DISTRICT_CODES.get(region) == code
+              and kind in ("address", "keyword"))
         if ok:
             out.update(latitude=lat, longitude=lng, region_code=code, region_name=region, query_kind=kind)
         else:
@@ -308,22 +310,27 @@ def conform(entry: dict) -> dict | None:
 
 def build(notices: list[dict], fetch: Fetch, previous: dict | None = None, now: Callable[[], str] | None = None) -> dict:
     """이전 결과 중 지금 규칙을 통과하는 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
+    previous = previous if isinstance(previous, dict) else None  # 최상위가 객체가 아니면 이전 결과 없이 조회한다.
     same_rules = (previous or {}).get("provider") == PROVIDER
     rows = (previous or {}).get("entries", []) if isinstance(previous, dict) else []
     reuse = {e["location_text"]: e for e in (rows if isinstance(rows, list) else []) if same_rules and reusable(e)}
     # 반입기가 받지 않는 원문(UTF-16 2,000단위 초과·제어 문자·공백만)은 파일에서 뺀다. 한 행 때문에 파일 전체가
     # 거부되지 않게 하며, 공개 API에서는 좌표 없는 장소(미해결)로 셈한다.
     entries = []
+    # 파일에 쓰는 압축 JSON 바이트를 행마다 누적해(행 크기 + 구분 쉼표) 한도에 닿으면 멈춘다.
+    # 빠진 장소는 공개 API에서 미해결로 셈한다.
+    size = len(serialize({"schema_version": SCHEMA, "provider": PROVIDER, "entries": []}))
     for text in known_locations(notices):
         if not importable(text) or len(entries) >= MAX_ENTRIES:
             continue
         # 재사용 행이 규칙에 안 맞으면(시각·형식 오류 등) 버리지 않고 다시 조회한다.
         row = conform(reuse[text]) if text in reuse else None
         row = row or conform(geocode(text, fetch, now))
-        if row is not None:
-            entries.append(row)
-    result = {"schema_version": SCHEMA, "provider": PROVIDER, "entries": entries}
-    # 파일에 쓰는 바이트 그대로 재고, 한도를 넘으면 뒤에서부터 뺀다(빠진 장소는 공개 API에서 미해결로 셈한다).
-    while entries and len(serialize(result)) > MAX_BYTES:
-        entries.pop()
-    return result
+        if row is None:
+            continue
+        added = len(serialize(row)) + (1 if entries else 0)
+        if size + added > MAX_BYTES:
+            break
+        entries.append(row)
+        size += added
+    return {"schema_version": SCHEMA, "provider": PROVIDER, "entries": entries}

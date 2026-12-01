@@ -49,6 +49,9 @@ public class CitizenNoticeService {
     public static final int CHANGES_WINDOW = 20;
     public static final int MAX_CHANGES = 100;
     // 안성시 읍면동(행정동). 설정 화면의 동네 선택지와 같다.
+    // 안성시 행정동(H) 코드. 카카오 행정구역 조회 결과(2026-12-02)와 같다. 좌표 반입 때 이름과 코드를 짝으로 검사한다.
+    public static final Map<String, String> DISTRICT_CODES = Map.ofEntries(
+            Map.entry("공도읍", "4155025000"),Map.entry("보개면", "4155031000"),Map.entry("금광면", "4155032000"),Map.entry("서운면", "4155033000"),Map.entry("미양면", "4155034000"),Map.entry("대덕면", "4155035000"),Map.entry("양성면", "4155036000"),Map.entry("원곡면", "4155038000"),Map.entry("일죽면", "4155039000"),Map.entry("죽산면", "4155040000"),Map.entry("삼죽면", "4155041000"),Map.entry("고삼면", "4155042000"),Map.entry("안성1동", "4155051000"),Map.entry("안성2동", "4155052000"),Map.entry("안성3동", "4155053000"));
     public static final List<String> DISTRICTS = List.of("공도읍", "보개면", "금광면", "서운면", "미양면", "대덕면", "양성면",
             "원곡면", "일죽면", "죽산면", "삼죽면", "고삼면", "안성1동", "안성2동", "안성3동");
     // 적용 지역이 안성시 전역임이 분명한 표현만 '전체'로 본다(특정 읍면동이 함께 있으면 전체가 아니다).

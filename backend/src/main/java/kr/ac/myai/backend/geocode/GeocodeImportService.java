@@ -97,10 +97,12 @@ public class GeocodeImportService {
             BigDecimal latitude = coordinate(entry.get("latitude"), LAT_MIN, LAT_MAX, matched, path + ".latitude");
             BigDecimal longitude = coordinate(entry.get("longitude"), LNG_MIN, LNG_MAX, matched, path + ".longitude");
             String code = text(entry.get("region_code"), 10, path + ".region_code", !matched);
-            if (matched && !code.matches("41550[0-9]{5}") || !matched && code != null) throw invalid(path + ".region_code");
+            if (!matched && code != null) throw invalid(path + ".region_code");
             String region = text(entry.get("region_name"), 64, path + ".region_name", !matched);
             // 안성시 15개 읍면동(행정동)만 받는다. 다른 시군 좌표에 안성 코드를 붙인 항목을 막는다.
-            if (matched && !CitizenNoticeService.DISTRICTS.contains(region) || !matched && region != null) throw invalid(path + ".region_name");
+            if (!matched && region != null) throw invalid(path + ".region_name");
+            // 이름과 코드는 안성시 행정동 대응표의 짝이어야 한다(없는 코드·다른 동 코드를 막는다).
+            if (matched && !code.equals(CitizenNoticeService.DISTRICT_CODES.get(region))) throw invalid(path + ".region_code");
             String query = text(entry.get("query_kind"), 16, path + ".query_kind", !matched);
             if (matched && !(query.equals("address") || query.equals("keyword")) || !matched && query != null) throw invalid(path + ".query_kind");
             Instant at;

@@ -70,6 +70,8 @@ class GeocodeImportServiceTest {
                 f -> ((ObjectNode) f.path("entries").get(0)).put("latitude", 35.1),            // 안성시 밖
                 f -> ((ObjectNode) f.path("entries").get(0)).put("region_code", "1111010100"),  // 다른 시군구
                 f -> ((ObjectNode) f.path("entries").get(0)).put("region_name", "평택시"),         // 안성 읍면동이 아님
+                f -> ((ObjectNode) f.path("entries").get(0)).put("region_code", "4155025000"),  // 안성1동에 공도읍 코드
+                f -> ((ObjectNode) f.path("entries").get(0)).put("region_code", "4155099000"),  // 없는 안성 코드
                 f -> ((ObjectNode) f.path("entries").get(0)).putNull("region_name"),
                 f -> ((ObjectNode) f.path("entries").get(1)).put("latitude", 37.0),            // 못 찾은 장소에 좌표
                 f -> ((ObjectNode) f.path("entries").get(1)).put("location_text", "안성맞춤아트홀"), // 중복 원문

@@ -102,13 +102,16 @@ class GeocodeTest(unittest.TestCase):
         broken = {"provider": PROVIDER, "entries": [{"location_text": "온라인", "status": "unmatched", "geocoded_at": "어제"},
                                                     {"location_text": 3}, "문자열 행", {"location_text": "공도", "matched_name": 5}]}
         rows = build([{"locations": {"knowledge": "known", "value": ["온라인", "공도"]}}], fake({}), broken, NOW)["entries"]
+        for bad_top in (["x"], "문자열", 3):  # 최상위가 객체가 아닌 이전 파일도 생성을 멈추지 않는다
+            self.assertEqual(len(build([{"locations": {"knowledge": "known", "value": "온라인"}}], fake({}), bad_top, NOW)["entries"]), 1)
         self.assertEqual([(r["location_text"], r["geocoded_at"]) for r in rows], [("온라인", NOW()), ("공도", NOW())])
         from processing.geocode import kakao
         old = kakao.MAX_BYTES
         try:
-            kakao.MAX_BYTES = 200
+            kakao.MAX_BYTES = 450
             small = build([{"locations": {"knowledge": "known", "value": ["온라인", "비대면", "미정"]}}], fake({}), None, NOW)
-            self.assertLessEqual(len(kakao.serialize(small)), 200)
+            self.assertLessEqual(len(kakao.serialize(small)), 450)
+            self.assertGreater(len(small["entries"]), 0)
         finally:
             kakao.MAX_BYTES = old
         # 긴 입력에서도 빨리 끝난다(되돌아가기 폭증 없음).
