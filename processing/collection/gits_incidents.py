@@ -6,6 +6,7 @@
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -31,7 +32,7 @@ GITS_SECTION = "collection-gits"
 GITS_ROOT = CAPTURE_ROOT.with_name(GITS_SECTION)
 SCHEMA = "citizen-gits-incident-snapshot-v1"
 RECORD_SCHEMA = "citizen-gits-incident-v2"
-PARSER_VERSION = "gits-incident-parser-v3"
+PARSER_VERSION = "gits-incident-parser-v4"
 SERVICE_KEY_ENV = "GITS_SERVICE_KEY"
 RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 RAW_FILE = "incidents.xml"
@@ -51,7 +52,16 @@ ITEM_FIELDS = ("routeId", "linkId", "spotId", "regSeq", "confirmDate", "startDat
 PLACE_FIELDS = ("inciPlace1", "inciPlace2")
 _LOWER_FIELDS = {name.lower() for name in ITEM_FIELDS}
 _ANSEONG = re.compile(r"안성(?!\s*(?:방향|방면)|[^()]*(?:방향|방면)\s*\))")
-NO_BOUNDARY = "위치 문구에 '안성'이 없고, 공식 안성시 경계 좌표를 확보하지 못해 좌표로 판정하지 않습니다."
+# 안성시 법정경계 다각형(웹 메르카토르). 출처·원본 해시는 파일에 있다.
+_BOUNDARY = json.loads(Path(__file__).with_name("anseong_boundary.json").read_text(encoding="utf-8"))
+_RINGS = [[tuple(point) for point in ring] for ring in _BOUNDARY["rings"]]
+# 경계 자료와 발생 좌표의 오차로 판정이 뒤집힐 수 있는 거리. 이 안쪽은 사람이 본다.
+BOUNDARY_MARGIN_METERS = 50
+# 실제 응답의 좌표 형식(예: 127.04216, 37.27615453733876). 명세는 경도·위도라고만 적어 좌표계는 WGS84로 본다.
+_COORDINATE = re.compile(r"[0-9]{2,3}\.[0-9]{1,16}", re.ASCII)
+NO_COORDINATE = "위치 문구에 '안성'이 없고 발생 좌표가 없거나 형식이 달라 안성시 경계로 판정하지 않습니다."
+NEAR_BOUNDARY = f"발생 좌표가 안성시 경계에서 {BOUNDARY_MARGIN_METERS}m 안이라 경계 자료 오차로 판정이 바뀔 수 있습니다."
+TEXT_CONFLICT = "위치 문구에는 '안성'이 있지만 발생 좌표는 안성시 경계 밖입니다."
 # 키 형식은 명세에 없다. 요청 주소에 그대로 넣을 수 있는 ASCII만 받는다.
 _KEY = re.compile(r"[A-Za-z0-9_+/=-]{8,256}", re.ASCII)
 _DECLARED_ENCODING = re.compile(r"\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"']([^\"']*)[\"']")
@@ -139,12 +149,45 @@ def _item(element: ElementTree.Element) -> dict:
             "anseong_relevance": anseong_relevance(fields)}
 
 
+def _segment_distance(x: float, y: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    dx, dy = x2 - x1, y2 - y1
+    t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(x - x1 - t * dx, y - y1 - t * dy)
+
+
+def boundary_position(longitude: str | None, latitude: str | None) -> str | None:
+    """발생 좌표가 안성시 경계 안(`inside`)·밖(`outside`)·경계 가까이(`near`)인지. 좌표가 없거나 맞지 않으면 None."""
+    if not all(isinstance(value, str) and _COORDINATE.fullmatch(value) for value in (longitude, latitude)):
+        return None
+    lon, lat = float(longitude), float(latitude)
+    if not (124 <= lon <= 132 and 33 <= lat <= 39):
+        return None
+    x, y = 6378137.0 * math.radians(lon), 6378137.0 * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
+    inside, nearest = False, math.inf
+    for ring in _RINGS:  # 닫힌 고리(처음 점 = 끝 점), 짝홀 규칙
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+            if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                inside = not inside
+            nearest = min(nearest, _segment_distance(x, y, x1, y1, x2, y2))
+    # 메르카토르 거리는 위도에서 1/cos(위도)배 늘어난다.
+    if nearest * math.cos(math.radians(lat)) < BOUNDARY_MARGIN_METERS:
+        return "near"
+    return "inside" if inside else "outside"
+
+
 def anseong_relevance(fields: dict) -> dict:
-    """돌발 지점 문구만으로 판정한다. 공식 경계가 없어 좌표·돌발 내용 문구로는 안성 여부를 정하지 않는다."""
+    """돌발 지점 문구와 발생 좌표로 판정한다. 돌발 내용 문구는 위치 필드가 아니라 쓰지 않는다."""
     matched = [name for name in PLACE_FIELDS if fields[name] is not None and _ANSEONG.search(fields[name])]
+    position = boundary_position(fields["coord_x"], fields["coord_y"])
     if matched:
+        if position == "outside":
+            return {"status": "needs_review", "matched_fields": matched, "reason": TEXT_CONFLICT}
         return {"status": "location_text", "matched_fields": matched}
-    return {"status": "needs_review", "matched_fields": [], "reason": NO_BOUNDARY}
+    if position == "inside":
+        return {"status": "inside_boundary", "matched_fields": ["coord_x", "coord_y"]}
+    if position == "outside":
+        return {"status": "outside_boundary", "matched_fields": []}
+    return {"status": "needs_review", "matched_fields": [], "reason": NEAR_BOUNDARY if position else NO_COORDINATE}
 
 
 def parse_incidents(raw: bytes) -> dict:
@@ -192,7 +235,8 @@ def _parsed(digest: str, record: dict) -> dict:
 
 def _counts(record: dict) -> dict:
     return {"items": len(record["items"]),
-            "location_text": sum(item["anseong_relevance"]["status"] == "location_text" for item in record["items"])}
+            "location_text": sum(item["anseong_relevance"]["status"] == "location_text" for item in record["items"]),
+            "inside_boundary": sum(item["anseong_relevance"]["status"] == "inside_boundary" for item in record["items"])}
 
 
 def collect_incidents(name: str, root: Path, service_key: str) -> dict:
@@ -201,7 +245,7 @@ def collect_incidents(name: str, root: Path, service_key: str) -> dict:
     if not service_key:
         raise ValueError(f"{SERVICE_KEY_ENV}에 경기도교통정보센터에서 발급받은 인증 키를 설정해 주세요.")
     validate_service_key(service_key)
-    result = {"capture_id": name, "status": "fetch_failed", "items": 0, "location_text": 0}
+    result = {"capture_id": name, "status": "fetch_failed", "items": 0, "location_text": 0, "inside_boundary": 0}
     with bundle_directory(root, name) as directory:
         receipt = {"schema_version": SCHEMA, "source_url": SOURCE_URL, "manual_url": MANUAL_URL, "terms_url": TERMS_URL}
         try:

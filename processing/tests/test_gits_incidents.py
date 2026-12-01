@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,8 +10,9 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from processing.collection import gits_incidents
 from processing.collection.gits_incidents import (
-    GITS_SECTION, NO_BOUNDARY, RESPONSE_MAX_BYTES, collect_incidents, fetch_incidents, main, parse_incidents,
+    GITS_SECTION, NEAR_BOUNDARY, NO_COORDINATE, RESPONSE_MAX_BYTES, TEXT_CONFLICT, collect_incidents, fetch_incidents, main, parse_incidents,
     read_incidents,
 )
 from processing.collection.official_web import SourceHTTPError
@@ -21,7 +23,9 @@ ENCODED_KEY = "example%2F-_%2B%3D123"
 _MODULE = "processing.collection.gits_incidents"
 
 
-def item_xml(regSeq="900000000001", place1="합성고속도로", place2="(합성방향) 가IC → 나IC", extra="", desc=None):
+# 기본 좌표는 안성시청 부근(경계 안)이다.
+def item_xml(regSeq="900000000001", place1="합성고속도로", place2="(합성방향) 가IC → 나IC", extra="", desc=None,
+             x="127.2797", y="37.0080"):
     desc = f"[합성] {place1} {place2}  1,2차로 통제,  낙하물\n" if desc is None else desc
     return ("<itemList><routeId>\n</routeId><linkId>1000000001</linkId><spotId>\n</spotId>"
             f"<regSeq>{regSeq}</regSeq><confirmDate>2026-11-28 10:35:00</confirmDate>"
@@ -29,7 +33,7 @@ def item_xml(regSeq="900000000001", place1="합성고속도로", place2="(합성
             "<endDate>\n</endDate><restrictType>1,2차로</restrictType>"
             f"<inciDesc>{desc}</inciDesc>"
             f"<inciPlace1>{place1}</inciPlace1><inciPlace2>{place2}</inciPlace2>"
-            f"<coord_x>127.27</coord_x><coord_y>37.01</coord_y>{extra}</itemList>")
+            f"<coord_x>{x}</coord_x><coord_y>{y}</coord_y>{extra}</itemList>")
 
 
 def incidents_xml(*items, code="0", message="정상적으로 처리되었습니다.", count=None, common=" ",
@@ -50,12 +54,12 @@ class GitsParseTest(unittest.TestCase):
         item = record["items"][0]
         self.assertEqual(item["fields"]["inciDesc"], "[합성] 합성고속도로 (합성방향) 가IC → 나IC  1,2차로 통제,  낙하물\n")
         self.assertEqual((item["fields"]["startDate"], item["fields"]["estEndDate"], item["fields"]["coord_x"]),
-                         ("2026-11-28 10:35:00", "2026-11-28 11:05:00", "127.27"))
+                         ("2026-11-28 10:35:00", "2026-11-28 11:05:00", "127.2797"))
         self.assertEqual((item["fields"]["routeId"], item["fields"]["endDate"]), (None, None))
         self.assertEqual(item["unknown"], {"routeId": "empty", "spotId": "empty", "endDate": "empty"})
         self.assertEqual(item["undocumented"], {})
 
-    def test_anseong_relevance_uses_place_text_only(self):
+    def test_anseong_relevance_uses_place_text_without_coordinates(self):
         cases = (("경부고속도로", "(서울방향) 안성IC → 합성IC", "location_text", ["inciPlace2"]),
                  ("안성대로", "(합성방향) 가 → 나", "location_text", ["inciPlace1"]),
                  ("경부고속도로", "(안성방향) 합성IC → 합성JC", "needs_review", []),
@@ -65,16 +69,36 @@ class GitsParseTest(unittest.TestCase):
                  ("합성로", "(안성·평택방향) 가 → 나", "needs_review", []),
                  ("합성로", "(평택·안성 방면) 가 → 나", "needs_review", []),
                  ("합성로", "안성IC (평택방향) 가 → 나", "location_text", ["inciPlace2"]),
-                 # 좌표가 안성시청 부근이어도 공식 경계가 없어 판정하지 않는다.
                  ("합성로", "(합성방향) 가 → 나", "needs_review", []))
         for place1, place2, status, fields in cases:
-            relevance = parse_incidents(incidents_xml(item_xml(place1=place1, place2=place2)))["items"][0]["anseong_relevance"]
+            relevance = parse_incidents(incidents_xml(item_xml(place1=place1, place2=place2, x="", y="")))["items"][0][
+                "anseong_relevance"]
             with self.subTest(place2=place2):
                 self.assertEqual((relevance["status"], relevance["matched_fields"]), (status, fields))
-                self.assertEqual(relevance.get("reason"), None if fields else NO_BOUNDARY)
+                self.assertEqual(relevance.get("reason"), None if fields else NO_COORDINATE)
         # 돌발 내용에만 안성이 있으면 위치로 보지 않는다.
-        relevance = parse_incidents(incidents_xml(item_xml(desc="안성시 합성읍 우회")))["items"][0]["anseong_relevance"]
+        relevance = parse_incidents(incidents_xml(item_xml(desc="안성시 합성읍 우회", x="", y="")))["items"][0]["anseong_relevance"]
         self.assertEqual(relevance["status"], "needs_review")
+
+    def test_anseong_relevance_uses_legal_boundary_coordinates(self):
+        # 경계 파일의 첫 꼭짓점은 경계 위라 사람이 본다.
+        boundary = json.loads((Path(gits_incidents.__file__).with_name("anseong_boundary.json")).read_text(encoding="utf-8"))
+        vx, vy = boundary["rings"][0][0]
+        edge = (f"{math.degrees(vx / 6378137.0):.7f}",
+                f"{math.degrees(2 * math.atan(math.exp(vy / 6378137.0)) - math.pi / 2):.7f}")
+        cases = (("합성로", ("127.2797", "37.0080"), "inside_boundary", None),  # 안성시청
+                 ("합성로", ("127.4337", "37.0761"), "inside_boundary", None),  # 죽산면
+                 ("오산시 서부로", ("127.04216", "37.17"), "outside_boundary", None),
+                 ("합성로", ("127.1125", "36.9921"), "outside_boundary", None),  # 평택시청
+                 ("합성로", edge, "needs_review", NEAR_BOUNDARY),
+                 ("합성로", ("127", "37.0"), "needs_review", NO_COORDINATE),
+                 ("합성로", ("200.1", "37.1"), "needs_review", NO_COORDINATE),
+                 ("안성대로", ("127.1125", "36.9921"), "needs_review", TEXT_CONFLICT),
+                 ("안성대로", ("127.2797", "37.0080"), "location_text", None))
+        for place1, (x, y), status, reason in cases:
+            relevance = parse_incidents(incidents_xml(item_xml(place1=place1, x=x, y=y)))["items"][0]["anseong_relevance"]
+            with self.subTest(place1=place1, x=x, y=y):
+                self.assertEqual((relevance["status"], relevance.get("reason")), (status, reason))
 
     def test_no_result_code_is_an_empty_snapshot(self):
         record = parse_incidents(incidents_xml(code="4", message="결과가 존재하지 않습니다.", count="0", body=""))
@@ -188,7 +212,8 @@ class GitsCollectTest(unittest.TestCase):
     def test_parsed_snapshot_keeps_raw_record_and_reads_back_without_key(self):
         raw = incidents_xml(item_xml("1", place2="(서울방향) 안성IC → 합성IC"), item_xml("2"))
         summary, receipt, directory = self.collect(raw)
-        self.assertEqual(summary, {"capture_id": "run", "status": "parsed", "items": 2, "location_text": 1})
+        self.assertEqual(summary, {"capture_id": "run", "status": "parsed", "items": 2, "location_text": 1,
+                                   "inside_boundary": 1})
         self.fetch.assert_called_once_with(KEY)
         self.assertEqual((directory / "incidents.xml").read_bytes(), raw)
         self.assertEqual(receipt["response"]["sha256"], hashlib.sha256(raw).hexdigest())

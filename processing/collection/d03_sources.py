@@ -217,15 +217,19 @@ GITS_METHOD = "gits-openapi-incidents"
 def _gits_assets(private_root: Path, name: str, asset_keys: set[str]) -> dict[str, dict]:
     """GITS 돌발정보는 응답 하나에 경기도 전체 돌발이 있어 돌발상황 고유번호(`regSeq`)가 원본 키다.
 
-    `read_incidents`가 원본 해시와 파싱 결과를 먼저 다시 대조한다. 안성 시군도 이름에는 '안성'이 없을 수 있어 위치 문구로
-    고르지 못한 항목(`needs_review`)도 고를 수 있고, 안성 여부는 사람이 원문으로 판단한다. 한 응답에 같은 `regSeq`가 두 번
-    있으면 어느 항목인지 정할 수 없어 거부한다. 모든 항목이 같은 원본·요청 주소(키 없음)를 쓰므로 주소 중복 대조에서 빠지고,
+    `read_incidents`가 원본 해시와 파싱 결과(안성 판정 포함)를 먼저 다시 대조한다. 발생 좌표가 안성시 법정경계 밖인 항목
+    (`outside_boundary`)은 고를 수 없다. 위치 문구·좌표로 정하지 못한 항목(`needs_review`)은 사람이 원문으로 판단해 고른다.
+    한 응답에 같은 `regSeq`가 두 번 있으면 어느 항목인지 정할 수 없어 거부한다. 모든 항목이 같은 원본·요청 주소(키 없음)를 쓰므로 주소 중복 대조에서 빠지고,
     D03이 `regSeq`로 대조한다.
     """
     stored, receipt = read_incidents(private_root, name)
-    numbers = [item["fields"]["regSeq"] for item in stored["record"]["items"]]
+    items = stored["record"]["items"]
+    numbers = [item["fields"]["regSeq"] for item in items]
     if not asset_keys <= set(numbers):
         raise ValueError("선택한 돌발상황 고유번호(regSeq)가 GITS 수집 기록에 없습니다.")
+    if any(item["fields"]["regSeq"] in asset_keys and item["anseong_relevance"]["status"] == "outside_boundary"
+           for item in items):
+        raise ValueError("발생 좌표가 안성시 법정경계 밖인 돌발은 고를 수 없습니다.")
     if any(numbers.count(key) > 1 for key in asset_keys):
         raise ValueError("같은 돌발상황 고유번호(regSeq)가 응답에 여러 번 있어 고를 수 없습니다.")
     response = receipt["response"]
