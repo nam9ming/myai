@@ -211,7 +211,7 @@ def prepare(input_path: Path, name: str, private_root: Path) -> dict:
     shape(review, "archive_kind archive_name data_kind documents", kind="input")
     kind = review["archive_kind"]
     require(kind in ("single", "batch", "portal", "odcloud", "media", "road", "board", "welfare", "course", "program",
-                     "gosi", "youth", "arthall", "sports", "reference", "road_closures"), "$.archive_kind", "input")
+                     "gosi", "youth", "arthall", "sports", "reference", "road_closures", "tcs"), "$.archive_kind", "input")
     archive_name = text(review["archive_name"], "$.archive_name", "input")
     validate_name(archive_name)
     require(review["data_kind"] in ("real", "synthetic"), "$.data_kind", "input")

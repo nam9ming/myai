@@ -567,7 +567,7 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 
 안성배움e(`ptIdx=300`)는 번호 공간이 따로라, 같은 숫자라도 시청·읍면동 공지와 다른 공지로 보고 본문 문서 ID 대조만 따로 한다. 도서관 본문(`official-web-capture`)도 게시판 본문과 같이 본문 문서 ID를 대조하므로, 같은 도서관 공지를 별개 단건(`single`)·목록(`batch`) 묶음에서 다른 문서 ID로 준비하면 거부한다. 같은 문서 ID의 새 버전은 받는다. 2026-11-27 수집한 시청 1페이지 묶음의 202960(`[양성작은도서관] 12월 프로그램 및 동아리 참여자 모집`)은 도서관 상세에도 원문 주소만 다르고 같은 제목·본문으로 있었다. 동시에 실행한 준비끼리는 서로의 결과를 보지 못하므로 D03 준비는 한 번에 하나씩 실행한다. 2026-11-28 실제 공도읍·미양면 1페이지 묶음(2026-11-27 수집)의 임시 사본에서 공도읍 201926을 준비한 뒤 미양면 201926은 문서 ID와 관계없이 거부됐고, 미양면에만 있는 203049는 준비됐다(임시 사본과 준비본은 삭제했다).
 
-안성배움e 강좌·도서관 행사신청·고시·공고·청년정책·아트홀 공연·체육시설 공지·도서관 이용시간은 각 수집기의 읽기 함수(`read_course_batch`·`read_program_assets`·`read_gosi_batch`·`read_youth_batch`·`read_arthall_batch`·`read_sports_batch`·`read_reference_capture`)가 원본 해시와 현재 파서 결과를 먼저 다시 대조하고, D03은 그 결과에 남은 원본 경로·해시·원문 주소·수신 시각만 쓴다. `archive_name`은 각 수집의 `--name` 값, `official_url`은 `batch.json`(기준표는 `capture.json`)의 해당 `source_url`, `collected_at`은 `null`이다. 포털 원본은 선택할 수 없고, 파서 버전이 다르면 다시 수집한다. 생활쓰레기 수거요일은 `read_reference_capture`, 고속도로 차단 계획은 `read_road_closure_snapshot`이 같은 방식으로 먼저 대조한다. 경기도교통정보센터 돌발정보·TCS 공사정보(OpenAPI 미승인)는 아직 연결하지 않았다.
+안성배움e 강좌·도서관 행사신청·고시·공고·청년정책·아트홀 공연·체육시설 공지·도서관 이용시간은 각 수집기의 읽기 함수(`read_course_batch`·`read_program_assets`·`read_gosi_batch`·`read_youth_batch`·`read_arthall_batch`·`read_sports_batch`·`read_reference_capture`)가 원본 해시와 현재 파서 결과를 먼저 다시 대조하고, D03은 그 결과에 남은 원본 경로·해시·원문 주소·수신 시각만 쓴다. `archive_name`은 각 수집의 `--name` 값, `official_url`은 `batch.json`(기준표는 `capture.json`)의 해당 `source_url`, `collected_at`은 `null`이다. 포털 원본은 선택할 수 없고, 파서 버전이 다르면 다시 수집한다. 생활쓰레기 수거요일은 `read_reference_capture`, 고속도로 차단 계획은 `read_road_closure_snapshot`, TCS 공사정보는 `read_tcs_snapshot`이 같은 방식으로 먼저 대조한다. 경기도교통정보센터 돌발정보(OpenAPI 미승인)는 아직 연결하지 않았다.
 
 | 수집 | `archive_kind` | `asset` | 등록 방식(`collection_method`) |
 | --- | --- | --- | --- |
@@ -580,12 +580,15 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 | 도서관 이용시간 | `reference` | 기준표 이름 `library-hours` | `official-web-reference-table` |
 | 생활쓰레기 수거요일 | `reference` | 파싱된 쪽 번호 `1`… | `official-web-garbage-schedule` |
 | 고속도로 차단 계획 | `road_closures` | 응답 쪽 번호 `1`… | `ex-openapi-road-closures` |
+| TCS 공사정보 | `tcs` | 안성 선택 행의 CSV 줄 번호 `591`… | `utic-tcs-csv` |
 
 - 도서관 행사: 접수현황 문구는 상세에 없고 목록 행에만 있다. 그래서 행사 번호(상세 원본)를 고르면 그 행사가 실린 목록 페이지 원본 `listing-<idx>`도 같은 입력에 문서로 넣어야 하며, 한쪽만 고르면 거부한다. 목록 문서의 `official_url`은 `pages[]`의 `source_url`(`list.do?…&currentPageNo=N`)이고 수신 시각도 목록 페이지의 것이다. 같은 목록 페이지에 실린 여러 행사는 같은 목록 원본을 각자의 목록 문서로 쓴다.
 - 청년정책: 신청기간은 상세에 없고 목록 카드에만 있다. 그래서 도서관 행사와 같이 정책 번호를 고르면 그 카드를 처음 읽은 목록 페이지 원본 `listing-<idx>`도 함께 넣어야 하며, 한쪽만 고르면 거부한다. 목록 문서의 `official_url`은 POST 목록 주소(`/youth/policy/list.do?mId=0201040000`)라 쪽마다 같고, 원본 경로·해시·수신 시각으로 쪽을 구분한다.
 - 도서관 이용시간: 원본은 `page.html` 하나이고 게시물 번호가 없어 `asset`은 `capture.json`의 `page` 값만 받는다.
 - 생활쓰레기 수거요일: 쪽마다 원본(`list-<쪽>.html`)이 있어 `asset`은 파싱된 쪽 번호다. 1쪽은 GET, 2쪽부터는 같은 주소에 POST로 받아 모든 쪽의 `official_url`이 같다. 그래서 주소 중복 대조에서 빼고 원본 경로·해시로 쪽을 구분하며, 같은 쪽을 새 문서 ID로 다시 준비하는 것도 막지 않는다. 한 입력 안에서 같은 쪽을 두 번 고르면 거부한다.
 - 고속도로 차단 계획: 완료(`complete`)된 묶음만 받는다(0건이라 `failed`로 남은 묶음은 거부). `asset`은 응답 쪽 번호이고, 한 쪽에 안성 구간이 여러 건이면 포털·파일데이터 API처럼 같은 쪽을 여러 문서의 원본으로 쓴다. 응답 주소(`official_url`)에는 인증 키가 없다.
+- TCS 공사정보: CSV 원본(`source.csv`)이 하나라 `asset`은 `anseong.json`의 안성 선택 행(`rows`)의 CSV 줄 번호(`record.line`)이고, 한 줄이 한 문서다. 검토 행(`needs_review`)·거부 줄은 고를 수 없고, 한 입력에서 같은 줄을 두 번 고르면 거부한다. 원본이 늘 닫히지 않은 따옴표 줄을 내므로 `partial` 묶음도 받는다(`failed`는 거부). `official_url`은 기록의 `reference_url`(TCS 레퍼런스 화면)이다. 내려받은 시각은 기록에 없어 수신 시각(`collected_at`)은 들여온 시각 `imported_at`이며 실제로 받은 때보다 늦을 수 있다. 모든 행이 같은 원본·주소를 쓰므로 주소 중복 대조에서 빠지고, 다른 날 받은 CSV의 같은 공사(`seq`)도 대조하지 않는다.
+- 2026-12-01 실제 확인: TCS `tcs-20261201b`(안성 104행, `partial`)의 첫·마지막 안성 행(591·19111줄)을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했다. 임시 사본과 준비본은 삭제했다.
 - 2026-11-30 실제 확인: 수거요일 `garbage-schedule-20261129b`(28쪽)의 1·28쪽과 차단 계획 `ex-0010-20261130`(1쪽 52행)의 1쪽을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고 준비본에 키가 없었다. 임시 사본과 준비본은 삭제했다.
 - 중복: 이 수집들의 상세 주소는 번호로만 정해진다. 그래서 같은 등록 방식·같은 원문 주소의 문서는 기존 `collection-d03/*/source-import.json` 전체에서 한 문서 ID만 받고, 같은 문서 ID의 새 버전은 받는다. 기준표는 주소가 하나라 다시 수집한 표는 기존 문서 ID의 새 버전으로 준비한다. 도서관 행사 목록 문서는 여러 행사가 같은 주소를 쓰므로 대조하지 않고 짝인 상세 문서로 대조한다. 서로 다른 수집 종류에 같은 내용이 실린 경우는 대조하지 않는다.
 - 2026-11-29 실제 확인: 그날 받은 7종 묶음의 임시 사본에서 종류마다 파싱된 첫 원본 1건(도서관 행사는 상세·목록 2문서)을 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고, 같은 원본을 다른 문서 ID로 다시 준비하면 거부됐다. 임시 사본과 준비본은 삭제했다. 사람 검토 입력 작성과 MySQL 등록은 하지 않았다.
@@ -718,7 +721,7 @@ GITS_SERVICE_KEY=<발급 키> python3.13 -B -m processing.collection.gits_incide
 
 ### 고속도로 공사 차단 계획 API·경찰청 TCS 공사정보 CSV 보관
 
-공사·교통 분야의 보완 출처 두 곳을 원본·기록·안성 선택 결과로 보관한다. D03 준비는 고속도로 차단 계획만 `archive_kind=road_closures`로 연결했고([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)), TCS 공사정보는 D03 연결이 후속이다. 2026-11-28에 공개 화면과 robots.txt를 확인했다. robots.txt는 공공데이터포털이 Googlebot 경로만, 고속도로 공공데이터 포털이 `/bbs/`만 제한하고, 도시교통정보센터는 404라 RFC 9309에 따라 제한 없음으로 봤다.
+공사·교통 분야의 보완 출처 두 곳을 원본·기록·안성 선택 결과로 보관한다. D03 준비는 고속도로 차단 계획을 `archive_kind=road_closures`, TCS 공사정보를 `archive_kind=tcs`로 연결했다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)). 2026-11-28에 공개 화면과 robots.txt를 확인했다. robots.txt는 공공데이터포털이 Googlebot 경로만, 고속도로 공공데이터 포털이 `/bbs/`만 제한하고, 도시교통정보센터는 404라 RFC 9309에 따라 제한 없음으로 봤다.
 
 **한국도로공사 공사 및 도로 차단 계획.** [공공데이터포털 15076650](https://www.data.go.kr/data/15076650/openapi.do)은 [제공처 상세](https://data.ex.co.kr/openapi/basicinfo/openApiInfoM?apiId=0613)로 연결되는 링크형 API다. 인증 키는 공공데이터포털이 아니라 고속도로 공공데이터 포털이 이메일로 발급하며 `EX_OPENAPI_KEY`에서만 읽는다. v7 수집기는 문서만 보고 만들어 2026-11-29 첫 실제 호출(노선 `0010`, 조건 없음)의 1페이지를 구조가 다르다고 거부했다. v8은 그 응답과 같은 날 다시 받은 항목표에 맞췄다. 원본은 git 제외 `data/private/`에만 두었다.
 

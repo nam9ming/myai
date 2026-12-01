@@ -11,14 +11,14 @@ from unittest.mock import patch
 
 from processing.collection import (
     arthall_batch, edu_course_batch, gosi_batch, library_program_batch, reference_tables, road_closures, sports_batch,
-    youth_batch,
+    tcs_works, youth_batch,
 )
 from processing.collection.d03 import prepare
 from processing.collection.d03_sources import capture_assets
 from processing.collection.official_web import SourceHTTPError
 from processing.tests import (
     test_arthall, test_edu_courses, test_gosi_notices, test_library_programs, test_reference_garbage, test_reference_tables,
-    test_road_closures, test_sports_notices,
+    test_road_closures, test_sports_notices, test_tcs_works,
     test_youth_policy,
 )
 
@@ -269,6 +269,39 @@ class NewKindD03Test(unittest.TestCase):
                        self.raw_review("road_closures", "closures", ["1"], url + "&x=1")):
             with self.subTest(review=review.name), self.assertRaises(ValueError):
                 prepare(review, f"closures-bad-{self.count}", self.private)
+
+    def test_tcs_anseong_rows_are_csv_line_inputs(self):
+        works = test_tcs_works
+        unclosed = ",".join(works.row(4)[:12]) + ',"합성건설'
+        raw = (works.csv_bytes(tcs_works.HEADER, works.row(1, road="경기도 안성시 합성로")[:12], works.row(2),
+                               works.row(3, police="안성")) + unclosed.encode() + b"\r\n")
+        source = self.private / "operator.csv"
+        source.write_bytes(raw)
+        root = self.private / tcs_works.TCS_SECTION
+        self.assertEqual(tcs_works.import_tcs(source, "works", root)["status"], "partial")
+        source.write_bytes(b"\xff\xfe\x80")
+        self.assertEqual(tcs_works.import_tcs(source, "broken", root)["status"], "failed")
+        receipt = json.loads((root / "works" / "tcs.json").read_bytes())
+        url = tcs_works.REFERENCE_URL
+        # 안성 선택 행의 CSV 줄 번호(2·4)가 원본 키다. 깨진 줄이 있어 `partial`인 묶음도 받는다.
+        self.assertEqual(prepare(self.raw_review("tcs", "works", ["4", "2"], url), "tcs-ok", self.private)["documents"], 2)
+        self.assertEqual({(d["raw_asset_path"], d["raw_sha256"], d["collection_method"], d["official_url"], d["collected_at"])
+                          for d in self.prepared("tcs-ok")},
+                         {(f"{tcs_works.TCS_SECTION}/works/source.csv", hashlib.sha256(raw).hexdigest(), "utic-tcs-csv", url,
+                           receipt["imported_at"].replace("+00:00", "Z"))})
+        # 모든 행이 같은 주소라 주소 중복 대조에서 빠진다. 같은 줄을 다른 준비에서 다시 써도 된다.
+        prepare(self.raw_review("tcs", "works", ["2"], url), "tcs-again", self.private)
+        # 안성이 아닌 줄·거부된 줄·같은 줄 두 번·다른 주소·실패 기록은 거부한다.
+        for review in (self.raw_review("tcs", "works", ["3"], url), self.raw_review("tcs", "works", ["5"], url),
+                       self.raw_review("tcs", "works", ["2", "2"], url), self.raw_review("tcs", "works", ["portal"], url),
+                       self.raw_review("tcs", "works", ["2"], url + "?x=1"), self.raw_review("tcs", "broken", ["2"], url)):
+            with self.subTest(review=review.name), self.assertRaises(ValueError):
+                prepare(review, f"tcs-bad-{self.count}", self.private)
+        stored = root / "works" / "source.csv"
+        stored.chmod(0o600)
+        stored.write_bytes(raw.replace("안성시".encode(), "평택시".encode()))
+        with self.assertRaisesRegex(ValueError, "해시"):
+            prepare(self.raw_review("tcs", "works", ["2"], url), "tcs-tampered", self.private)
 
     def test_sports_robots_unavailable_record_is_accepted(self):
         private = self.private / "unavailable"
