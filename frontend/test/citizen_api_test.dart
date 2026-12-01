@@ -168,4 +168,78 @@ void main() {
     expect(find.text('7일 내 마감'), findsNothing);
     expect(find.text('합성 시민 공지 😀'), findsOneWidget);
   });
+
+  test('공개본에서 빠진 공지는 오류 대신 없음으로 돌려준다', () async {
+    final browser = FakeBrowser()
+      ..responder = (url, method, _) async => HttpResult(
+        404,
+        jsonEncode({
+          'error': {
+            'code': 'NOTICE_NOT_FOUND',
+            'message': '없음',
+            'field_errors': [],
+            'retryable': false,
+          },
+          'request_id': 'r3',
+        }),
+      );
+    final repo = CitizenNoticeRepository(browser, baseUrl: base);
+    expect(
+      await repo.detail(
+        '20000000-0000-4000-8000-000000000004',
+        snapshot: '30000000-0000-4000-8000-000000000001',
+      ),
+      isNull,
+    );
+  });
+
+  testWidgets('없는 공개본으로 연 상세는 목록을 새로 받는 버튼을 준다', (tester) async {
+    final browser = FakeBrowser()
+      ..responder = (url, method, _) async => url.contains('/citizen/notices/')
+          ? HttpResult(
+              404,
+              jsonEncode({
+                'error': {
+                  'code': 'SNAPSHOT_NOT_FOUND',
+                  'message': '공개본 없음',
+                  'field_errors': [],
+                  'retryable': false,
+                },
+                'request_id': 'r4',
+              }),
+            )
+          : HttpResult(200, jsonEncode(fixture('citizen-list-response.json')));
+    await mount(
+      tester,
+      '/detail?id=${listNotice()['event_id']}&snapshot_id=30000000-0000-4000-8000-000000000001',
+      390,
+      browser: browser,
+      mode: 'api',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('새 공개본으로 다시 보기'), findsOneWidget);
+  });
+
+  testWidgets('저장 뒤 검토 판이 바뀐 시민 공지는 변경 탭에 나온다', (tester) async {
+    final browser = FakeBrowser();
+    final state = await mount(
+      tester,
+      '/saved?changed=1',
+      1200,
+      browser: browser,
+      mode: 'api',
+    );
+    final id = listNotice()['event_id'] as String;
+    state.saved[id] = {'snapshot_id': 'old', 'revision_id': 'old-revision'};
+    state.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('합성 시민 공지 😀'), findsOneWidget);
+    state.saved[id] = {
+      'snapshot_id': 'old',
+      'revision_id': listNotice()['revision_id'],
+    };
+    state.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('합성 시민 공지 😀'), findsNothing);
+  });
 }

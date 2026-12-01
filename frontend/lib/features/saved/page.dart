@@ -16,7 +16,11 @@ class SavedPage extends StatelessWidget {
               !changedOnly ||
               n.change != null ||
               (n.api?['history'] is List &&
-                  (n.api!['history'] as List).isNotEmpty),
+                  (n.api!['history'] as List).isNotEmpty) ||
+              // 시민 공지는 저장할 때의 검토 판(revision)과 지금 판이 다르면 바뀐 것으로 본다.
+              (n.citizen &&
+                  app.saved[n.id]?['revision_id'] is String &&
+                  app.saved[n.id]!['revision_id'] != n.revisionId),
         )
         .toList();
     final unknown = app.saved.keys

@@ -269,11 +269,18 @@ class CitizenNoticeRepository implements NoticeRepository {
         'SNAPSHOT_REQUIRED',
         '상세를 확인할 공개본 정보가 필요해요. 목록에서 다시 열어주세요.',
       );
-    final result = await requestEnvelope(
-      browser,
-      '$baseUrl/citizen/notices/${Uri.encodeComponent(id)}?snapshot_id=${Uri.encodeQueryComponent(selected)}',
-      schema,
-    );
+    final Map<String, dynamic> result;
+    try {
+      result = await requestEnvelope(
+        browser,
+        '$baseUrl/citizen/notices/${Uri.encodeComponent(id)}?snapshot_id=${Uri.encodeQueryComponent(selected)}',
+        schema,
+      );
+    } on ApiFailure catch (e) {
+      // 그 공개본에서 빠진 공지는 오류가 아니라 '찾을 수 없음'으로 안내한다(frontend-citizen-api.md 4절).
+      if (e.code == 'NOTICE_NOT_FOUND') return null;
+      rethrow;
+    }
     if (result['snapshot_id'] != selected)
       throw const ApiFailure('SNAPSHOT_MISMATCH', '선택한 공개본과 상세의 버전이 달라요.');
     final data = result['data'] as Map<String, dynamic>;

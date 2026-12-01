@@ -782,7 +782,10 @@ class ApiErrorPanel extends StatelessWidget {
             style: type(11, color: Palette.sub),
           ),
         ],
-        if (error.code == 'SNAPSHOT_RETIRED' && onRefresh != null) ...[
+        // 교체된 공개본(409)과 없는 공개본(404) 모두 목록을 새로 받아 현재 공개본으로 연다.
+        if ((error.code == 'SNAPSHOT_RETIRED' ||
+                error.code == 'SNAPSHOT_NOT_FOUND') &&
+            onRefresh != null) ...[
           const SizedBox(height: 18),
           UiButton('새 공개본으로 다시 보기', primary: true, onTap: onRefresh),
         ],
