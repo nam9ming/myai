@@ -73,6 +73,8 @@ class GeocodeTest(unittest.TestCase):
         self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시 중앙로 21"))  # 목록 밖 시군도 안성 주소로 바꾸지 않는다
         self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시, 중앙로 21"))  # 쉼표가 붙어도 시군을 알아본다
         self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시: 중앙로 21"))  # 콜론이 붙어도 바로 앞 시군을 본다
+        self.assertNotIn("경기도 안성시 중앙로 21", variants("전주시 완산구 중앙로 21"))  # 사이의 구를 건너뛰고 시를 본다
+        self.assertIn("경기도 안성시 공도읍 공도5로 28", variants("공도읍 공도5로 28"))  # 시가 없는 안성 주소는 그대로 쓴다
         self.assertNotIn("경기도 안성시 중앙로 21", variants("원주시 중앙로 21(안성시 교류)"))  # 괄호 속 '안성'이 있어도 주소의 시군을 따른다
         # 시설명 뒤 '신청시' 같은 낱말은 다른 시군이 아니다. 조회를 막지 않는다.
         library = fake({("keyword.json", "공도도서관"): {"documents": [

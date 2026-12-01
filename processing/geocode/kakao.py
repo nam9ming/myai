@@ -25,7 +25,7 @@ API = "https://dapi.kakao.com"
 CITY_HALL = (127.2797, 37.0080)  # (경도, 위도) 안성시청
 SCHEMA = "citizen-geocode-v1"
 # 판정 규칙이 바뀌면 올린다. 이전 결과는 같은 규칙으로 만든 것만 다시 쓴다(provider에 함께 적는다).
-PROVIDER = "kakao-local/rules-2026-12-02e"
+PROVIDER = "kakao-local/rules-2026-12-02f"
 GENERIC = re.compile(r"^(온라인|비대면|미정|추후\s*안내|추후\s*공지|별도\s*안내|각\s*.+|관내\s*.+|전\s*지역|안성시(\s*전체|\s*전역|\s*일원)?|해당\s*없음|"
                      r"줌|zoom|유튜브|youtube|카카오톡|전화|우편|이메일|홈페이지)$", re.IGNORECASE)
 
@@ -57,8 +57,8 @@ OTHER_CITY = re.compile(r"(수원|성남|의정부|안양|부천|광명|평택|�
 # 위치 관계어가 있으면(시청 맞은편 등) 줄인 문구로 그 시설 좌표를 대신 쓰지 않는다.
 RELATION = re.compile(r"맞은편|건너편|옆|인근|주변|근처|부근|앞|뒤|사이|일대")
 def attached_city(text: str, start: int) -> str | None:
-    """도로명 주소 바로 앞에 적힌 시·군 이름(구두점·공백을 건너뛴다). 없으면 None."""
-    found = re.search(r"([가-힣]{2,4})(시|군)[\s:,·/]*$", text[:start])
+    """도로명 주소 앞에 적힌 시·군 이름. 사이의 구·읍·면·동과 구두점·공백은 건너뛴다(전주시 완산구 중앙로). 없으면 None."""
+    found = re.search(r"([가-힣]{2,4})(시|군)(?:[\s:,·/]*[가-힣0-9]{1,6}(?:구|읍|면|동|리))*[\s:,·/]*$", text[:start])
     return found.group(1) if found else None
 
 
