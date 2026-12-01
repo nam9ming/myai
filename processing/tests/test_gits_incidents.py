@@ -15,31 +15,31 @@ from processing.collection.gits_incidents import (
 )
 from processing.collection.official_web import SourceHTTPError
 
-# 합성 값. 실제 인증 키와 실제 API 응답이 아니다. 구조는 명세의 응답결과 예시(소문자 태그)를 따른다.
+# 합성 값. 실제 인증 키와 실제 API 응답이 아니다. 구조는 2026-12-01 첫 실제 응답의 요소 이름을 따른다.
 KEY = "example/-_+=123"
 ENCODED_KEY = "example%2F-_%2B%3D123"
 _MODULE = "processing.collection.gits_incidents"
 
 
-def item_xml(regseq="900000000001", place1="합성고속도로", place2="(합성방향) 가IC → 나IC", extra="", desc=None):
+def item_xml(regSeq="900000000001", place1="합성고속도로", place2="(합성방향) 가IC → 나IC", extra="", desc=None):
     desc = f"[합성] {place1} {place2}  1,2차로 통제,  낙하물\n" if desc is None else desc
-    return ("<itemlist><routeid>\n</routeid><linkid>1000000001</linkid><spotid>\n</spotid>"
-            f"<regseq>{regseq}</regseq><confirmdate>2026-11-28 10:35:00</confirmdate>"
-            "<startdate>2026-11-28 10:35:00</startdate><estenddate>2026-11-28 11:05:00</estenddate>"
-            "<enddate>\n</enddate><restricttype>1,2차로</restricttype>"
-            f"<incidesc>{desc}</incidesc>"
-            f"<inciplace1>{place1}</inciplace1><inciplace2>{place2}</inciplace2>"
-            f"<coord_x>127.27</coord_x><coord_y>37.01</coord_y>{extra}</itemlist>")
+    return ("<itemList><routeId>\n</routeId><linkId>1000000001</linkId><spotId>\n</spotId>"
+            f"<regSeq>{regSeq}</regSeq><confirmDate>2026-11-28 10:35:00</confirmDate>"
+            "<startDate>2026-11-28 10:35:00</startDate><estEndDate>2026-11-28 11:05:00</estEndDate>"
+            "<endDate>\n</endDate><restrictType>1,2차로</restrictType>"
+            f"<inciDesc>{desc}</inciDesc>"
+            f"<inciPlace1>{place1}</inciPlace1><inciPlace2>{place2}</inciPlace2>"
+            f"<coord_x>127.27</coord_x><coord_y>37.01</coord_y>{extra}</itemList>")
 
 
 def incidents_xml(*items, code="0", message="정상적으로 처리되었습니다.", count=None, common=" ",
-                  root="serviceresult", body=None):
+                  root="ServiceResult", body=None):
     items = items if items or body is not None else (item_xml(),)
     count = str(len(items)) if count is None else count
-    body = f"<msgbody>{''.join(items)}</msgbody>" if body is None else body
+    body = f"<msgBody>{''.join(items)}</msgBody>" if body is None else body
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-            f"<{root}><commsgheader>{common}</commsgheader><msgheader><headercd>{code}</headercd>"
-            f"<headermsg>{message}</headermsg><itemcount>{count}</itemcount></msgheader>{body}</{root}>").encode()
+            f"<{root}><comMsgHeader>{common}</comMsgHeader><msgHeader><headerCd>{code}</headerCd>"
+            f"<headerMsg>{message}</headerMsg><itemCount>{count}</itemCount></msgHeader>{body}</{root}>").encode()
 
 
 class GitsParseTest(unittest.TestCase):
@@ -48,23 +48,23 @@ class GitsParseTest(unittest.TestCase):
         self.assertEqual((record["result_code"], record["result_message"], record["item_count"]),
                          ("0", "정상적으로 처리되었습니다.", "1"))
         item = record["items"][0]
-        self.assertEqual(item["fields"]["incidesc"], "[합성] 합성고속도로 (합성방향) 가IC → 나IC  1,2차로 통제,  낙하물\n")
-        self.assertEqual((item["fields"]["startdate"], item["fields"]["estenddate"], item["fields"]["coord_x"]),
+        self.assertEqual(item["fields"]["inciDesc"], "[합성] 합성고속도로 (합성방향) 가IC → 나IC  1,2차로 통제,  낙하물\n")
+        self.assertEqual((item["fields"]["startDate"], item["fields"]["estEndDate"], item["fields"]["coord_x"]),
                          ("2026-11-28 10:35:00", "2026-11-28 11:05:00", "127.27"))
-        self.assertEqual((item["fields"]["routeid"], item["fields"]["enddate"]), (None, None))
-        self.assertEqual(item["unknown"], {"routeid": "empty", "spotid": "empty", "enddate": "empty"})
+        self.assertEqual((item["fields"]["routeId"], item["fields"]["endDate"]), (None, None))
+        self.assertEqual(item["unknown"], {"routeId": "empty", "spotId": "empty", "endDate": "empty"})
         self.assertEqual(item["undocumented"], {})
 
     def test_anseong_relevance_uses_place_text_only(self):
-        cases = (("경부고속도로", "(서울방향) 안성IC → 합성IC", "location_text", ["inciplace2"]),
-                 ("안성대로", "(합성방향) 가 → 나", "location_text", ["inciplace1"]),
+        cases = (("경부고속도로", "(서울방향) 안성IC → 합성IC", "location_text", ["inciPlace2"]),
+                 ("안성대로", "(합성방향) 가 → 나", "location_text", ["inciPlace1"]),
                  ("경부고속도로", "(안성방향) 합성IC → 합성JC", "needs_review", []),
                  ("합성로", "(안성 방면) 가 → 나", "needs_review", []),
                  ("합성로", "(안성\u3000방향) 가 → 나", "needs_review", []),
                  ("합성로", "(안성\n방향) 가 → 나", "needs_review", []),
                  ("합성로", "(안성·평택방향) 가 → 나", "needs_review", []),
                  ("합성로", "(평택·안성 방면) 가 → 나", "needs_review", []),
-                 ("합성로", "안성IC (평택방향) 가 → 나", "location_text", ["inciplace2"]),
+                 ("합성로", "안성IC (평택방향) 가 → 나", "location_text", ["inciPlace2"]),
                  # 좌표가 안성시청 부근이어도 공식 경계가 없어 판정하지 않는다.
                  ("합성로", "(합성방향) 가 → 나", "needs_review", []))
         for place1, place2, status, fields in cases:
@@ -79,9 +79,9 @@ class GitsParseTest(unittest.TestCase):
     def test_no_result_code_is_an_empty_snapshot(self):
         record = parse_incidents(incidents_xml(code="4", message="결과가 존재하지 않습니다.", count="0", body=""))
         self.assertEqual((record["result_code"], record["items"]), ("4", []))
-        no_count = incidents_xml(code="4", count="0", body="").replace(b"<itemcount>0</itemcount>", b"")
+        no_count = incidents_xml(code="4", count="0", body="").replace(b"<itemCount>0</itemCount>", b"")
         self.assertEqual(parse_incidents(no_count)["item_count"], None)
-        for raw in (incidents_xml(item_xml(), code="4"), incidents_xml(code="4", count="3", body="<msgbody/>"),
+        for raw in (incidents_xml(item_xml(), code="4"), incidents_xml(code="4", count="3", body="<msgBody/>"),
                     incidents_xml(code="4", count="", body=""), incidents_xml(code="4", count="00", body="")):
             with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "결과 없음"):
                 parse_incidents(raw)
@@ -93,30 +93,30 @@ class GitsParseTest(unittest.TestCase):
     def test_format_changes_and_service_errors_are_rejected(self):
         cases = {
             "결과 코드가 정상이 아닙니다\\(6: 등록되지 않은 키 입니다.\\)": incidents_xml(code="6", message="등록되지 않은 키 입니다."),
-            "최상위 요소가 예시와 다릅니다\\(ServiceResult\\)": incidents_xml(root="ServiceResult"),
-            "itemcount": incidents_xml(item_xml(), count="2"),
-            "정상 응답에 msgbody가 없습니다": incidents_xml(count="0", body=""),
-            "itemcount\\)가": incidents_xml(item_xml(), count="x"),
-            "commsgheader": incidents_xml(common="<returnreasoncode>30</returnreasoncode>"),
-            "regseq": incidents_xml(item_xml(regseq=" ")),
-            "반복": incidents_xml(item_xml(extra="<regseq>2</regseq>")),
+            "최상위 요소가 실제 응답과 다릅니다\\(serviceresult\\)": incidents_xml(root="serviceresult"),
+            "itemCount": incidents_xml(item_xml(), count="2"),
+            "정상 응답에 msgBody가 없습니다": incidents_xml(count="0", body=""),
+            "itemCount\\)가": incidents_xml(item_xml(), count="x"),
+            "comMsgHeader": incidents_xml(common="<returnreasoncode>30</returnreasoncode>"),
+            "regSeq": incidents_xml(item_xml(regSeq=" ")),
+            "반복": incidents_xml(item_xml(extra="<regSeq>2</regSeq>")),
             "하위 구조": incidents_xml(item_xml(extra="<coord><x>1</x></coord>")),
-            # 명세 표의 대소문자 이름. 값이 있어도 enddate를 missing으로, endDate를 undocumented로 두지 않는다.
-            "대소문자가 다른 요소가 있습니다\\(endDate\\)": incidents_xml(item_xml(extra="<endDate>2026-11-28 11:00:00</endDate>")),
+            # 명세 예시의 소문자 이름. 값이 있어도 endDate를 missing으로, enddate를 undocumented로 두지 않는다.
+            "대소문자가 다른 요소가 있습니다\\(enddate\\)": incidents_xml(item_xml(extra="<enddate>2026-11-28 11:00:00</enddate>")),
             "대소문자가 다른 요소가 있습니다\\(REGSEQ\\)": incidents_xml(item_xml(extra="<REGSEQ>2</REGSEQ>")),
-            # 접두어 붙은 문서 필드. 값이 있어도 enddate를 missing으로, '{urn:x}enddate'를 undocumented로 두지 않는다.
-            "네임스페이스 요소가 있습니다\\(\\{urn:x\\}enddate\\)": incidents_xml(item_xml().replace(
-                "<enddate>\n</enddate>", '<g:enddate xmlns:g="urn:x">2026-11-28 11:00:00</g:enddate>')),
-            "하위 요소 밖의 글자": incidents_xml(body="<msgbody>글자<itemlist><regseq>1</regseq></itemlist></msgbody>"),
-            "예시와 다른 요소가 있습니다\\(item\\)": incidents_xml(body="<msgbody><item/></msgbody>"),
-            "itemlist 요소에 예시에 없는 속성": incidents_xml(item_xml().replace("<itemlist>", '<itemlist status="cancelled">')),
-            "regseq 요소에 예시에 없는 속성": incidents_xml(item_xml().replace("<regseq>", '<regseq deleted="Y">')),
-            "headercd 요소에 예시에 없는 속성": incidents_xml().replace(b"<headercd>", b'<headercd real="6">'),
-            "DOCTYPE": b'<!DOCTYPE x [<!ENTITY a "b">]><serviceresult/>',
-            "UTF-8이 아닙니다": '<?xml version="1.0" encoding="EUC-KR"?><serviceresult/>'.encode(),
-            "UTF-8 XML": "<serviceresult>합성</serviceresult>".encode("euc-kr"),
-            "XML 형식": b"<serviceresult><msgheader></serviceresult>",
-            "msgheader가 없습니다": b"<serviceresult><msgbody/></serviceresult>",
+            # 접두어 붙은 문서 필드. 값이 있어도 endDate를 missing으로, '{urn:x}endDate'를 undocumented로 두지 않는다.
+            "네임스페이스 요소가 있습니다\\(\\{urn:x\\}endDate\\)": incidents_xml(item_xml().replace(
+                "<endDate>\n</endDate>", '<g:endDate xmlns:g="urn:x">2026-11-28 11:00:00</g:endDate>')),
+            "하위 요소 밖의 글자": incidents_xml(body="<msgBody>글자<itemList><regSeq>1</regSeq></itemList></msgBody>"),
+            "실제 응답과 다른 요소가 있습니다\\(item\\)": incidents_xml(body="<msgBody><item/></msgBody>"),
+            "itemList 요소에 실제 응답에 없는 속성": incidents_xml(item_xml().replace("<itemList>", '<itemList status="cancelled">')),
+            "regSeq 요소에 실제 응답에 없는 속성": incidents_xml(item_xml().replace("<regSeq>", '<regSeq deleted="Y">')),
+            "headerCd 요소에 실제 응답에 없는 속성": incidents_xml().replace(b"<headerCd>", b'<headerCd real="6">'),
+            "DOCTYPE": b'<!DOCTYPE x [<!ENTITY a "b">]><ServiceResult/>',
+            "UTF-8이 아닙니다": '<?xml version="1.0" encoding="EUC-KR"?><ServiceResult/>'.encode(),
+            "UTF-8 XML": "<ServiceResult>합성</ServiceResult>".encode("euc-kr"),
+            "XML 형식": b"<ServiceResult><msgHeader></ServiceResult>",
+            "msgHeader가 없습니다": b"<ServiceResult><msgBody/></ServiceResult>",
             "허용 크기": b" " * (RESPONSE_MAX_BYTES + 1),
         }
         for message, raw in cases.items():
@@ -195,7 +195,7 @@ class GitsCollectTest(unittest.TestCase):
         self.assertEqual(receipt["source_url"], "https://openapigits.gg.go.kr/api/rest/getIncidentInfo")
         stored, read_receipt = read_incidents(self.private, "run")
         self.assertEqual(read_receipt, receipt)
-        self.assertEqual([item["fields"]["regseq"] for item in stored["record"]["items"]], ["1", "2"])
+        self.assertEqual([item["fields"]["regSeq"] for item in stored["record"]["items"]], ["1", "2"])
         for path in directory.iterdir():
             self.assertNotIn(KEY.encode(), path.read_bytes())
             self.assertNotIn(b"serviceKey", path.read_bytes())
@@ -226,7 +226,7 @@ class GitsCollectTest(unittest.TestCase):
         _, _, directory = self.collect(incidents_xml())
         parsed = directory / "incidents.json"
         stored = json.loads(parsed.read_bytes())
-        for change, message in ((lambda data: data["record"]["items"][0]["fields"].update(incidesc="변경"), "파싱 결과"),
+        for change, message in ((lambda data: data["record"]["items"][0]["fields"].update(inciDesc="변경"), "파싱 결과"),
                                 (lambda data: data.update(parser_version="gits-incident-parser-v0"), "다른 파서 버전")):
             data = json.loads(json.dumps(stored))
             change(data)

@@ -1,7 +1,7 @@
 """경기도교통정보센터 돌발정보 Open API(getIncidentInfo) 응답을 비공개 묶음으로 보관하고 다시 검증한다.
 
-요소 이름은 공식 명세 페이지의 응답결과 예시 이미지(소문자 태그)를 따른다. 인증 키가 필요한 실제 API는
-호출하지 않았고 합성 응답으로만 시험했다. 예시와 다른 구조는 추정해 고치지 않고 형식 변경으로 거부한다.
+요소 이름은 2026-12-01 첫 실제 응답(명세 표와 같은 대소문자 이름)을 따른다. 그와 다른 구조는 추정해 고치지 않고
+형식 변경으로 거부한다.
 """
 
 import hashlib
@@ -30,8 +30,8 @@ TERMS_URL = f"https://{HOST}/api/jsp/apiKey_requestInfo.jsp"
 GITS_SECTION = "collection-gits"
 GITS_ROOT = CAPTURE_ROOT.with_name(GITS_SECTION)
 SCHEMA = "citizen-gits-incident-snapshot-v1"
-RECORD_SCHEMA = "citizen-gits-incident-v1"
-PARSER_VERSION = "gits-incident-parser-v2"
+RECORD_SCHEMA = "citizen-gits-incident-v2"
+PARSER_VERSION = "gits-incident-parser-v3"
 SERVICE_KEY_ENV = "GITS_SERVICE_KEY"
 RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 RAW_FILE = "incidents.xml"
@@ -40,14 +40,16 @@ RECEIPT_FILE = "capture.json"
 LABEL = "GITS 돌발 API"
 # 응답코드 상세목록의 0(정상적으로 처리되었습니다)과 4(결과가 존재하지 않습니다)만 정상 응답으로 본다.
 OK_CODE, EMPTY_CODE = "0", "4"
-ENVELOPE = ("commsgheader", "msgheader", "msgbody")
-HEADER_FIELDS = ("headercd", "headermsg", "itemcount")
-ITEM = "itemlist"
-ITEM_FIELDS = ("routeid", "linkid", "spotid", "regseq", "confirmdate", "startdate", "estenddate", "enddate",
-               "restricttype", "incidesc", "inciplace1", "inciplace2", "coord_x", "coord_y")
+ENVELOPE = ("comMsgHeader", "msgHeader", "msgBody")
+HEADER_FIELDS = ("headerCd", "headerMsg", "itemCount")
+ITEM = "itemList"
+# 2026-12-01 첫 실제 응답의 요소 이름(명세 표와 같음). 명세의 소문자 예시 이미지는 브라우저가 다시 쓴 화면으로 보인다.
+ITEM_FIELDS = ("routeId", "linkId", "spotId", "regSeq", "confirmDate", "startDate", "estEndDate", "endDate",
+               "restrictType", "inciDesc", "inciPlace1", "inciPlace2", "coord_x", "coord_y")
 # 명세의 돌발 지점1(도로명)·지점2(방향, 구간). '안성방향'·'안성 방면'과 '(안성·평택방향)'처럼
 # 방향으로 끝나는 괄호 안의 '안성'은 진행 방향이라 위치로 보지 않는다.
-PLACE_FIELDS = ("inciplace1", "inciplace2")
+PLACE_FIELDS = ("inciPlace1", "inciPlace2")
+_LOWER_FIELDS = {name.lower() for name in ITEM_FIELDS}
 _ANSEONG = re.compile(r"안성(?!\s*(?:방향|방면)|[^()]*(?:방향|방면)\s*\))")
 NO_BOUNDARY = "위치 문구에 '안성'이 없고, 공식 안성시 경계 좌표를 확보하지 못해 좌표로 판정하지 않습니다."
 # 키 형식은 명세에 없다. 요청 주소에 그대로 넣을 수 있는 ASCII만 받는다.
@@ -97,28 +99,28 @@ def _document(raw: bytes) -> ElementTree.Element:
 
 
 def _children(element: ElementTree.Element, allowed: tuple[str, ...], *, repeat: str | None = None) -> dict:
-    """예시에 있는 하위 요소만 받는다. `repeat` 외의 요소가 반복되거나 하위 요소 밖에 글자가 있으면 거부한다."""
+    """실제 응답에 있는 하위 요소만 받는다. `repeat` 외의 요소가 반복되거나 하위 요소 밖에 글자가 있으면 거부한다."""
     if (element.text or "").strip() or any((child.tail or "").strip() for child in element):
         raise ValueError(f"{LABEL} 응답의 {_label(element.tag)} 요소에 하위 요소 밖의 글자가 있습니다.")
     found = {name: [] for name in allowed}
     for child in element:
         if child.tag not in found or (child.tag != repeat and found[child.tag]):
-            raise ValueError(f"{LABEL} 응답의 {_label(element.tag)}에 예시와 다른 요소가 있습니다({_label(child.tag)}).")
+            raise ValueError(f"{LABEL} 응답의 {_label(element.tag)}에 실제 응답과 다른 요소가 있습니다({_label(child.tag)}).")
         found[child.tag].append(child)
     return found
 
 
 def _item(element: ElementTree.Element) -> dict:
-    """값은 바꾸지 않고, 없거나 공백뿐인 값은 null과 사유로 남긴다. 예시에 없는 단일 값은 원문 그대로 따로 둔다."""
+    """값은 바꾸지 않고, 없거나 공백뿐인 값은 null과 사유로 남긴다. 실제 응답에 없는 단일 값은 원문 그대로 따로 둔다."""
     if (element.text or "").strip() or any((child.tail or "").strip() for child in element):
         raise ValueError(f"{LABEL} 응답의 {ITEM} 요소에 하위 요소 밖의 글자가 있습니다.")
     values, undocumented = {}, {}
     for child in element:
         if len(child):
-            raise ValueError(f"{LABEL} 응답에 예시에 없는 하위 구조가 있습니다({_label(child.tag)}).")
-        # 명세 표의 대소문자 이름(endDate 등)은 예시와 다른 형식이다. 값이 undocumented로 빠지지 않게 거부한다.
-        if child.tag not in ITEM_FIELDS and child.tag.lower() in ITEM_FIELDS:
-            raise ValueError(f"{LABEL} 응답의 {ITEM}에 예시와 대소문자가 다른 요소가 있습니다({_label(child.tag)}).")
+            raise ValueError(f"{LABEL} 응답에 실제 응답에 없는 하위 구조가 있습니다({_label(child.tag)}).")
+        # 명세 예시의 소문자 이름(enddate 등)은 실제 응답과 다른 형식이다. 값이 undocumented로 빠지지 않게 거부한다.
+        if child.tag not in ITEM_FIELDS and child.tag.lower() in _LOWER_FIELDS:
+            raise ValueError(f"{LABEL} 응답의 {ITEM}에 실제 응답과 대소문자가 다른 요소가 있습니다({_label(child.tag)}).")
         target = values if child.tag in ITEM_FIELDS else undocumented
         if child.tag in target:
             raise ValueError(f"{LABEL} 응답에 같은 요소가 반복됩니다({_label(child.tag)}).")
@@ -131,8 +133,8 @@ def _item(element: ElementTree.Element) -> dict:
             unknown[name] = "missing" if value is None else "empty"
         else:
             fields[name] = value
-    if fields["regseq"] is None:
-        raise ValueError(f"{LABEL} 돌발 항목에 돌발상황 고유번호(regseq)가 없습니다.")
+    if fields["regSeq"] is None:
+        raise ValueError(f"{LABEL} 돌발 항목에 돌발상황 고유번호(regSeq)가 없습니다.")
     return {"fields": fields, "unknown": unknown, "undocumented": undocumented,
             "anseong_relevance": anseong_relevance(fields)}
 
@@ -148,38 +150,38 @@ def anseong_relevance(fields: dict) -> dict:
 def parse_incidents(raw: bytes) -> dict:
     """결과 코드·메시지·건수와 돌발 항목을 원문 그대로 돌려준다. 시각·차로·좌표는 해석하지 않는다."""
     root = _document(raw)
-    # 예시에는 속성이 없다. 속성 값은 필드에 담기지 않고 조용히 빠지므로 형식 변경으로 거부한다.
+    # 실제 응답에는 속성이 없다. 속성 값은 필드에 담기지 않고 조용히 빠지므로 형식 변경으로 거부한다.
     attributed = next((element for element in root.iter() if element.attrib), None)
     if attributed is not None:
-        raise ValueError(f"{LABEL} 응답의 {_label(attributed.tag)} 요소에 예시에 없는 속성이 있습니다.")
-    # 예시에는 네임스페이스가 없다. xmlns 선언은 속성으로 남지 않고 접두어 붙은 필드는 '{uri}이름'이 되어 undocumented로 빠지므로 거부한다.
+        raise ValueError(f"{LABEL} 응답의 {_label(attributed.tag)} 요소에 실제 응답에 없는 속성이 있습니다.")
+    # 실제 응답에는 네임스페이스가 없다. xmlns 선언은 속성으로 남지 않고 접두어 붙은 필드는 '{uri}이름'이 되어 undocumented로 빠지므로 거부한다.
     namespaced = next((element for element in root.iter() if element.tag.startswith("{")), None)
     if namespaced is not None:
-        raise ValueError(f"{LABEL} 응답에 예시에 없는 네임스페이스 요소가 있습니다({_label(namespaced.tag)}).")
-    if root.tag != "serviceresult":
-        raise ValueError(f"{LABEL} 응답의 최상위 요소가 예시와 다릅니다({_label(root.tag)}).")
+        raise ValueError(f"{LABEL} 응답에 실제 응답에 없는 네임스페이스 요소가 있습니다({_label(namespaced.tag)}).")
+    if root.tag != "ServiceResult":
+        raise ValueError(f"{LABEL} 응답의 최상위 요소가 실제 응답과 다릅니다({_label(root.tag)}).")
     parts = _children(root, ENVELOPE)
-    if not parts["msgheader"]:
-        raise ValueError(f"{LABEL} 응답에 msgheader가 없습니다.")
-    # 예시의 commsgheader는 비어 있다. 내용이 있으면 게이트웨이 오류일 수 있어 읽지 않는다.
-    common = parts["commsgheader"]
+    if not parts["msgHeader"]:
+        raise ValueError(f"{LABEL} 응답에 msgHeader가 없습니다.")
+    # 실제 응답의 comMsgHeader는 비어 있다. 내용이 있으면 게이트웨이 오류일 수 있어 읽지 않는다.
+    common = parts["comMsgHeader"]
     if common and (len(common[0]) or (common[0].text or "").strip()):
-        raise ValueError(f"{LABEL} 응답의 commsgheader에 예시에 없는 내용이 있습니다.")
-    header = _children(parts["msgheader"][0], HEADER_FIELDS)
+        raise ValueError(f"{LABEL} 응답의 comMsgHeader에 실제 응답에 없는 내용이 있습니다.")
+    header = _children(parts["msgHeader"][0], HEADER_FIELDS)
     if any(len(element) for found in header.values() for element in found):
-        raise ValueError(f"{LABEL} 응답의 msgheader에 예시에 없는 하위 구조가 있습니다.")
+        raise ValueError(f"{LABEL} 응답의 msgHeader에 실제 응답에 없는 하위 구조가 있습니다.")
     code, message, count = ((found[0].text or "") if found else None for found in header.values())
     if code not in (OK_CODE, EMPTY_CODE):
         raise ValueError(f"{LABEL} 결과 코드가 정상이 아닙니다({_label(code or '없음')}: {_label(message or '')}).")
-    # 정상(0) 응답은 예시처럼 msgbody가 있어야 한다. 봉투가 빠진 응답을 빈 결과로 보관하지 않는다.
-    if code == OK_CODE and not parts["msgbody"]:
-        raise ValueError(f"{LABEL} 정상 응답에 msgbody가 없습니다.")
-    items = _children(parts["msgbody"][0], (ITEM,), repeat=ITEM)[ITEM] if parts["msgbody"] else []
+    # 정상(0) 응답은 실제 응답처럼 msgBody가 있어야 한다. 봉투가 빠진 응답을 빈 결과로 보관하지 않는다.
+    if code == OK_CODE and not parts["msgBody"]:
+        raise ValueError(f"{LABEL} 정상 응답에 msgBody가 없습니다.")
+    items = _children(parts["msgBody"][0], (ITEM,), repeat=ITEM)[ITEM] if parts["msgBody"] else []
     # 결과 없음은 건수가 없거나 0이고 항목도 없을 때만 받는다. 건수와 항목이 어긋나면 어느 쪽도 믿지 않는다.
     if code == EMPTY_CODE and (items or count not in (None, "0")):
-        raise ValueError(f"{LABEL} 응답이 결과 없음(4)인데 돌발 항목이나 0이 아닌 itemcount가 있습니다.")
+        raise ValueError(f"{LABEL} 응답이 결과 없음(4)인데 돌발 항목이나 0이 아닌 itemCount가 있습니다.")
     if code == OK_CODE and (count is None or re.fullmatch(r"[0-9]{1,9}", count) is None or int(count) != len(items)):
-        raise ValueError(f"{LABEL} 응답의 결과 데이터 개수(itemcount)가 돌발 항목 수와 맞지 않습니다.")
+        raise ValueError(f"{LABEL} 응답의 결과 데이터 개수(itemCount)가 돌발 항목 수와 맞지 않습니다.")
     return {"result_code": code, "result_message": message, "item_count": count,
             "items": [_item(element) for element in items]}
 
