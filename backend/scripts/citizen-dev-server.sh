@@ -6,6 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 PORT=${PORT:-8080}
 ORIGIN=${CORS_ALLOWED_ORIGIN:-http://localhost:5173}
+# 이미 떠 있는 다른 서버의 /health를 새 서버 준비로 오인하지 않게, 포트가 비었는지 먼저 확인한다.
+port_free() { python3 -c 'import socket, sys; socket.socket().bind(("127.0.0.1", int(sys.argv[1])))' "$1" 2>/dev/null; }
+port_free "$PORT" || { echo "포트 ${PORT}를 이미 다른 프로그램이 쓰고 있습니다. PORT=<다른 번호>로 실행해 주세요." >&2; exit 1; }
 java21() { "$1" -version 2>&1 | grep -q 'version "21'; }
 JAVA=${JAVA_HOME:+$JAVA_HOME/bin/}java
 # JAVA_HOME이 다른 판(예: 17)이면 macOS의 Java 21을 찾는다.
@@ -66,12 +69,13 @@ PY
 step local-publication --myai.publication.file="$WORK/publish.json" \
   --myai.publication.source-root=backend/examples --myai.publication.actor=synthetic-reviewer >/dev/null
 
+port_free "$PORT" || { echo "준비하는 사이 포트 ${PORT}를 다른 프로그램이 차지했습니다." >&2; exit 1; }
 CORS_ALLOWED_ORIGIN="$ORIGIN" "$JAVA" -jar "$JAR" --server.port="$PORT" >"$WORK/server.log" 2>&1 &
 server=$!
 ready=""
 for _ in $(seq 90); do
-  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && { ready=1; break; }
-  kill -0 "$server" 2>/dev/null || break
+  kill -0 "$server" 2>/dev/null || break  # 이 스크립트가 띄운 서버가 살아 있을 때만 준비로 본다.
+  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && kill -0 "$server" 2>/dev/null && { ready=1; break; }
   sleep 1
 done
 if [ -z "$ready" ]; then

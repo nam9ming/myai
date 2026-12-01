@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
 
 const script = "backend/scripts/citizen-dev-server.sh";
 
@@ -41,4 +42,17 @@ test("스크립트는 매번 JAR을 빌드하고 준비되지 않은 서버를 �
   const failure = text.indexOf('if [ -z "$ready" ]; then');
   assert.ok(failure > 0 && failure < text.indexOf("시민 API 준비"));
   assert.match(text.slice(failure, text.indexOf("fi", failure)), /exit 1/);
+});
+
+test("다른 프로그램이 포트를 쓰고 있으면 Docker·Java 전에 실패한다", async () => {
+  const blocker = createServer();
+  await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+  try {
+    const result = spawnSync("bash", [script], { encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, PORT: String(blocker.address().port) } });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /이미 다른 프로그램이 쓰고 있습니다/);
+  } finally {
+    blocker.close();
+  }
 });
