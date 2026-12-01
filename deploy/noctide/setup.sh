@@ -1,0 +1,71 @@
+#!/bin/bash
+# 맥미니 최초 준비(배포 계정으로 실행, sudo 불필요). 다시 실행해도 이미 만든 비밀값·DB·인증서는 그대로 둔다.
+#   사용: deploy/noctide/setup.sh <CI 배포용 SSH 공개키 파일>
+# 하는 일: Java 21 설치, 배포 폴더·DB 접속값, MySQL 8.4.13 컨테이너(127.0.0.1:3307), 자체 서명 원본 인증서,
+#          백엔드 launchd 서비스, 배포 키(강제 명령 receive.sh), Caddy 사이트 블록 생성.
+# Caddy 적용(/etc/caddy)은 root 권한이 필요해 하지 않는다. README의 직접 할 일을 따른다.
+set -euo pipefail
+umask 077
+export PATH=/opt/homebrew/bin:$PATH
+
+ROOT=${DEPLOY_ROOT:-$HOME/myai-deploy}
+HERE=$(cd "$(dirname "$0")" && pwd)
+PUBKEY=${1:?CI 배포용 SSH 공개키 파일 경로를 인자로 주세요.}
+JAVA=/opt/homebrew/opt/openjdk@21/bin/java
+LABEL=dev.noctide.myai-backend
+
+key=$(tr -d '\n' < "$PUBKEY")
+[[ $key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ .*)?$ ]] || { echo "ed25519 공개키가 아닙니다." >&2; exit 2; }
+
+[[ -x $JAVA ]] || brew install openjdk@21
+mkdir -p "$ROOT"/{bin,shared,releases,logs,certs}
+install -m 700 "$HERE/receive.sh" "$HERE/run-backend.sh" "$ROOT/bin/"
+
+if [[ ! -f $ROOT/shared/env ]]; then
+  password=$(openssl rand -hex 24)
+  {
+    printf "MYSQL_PASSWORD='%s'\n" "$password"
+    printf "MYSQL_ROOT_PASSWORD='%s'\n" "$(openssl rand -hex 24)"
+    printf "DB_USERNAME='myai'\nDB_PASSWORD='%s'\n" "$password"
+    printf "DB_URL='jdbc:mysql://127.0.0.1:3307/myai?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8'\n"
+    printf "JAVA='%s'\n" "$JAVA"
+  } > "$ROOT/shared/env"
+fi
+
+if ! docker inspect myai-mysql >/dev/null 2>&1; then
+  (
+    set -a
+    # shellcheck source=/dev/null
+    source "$ROOT/shared/env"
+    set +a
+    docker run -d --name myai-mysql --restart unless-stopped -p 127.0.0.1:3307:3306 \
+      -v myai-mysql-data:/var/lib/mysql -e MYSQL_DATABASE=myai -e MYSQL_USER=myai \
+      -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD mysql:8.4.13 >/dev/null
+  )
+fi
+for ((attempt = 0; attempt < 90; attempt++)); do
+  docker exec myai-mysql mysqladmin ping -h 127.0.0.1 --silent >/dev/null 2>&1 && break
+  sleep 1
+done
+(( attempt < 90 )) || { echo "MySQL 컨테이너가 준비되지 않았습니다." >&2; exit 1; }
+
+if [[ ! -f $ROOT/certs/origin.key ]]; then
+  # Cloudflare SSL "Full" 모드용 원본 인증서. 브라우저는 Cloudflare 인증서를 보므로 자체 서명으로 충분하다.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=noctide.dev" \
+    -addext "subjectAltName=DNS:noctide.dev,DNS:*.noctide.dev" \
+    -keyout "$ROOT/certs/origin.key" -out "$ROOT/certs/origin.crt" 2>/dev/null
+fi
+
+sed "s#__ROOT__#$ROOT#g" "$HERE/Caddyfile.noctide" > "$ROOT/shared/Caddyfile.noctide"
+
+mkdir -p "$HOME/Library/LaunchAgents"
+sed "s#__ROOT__#$ROOT#g" "$HERE/$LABEL.plist" > "$HOME/Library/LaunchAgents/$LABEL.plist"
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$LABEL.plist"
+
+mkdir -p "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"
+if ! grep -qF "${key%% *} $(cut -d' ' -f2 <<<"$key")" "$HOME/.ssh/authorized_keys"; then
+  printf 'restrict,command="%s/bin/receive.sh" %s\n' "$ROOT" "$key" >> "$HOME/.ssh/authorized_keys"
+fi
+
+echo "준비 완료: $ROOT (MySQL 127.0.0.1:3307, 백엔드 127.0.0.1:8080, Caddy 블록 $ROOT/shared/Caddyfile.noctide)"

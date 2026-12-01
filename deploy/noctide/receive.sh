@@ -1,0 +1,88 @@
+#!/bin/bash
+# 배포 키의 강제 명령(authorized_keys command=). 표준 입력의 묶음(tar.gz)을 새 릴리스로 펼치고
+# 백엔드를 다시 띄운다. 헬스체크가 실패하면 직전 릴리스로 되돌린다.
+#
+# 묶음 내용: REVISION(커밋 40자, 필수), backend.jar(선택), web/(선택).
+# backend.jar나 web/이 없으면 직전 릴리스의 것을 그대로 쓴다. 웹만 따로 올리는 배포도 이 규칙을 따른다.
+# 커밋 값은 SSH 명령 인자(SSH_ORIGINAL_COMMAND)로 받고 REVISION과 같아야 한다.
+set -euo pipefail
+umask 077
+
+ROOT=${DEPLOY_ROOT:-$HOME/myai-deploy}
+SERVICE=${DEPLOY_SERVICE:-dev.noctide.myai-backend}
+MAX_BYTES=${DEPLOY_MAX_BYTES:-314572800}   # 300MiB
+KEEP=${DEPLOY_KEEP:-5}
+HEALTH_SECONDS=${DEPLOY_HEALTH_SECONDS:-120}
+
+fail() { echo "배포 거부: $1" >&2; exit "${2:-2}"; }
+
+restart() {
+  # 시험은 DEPLOY_RESTART로 대신한다. 실제로는 사용자 launchd 서비스를 다시 띄운다.
+  if [[ -n ${DEPLOY_RESTART:-} ]]; then bash -c "$DEPLOY_RESTART"; else launchctl kickstart -k "gui/$(id -u)/$SERVICE"; fi
+}
+
+healthy() {
+  if [[ -n ${DEPLOY_HEALTH:-} ]]; then bash -c "$DEPLOY_HEALTH"; return; fi
+  curl -sf --connect-timeout 1 --max-time 2 http://127.0.0.1:8080/health >/dev/null
+}
+
+sha=${SSH_ORIGINAL_COMMAND:-${1:-}}
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || fail "커밋 값이 40자 소문자 16진수가 아닙니다."
+
+mkdir -p "$ROOT/releases"
+mkdir "$ROOT/.lock" 2>/dev/null || fail "다른 배포가 진행 중입니다." 3
+staging=$(mktemp -d "$ROOT/releases/.incoming.XXXXXX")
+trap 'rm -rf "$staging" "$staging.tgz"; rmdir "$ROOT/.lock" 2>/dev/null || true' EXIT
+
+head -c $((MAX_BYTES + 1)) > "$staging.tgz"
+size=$(wc -c < "$staging.tgz")
+(( size > 0 && size <= MAX_BYTES )) || fail "묶음 크기가 0이거나 한도를 넘었습니다."
+
+# 목록을 먼저 검사한다: 절대 경로·상위 경로·허용 밖 항목·링크·장치 파일을 받지 않는다.
+tar -tvzf "$staging.tgz" > "$staging/.listing" 2>/dev/null || fail "tar.gz를 읽을 수 없습니다."
+while IFS= read -r line; do
+  [[ ${line:0:1} == "-" || ${line:0:1} == "d" ]] || fail "일반 파일·폴더가 아닌 항목이 있습니다."
+done < "$staging/.listing"
+while IFS= read -r name; do
+  name=${name#./}
+  [[ -z $name || $name == "REVISION" || $name == "backend.jar" || $name == "web" || $name == web/* ]] \
+    || fail "허용하지 않은 경로가 있습니다."
+  [[ $name != /* && $name != *..* ]] || fail "절대·상위 경로가 있습니다."
+done < <(tar -tzf "$staging.tgz")
+rm "$staging/.listing"
+tar -xzf "$staging.tgz" -C "$staging"
+
+[[ -f $staging/REVISION && $(tr -d '\n' < "$staging/REVISION") == "$sha" ]] || fail "REVISION이 커밋 값과 다릅니다."
+previous=$(readlink "$ROOT/current" 2>/dev/null || true)
+for part in backend.jar web; do
+  if [[ ! -e $staging/$part && -n $previous && -e $previous/$part ]]; then
+    cp -Rp "$previous/$part" "$staging/$part"
+  fi
+done
+[[ -f $staging/backend.jar ]] || fail "backend.jar가 묶음에도 직전 릴리스에도 없습니다."
+chmod -R go-rwx "$staging"   # 웹 파일은 root로 도는 Caddy가 읽으므로 다른 사용자에게 열 필요가 없다.
+
+release="$ROOT/releases/$sha"
+rm -rf "$release"
+mv "$staging" "$release"
+ln -sfn "$release" "$ROOT/current"
+restart
+
+for ((second = 0; second < HEALTH_SECONDS; second++)); do
+  if healthy; then
+    # 현재·직전을 빼고 오래된 릴리스부터 지운다.
+    ls -1t "$ROOT/releases" | grep -E '^[0-9a-f]{40}$' | tail -n +$((KEEP + 1)) | while read -r old; do
+      [[ $ROOT/releases/$old == "$release" || $ROOT/releases/$old == "$previous" ]] || rm -rf "${ROOT:?}/releases/$old"
+    done
+    echo "배포 완료: $sha"
+    exit 0
+  fi
+  sleep 1
+done
+
+if [[ -n $previous && -d $previous ]]; then
+  ln -sfn "$previous" "$ROOT/current"
+  restart
+  fail "헬스체크 실패로 직전 릴리스로 되돌렸습니다." 4
+fi
+fail "헬스체크 실패, 되돌릴 릴리스가 없습니다." 4
