@@ -18,7 +18,8 @@ for name in ["main.dart.js", "canvaskit/canvaskit.wasm", "canvaskit/chromium/can
     print(f"{name}: {len(data):,} -> {len(compressed):,} bytes")
 
 # 앱이 나중에 붙이는 지도 코드도 내용 해시로 주소를 바꾼다(CDN이 4시간 캐시해도 배포 즉시 새 코드).
-versions["kakao-map.js"] = hashlib.sha256((root / "kakao-map.js").read_bytes()).hexdigest()[:16]
+for name in ["main.dart.js", "kakao-map.js"]:
+    versions[name] = hashlib.sha256((root / name).read_bytes()).hexdigest()[:16]
 
 bootstrap = root / "flutter_bootstrap.js"
 text = bootstrap.read_text(encoding="utf-8")

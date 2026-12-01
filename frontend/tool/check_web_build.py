@@ -19,7 +19,12 @@ for name in ["main.dart.js", "canvaskit/canvaskit.wasm", "canvaskit/chromium/can
     assert hashlib.sha256(compressed).hexdigest()[:16] in (root / "flutter_bootstrap.js").read_text(encoding="utf-8")
 assert "canvasKitBaseUrl" in (root / "flutter_bootstrap.js").read_text(encoding="utf-8")
 # 캐시되는 초기 로더·지도 코드는 내용 해시 주소로 불린다(배포 직후 옛 코드 방지).
-assert hashlib.sha256((root / "kakao-map.js").read_bytes()).hexdigest()[:16] in (root / "flutter_bootstrap.js").read_text(encoding="utf-8")
+import json, re
+table = re.search(r"/\*__YEOGI_STARTUP_ASSETS__\*/ (\{[^;]*?\});", (root / "flutter_bootstrap.js").read_text(encoding="utf-8"))
+assert table, "초기 로더의 자산 버전 표가 없습니다."
+table = json.loads(table.group(1))
+for name in ["main.dart.js.gz", "canvaskit/canvaskit.wasm.gz", "canvaskit/chromium/canvaskit.wasm.gz", "main.dart.js", "kakao-map.js"]:
+    assert table.get(name) == hashlib.sha256((root / name).read_bytes()).hexdigest()[:16], name
 bootstrap_version = hashlib.sha256((root / "flutter_bootstrap.js").read_bytes()).hexdigest()[:16]
 assert f'src="flutter_bootstrap.js?v={bootstrap_version}"' in (root / "index.html").read_text(encoding="utf-8")
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
