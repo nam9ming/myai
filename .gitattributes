@@ -2,3 +2,5 @@
 processing/tests/fixtures/citizen-g4/original/** -text whitespace=cr-at-eol
 processing/tests/fixtures/citizen-g4/manifest.json -text
 processing/tests/fixtures/citizen-g4/verification.json -text
+# 안성 경계 좌표(한 줄 185KB)가 자동 리뷰 diff 한도(60,000자)를 다 쓰지 않게 diff에서 뺀다. 출처·원본 해시는 파일 안에 있다.
+processing/collection/anseong_boundary.json -diff
