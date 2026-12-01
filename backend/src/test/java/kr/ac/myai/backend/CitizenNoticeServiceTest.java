@@ -142,6 +142,99 @@ class CitizenNoticeServiceTest {
         assertThat(first.path("after").path("notice").path("title").asText()).isEqualTo("합성 시민 공지 😀");
     }
 
+    private ObjectNode otherNotice(ObjectNode base, String event, String revisionId, String title) throws Exception {
+        var extra = base.deepCopy();
+        ((ObjectNode) extra.path("event")).put("event_id", event);
+        revision(extra).put("event_id", event).put("revision_id", revisionId).put("title", title);
+        return extra;
+    }
+
+    private kr.ac.myai.backend.repository.CitizenGeocodeRepository.Geocode geocode(String text, String status, String region) {
+        boolean matched = status.equals("matched");
+        return new kr.ac.myai.backend.repository.CitizenGeocodeRepository.Geocode(
+                ReviewedImportReader.sha256(text.getBytes(StandardCharsets.UTF_8)), text, status,
+                matched ? new java.math.BigDecimal("37.0080000") : null, matched ? new java.math.BigDecimal("127.2797000") : null,
+                matched ? "4155025000" : null, matched ? region : null, matched ? "가상 장소" : null, null, matched ? "keyword" : null, CREATED);
+    }
+
+    @Test
+    void placesJoinMatchedCoordinatesPerLocationAndDeriveScopeWithoutGuessing() throws Exception {
+        var geocodes = mock(kr.ac.myai.backend.repository.CitizenGeocodeRepository.class);
+        var places = new CitizenNoticeService(repository, geocodes, canonical, shared, mapper);
+        revision(payload).putObject("locations").put("knowledge", "known").putNull("reason").put("value", (String) null)
+                .putArray("evidence_ids").add("body-quote");
+        ((ObjectNode) revision(payload).path("locations")).putArray("value").add("가상시민센터").add("가상도서관");
+        revision(payload).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "안성시").putArray("evidence_ids").add("body-quote");
+        var town = otherNotice(payload, "30000000-0000-4000-8000-000000000020", "30000000-0000-4000-8000-000000000021", "공도읍 공지");
+        revision(town).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "공도읍 제외 안성시 전역")
+                .putArray("evidence_ids").add("body-quote");
+        revision(town).putObject("locations").put("knowledge", "not_stated").put("reason", "장소 없음").putNull("value").putArray("evidence_ids");
+        records.put(CURRENT, published(CURRENT, "synthetic", payload, town));
+        when(geocodes.find(any())).thenReturn(Map.of(
+                geocode("가상시민센터", "matched", "공도읍").locationSha256(), geocode("가상시민센터", "matched", "공도읍"),
+                geocode("가상도서관", "ambiguous", null).locationSha256(), geocode("가상도서관", "ambiguous", null)));
+        when(geocodes.latestImport()).thenReturn(Optional.of(new kr.ac.myai.backend.repository.CitizenGeocodeRepository.GeocodeImport(
+                "40000000-0000-4000-8000-000000000001", "a".repeat(64), "kakao-local", "tester", 2, 1, CREATED)));
+        var data = places.places(null).path("data");
+        assertThat(fields(data)).containsExactlyInAnyOrder("created_at", "data_kind", "mode", "timezone", "geocoding", "notices", "unresolved_count");
+        assertThat(data.path("geocoding").path("provider").asText()).isEqualTo("kakao-local");
+        assertThat(data.path("unresolved_count").intValue()).isEqualTo(1);
+        var byEvent = new HashMap<String, JsonNode>();
+        data.path("notices").forEach(n -> byEvent.put(n.path("event_id").asText(), n));
+        var city = byEvent.get(EVENT);
+        // 적용 지역이 안성시 전역이면 진행 장소의 읍면동이 있어도 전체다. 못 찾은 장소는 좌표를 만들지 않는다.
+        assertThat(city.path("scope").asText()).isEqualTo("citywide");
+        assertThat(city.path("places")).hasSize(1);
+        assertThat(city.path("places").get(0).path("location_text").asText()).isEqualTo("가상시민센터");
+        assertThat(city.path("places").get(0).path("latitude").decimalValue()).isEqualByComparingTo("37.008");
+        assertThat(city.path("districts").get(0).asText()).isEqualTo("공도읍");
+        // '제외'가 붙은 지역 표현은 쓰지 않고, 장소도 없으면 지역 미확인이다.
+        var unknown = byEvent.get("30000000-0000-4000-8000-000000000020");
+        assertThat(unknown.path("scope").asText()).isEqualTo("unknown");
+        assertThat(unknown.path("districts")).isEmpty();
+        assertThat(unknown.path("places")).isEmpty();
+        // 좌표 저장소가 없으면(가져오기 전) 좌표 없이 지역 원문만으로 판단한다.
+        assertThat(service.places(null).path("data").path("geocoding").isNull()).isTrue();
+    }
+
+    @Test
+    void changesCompareAdjacentPublicationsAndHideWithdrawnContent() throws Exception {
+        String first = "30000000-0000-4000-8000-000000000041", second = "30000000-0000-4000-8000-000000000042";
+        var other = otherNotice(payload, "30000000-0000-4000-8000-000000000020", "30000000-0000-4000-8000-000000000021", "곧 내려갈 공지");
+        var changed = payload.deepCopy();
+        revision(changed).put("revision_id", CHANGED_REVISION).put("title", "바뀐 제목");
+        ((ObjectNode) revision(changed).path("cost")).put("knowledge", "known").putNull("reason").put("value", "5,000원")
+                .putArray("evidence_ids").add("body-quote");
+        records.put(first, published(first, "synthetic", payload, other));
+        records.put(second, published(second, "synthetic", changed));
+        records.put(CURRENT, published(CURRENT, "synthetic", changed, other));
+        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(List.of(
+                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish")));
+        var data = service.changes(null, 20).path("data");
+        assertThat(data.path("window").path("publications").intValue()).isEqualTo(3);
+        var changes = data.path("changes");
+        assertThat(changes).hasSize(3);
+        // 최신 공개본부터: 다시 공개 → (이전 공개본의) 변경·철회. 처음 공개는 넣지 않는다.
+        assertThat(changes.get(0).path("kind").asText()).isEqualTo("restored");
+        assertThat(changes.get(0).path("in_current_snapshot").booleanValue()).isTrue();
+        var kinds = List.of(changes.get(1).path("kind").asText(), changes.get(2).path("kind").asText());
+        assertThat(kinds).containsExactlyInAnyOrder("changed", "withdrawn");
+        for (var change : List.of(changes.get(1), changes.get(2))) {
+            if (change.path("kind").asText().equals("changed")) {
+                // 대표 필드(비용)가 제목보다 앞에 온다.
+                assertThat(change.path("fields").get(0).path("field").asText()).isEqualTo("cost");
+                assertThat(change.path("fields").get(0).path("after").asText()).isEqualTo("5,000원");
+                assertThat(change.path("fields").get(1).path("before").asText()).isEqualTo("합성 시민 공지 😀");
+            } else {
+                assertThat(change.path("title").asText()).isEqualTo("곧 내려갈 공지");
+                assertThat(change.path("fields")).isEmpty();
+            }
+        }
+        assertThat(service.changes(null, 1).path("data").path("changes")).hasSize(1);
+        assertThatThrownBy(() -> service.changes(null, 0)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
+        assertThatThrownBy(() -> service.changes(null, CitizenNoticeService.MAX_CHANGES + 1)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
+    }
+
     @Test
     void preservesAllRawFieldValuesIncludingArraysAndExplicitCostWithoutDerivingEligibility() throws Exception {
         var preparation = (ObjectNode) revision(payload).path("preparation");

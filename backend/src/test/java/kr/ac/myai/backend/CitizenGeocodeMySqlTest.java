@@ -1,0 +1,60 @@
+package kr.ac.myai.backend;
+
+import kr.ac.myai.backend.importing.ReviewedImportReader;
+import kr.ac.myai.backend.repository.CitizenGeocodeRepository;
+import kr.ac.myai.backend.repository.CitizenGeocodeRepository.Geocode;
+import kr.ac.myai.backend.repository.CitizenGeocodeRepository.GeocodeImport;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.*;
+
+@EnabledIfEnvironmentVariable(named = "MYAI_MYSQL_TESTS", matches = "true")
+class CitizenGeocodeMySqlTest {
+    @TempDir Path root;
+
+    static Geocode entry(String text, String status) {
+        boolean matched = status.equals("matched");
+        return new Geocode(ReviewedImportReader.sha256(text.getBytes(StandardCharsets.UTF_8)), text, status,
+                matched ? new BigDecimal("37.0049000") : null, matched ? new BigDecimal("127.2632000") : null,
+                matched ? "4155051000" : null, matched ? "안성1동" : null, matched ? "안성맞춤아트홀" : null, null,
+                matched ? "keyword" : null, Instant.parse("2026-12-02T00:00:00Z"));
+    }
+
+    static GeocodeImport header(int entries, int matched) {
+        return new GeocodeImport(UUID.randomUUID().toString(), "a".repeat(64), "kakao-local", "tester", entries, matched, Instant.now());
+    }
+
+    @Test
+    void replacesTheWholeTableAndRejectsPointsForUnmatchedPlaces() throws Exception {
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"));
+        try (var database = RecoveryDatabase.start(root.toRealPath())) {
+            Flyway.configure().dataSource(database.url(), database.username(), database.password()).load().migrate();
+            var jdbc = database.jdbc();
+            var repository = new CitizenGeocodeRepository(jdbc);
+            repository.replace(header(2, 1), List.of(entry("안성맞춤아트홀", "matched"), entry("온라인", "unmatched")));
+            var second = header(1, 1);
+            repository.replace(second, List.of(entry("안성맞춤아트홀", "matched")));
+            // 두 번째 가져오기가 표 전체를 바꾼다. 앞 가져오기의 행은 남지 않는다.
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM citizen_location_geocodes", Long.class)).isEqualTo(1);
+            var found = repository.find(List.of(entry("안성맞춤아트홀", "matched").locationSha256(), entry("온라인", "x").locationSha256()));
+            assertThat(found).hasSize(1);
+            assertThat(found.values().iterator().next().regionName()).isEqualTo("안성1동");
+            assertThat(repository.latestImport().orElseThrow().importId()).isEqualTo(second.importId());
+            // 채택하지 않은 장소에 좌표를 넣으면 DB 제약이 막는다.
+            var bad = new Geocode("b".repeat(64), "가짜", "unmatched", new BigDecimal("37"), new BigDecimal("127.2"), null, null, null, null, null, Instant.now());
+            assertThatThrownBy(() -> repository.replace(header(1, 0), List.of(bad))).hasMessageContaining("ck_geocode_matched");
+        }
+    }
+}

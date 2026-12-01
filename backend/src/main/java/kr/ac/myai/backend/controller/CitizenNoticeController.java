@@ -22,6 +22,24 @@ public class CitizenNoticeController {
         return notices.list(snapshot(parameters, false));
     }
 
+    // 아래 두 리터럴 경로는 /{eventId}보다 우선한다. Caddy가 넘기는 /api/v1/citizen/notices/* 안에 둔다.
+    @GetMapping("/places")
+    public JsonNode places(@RequestParam MultiValueMap<String, String> parameters) {
+        return notices.places(snapshot(parameters, false));
+    }
+
+    @GetMapping("/changes")
+    public JsonNode changes(@RequestParam MultiValueMap<String, String> parameters) {
+        if (parameters.keySet().stream().anyMatch(key -> !key.equals("snapshot_id") && !key.equals("limit")))
+            throw ApiException.invalid("query", "지원하는 조회 조건을 확인해 주세요.");
+        var rest = new org.springframework.util.LinkedMultiValueMap<>(parameters);
+        Long limit = number(rest, "limit");
+        rest.remove("limit");
+        int max = CitizenNoticeService.MAX_CHANGES;
+        int value = limit == null ? 20 : (int) Math.max(0, Math.min(limit, max + 1L));
+        return notices.changes(snapshot(rest, false), value);
+    }
+
     @GetMapping("/{eventId}")
     public JsonNode notice(@PathVariable("eventId") String eventId, @RequestParam MultiValueMap<String, String> parameters) {
         UUID event = uuid(eventId, "event_id"), selected = snapshot(parameters, true);

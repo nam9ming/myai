@@ -38,6 +38,18 @@ curl 'http://localhost:8080/api/v1/citizen/notices'
 curl --get 'http://localhost:8080/api/v1/citizen/notices/<event_id>' --data-urlencode 'snapshot_id=<목록의 snapshot_id>'
 ```
 
+### 장소·변경 피드(추가)
+
+| 요청 | query | 응답 |
+| --- | --- | --- |
+| `GET {API}/citizen/notices/places` | `snapshot_id`(선택) | 공지별 `scope`(`citywide/places/unknown`)·`districts`(읍면동 이름)·`places`(좌표 여러 개) |
+| `GET {API}/citizen/notices/changes` | `snapshot_id`·`limit`(선택, 1~100, 기본 20) | 최근 공개본끼리 비교한 `changed/withdrawn/restored` |
+
+- **지도:** 마커는 `places[].place_id`마다 하나, 카드·상세는 `event_id`로 연다. 좌표가 없는 공지는 지도에 올리지 않는다.
+- **동네 필터:** 고른 읍면동이 `districts`에 있거나 `scope=citywide`인 공지만 보인다. `scope=unknown`은 '안성시 전체'에서만 보인다.
+- **달라진 소식:** `kind`별 문구를 쓰고 `changed`는 `fields[0]`을 대표로 보여 준다. `withdrawn`은 제목만 있으며, `in_current_snapshot=false`면 상세 링크를 걸지 않는다.
+- 자세한 규칙은 [시민 API 계약](../../contracts/citizen-api.md#장소변경-피드)을 따른다.
+
 ## 3. 응답 구조
 
 모든 정상 응답은 아래 형태다. 예제는 [목록](../../contracts/examples/citizen-list-response.json)과 [상세](../../contracts/examples/citizen-detail-response.json)에 있다.

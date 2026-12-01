@@ -1,0 +1,81 @@
+import unittest
+import urllib.error
+
+from processing.geocode.kakao import build, geocode, known_locations, variants
+
+NOW = lambda: "2026-12-02T00:00:00Z"  # noqa: E731
+H = {"documents": [{"region_type": "H", "code": "4155051000", "region_2depth_name": "안성시", "region_3depth_name": "안성1동"}]}
+
+
+def fake(table):
+    """경로·질의별 고정 응답. 없는 질의는 빈 결과."""
+    calls = []
+
+    def fetch(path, params):
+        calls.append((path, params.get("query")))
+        if path.endswith("coord2regioncode.json"):
+            return table.get(("region", params["x"]), H)
+        return table.get((path.rsplit("/", 1)[-1], params["query"]), {"documents": []})
+    fetch.calls = calls
+    return fetch
+
+
+class GeocodeTest(unittest.TestCase):
+    def test_address_first_then_keyword_inside_anseong_only(self):
+        fetch = fake({
+            ("address.json", "경기도 안성시 발화대길 21"): {"documents": [{"address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]},
+            ("keyword.json", "안성맞춤아트홀"): {"documents": [
+                {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "road_address_name": "경기 안성시 발화대길 21", "x": "127.2632", "y": "37.0049"}]},
+        })
+        address = geocode("경기도 안성시 발화대길 21", fetch, NOW)
+        self.assertEqual((address["status"], address["query_kind"], address["region_name"]), ("matched", "address", "안성1동"))
+        keyword = geocode("안성맞춤아트홀 (소공연장)", fetch, NOW)
+        self.assertEqual((keyword["status"], keyword["query_kind"], keyword["matched_name"]), ("matched", "keyword", "안성맞춤아트홀"))
+        self.assertEqual((keyword["latitude"], keyword["longitude"]), (37.0049, 127.2632))
+
+    def test_never_invents_points_for_generic_outside_unrelated_or_ambiguous_places(self):
+        fetch = fake({
+            ("keyword.json", "평택시청"): {"documents": [{"place_name": "평택시청", "address_name": "경기 평택시 비전동 1", "x": "127.11", "y": "36.99"}]},
+            ("keyword.json", "센터"): {"documents": [{"place_name": "다른 가게", "address_name": "경기 안성시 공도읍 1", "x": "127.17", "y": "37.0"}]},
+            ("keyword.json", "작은도서관"): {"documents": [
+                {"place_name": "작은도서관", "address_name": "경기 안성시 공도읍 1", "x": "127.17", "y": "37.00"},
+                {"place_name": "작은도서관", "address_name": "경기 안성시 죽산면 1", "x": "127.43", "y": "37.07"}]},
+        })
+        self.assertEqual(geocode("온라인", fetch, NOW)["status"], "unmatched")
+        self.assertEqual(fetch.calls, [])  # 일반 표현은 조회하지 않는다
+        self.assertEqual(geocode("각 읍면동 행정복지센터", fetch, NOW)["status"], "unmatched")
+        self.assertEqual(geocode("평택시청", fetch, NOW)["status"], "outside")
+        self.assertEqual(geocode("센터", fetch, NOW)["status"], "unmatched")  # 이름이 겹치지 않는 결과는 쓰지 않는다
+        ambiguous = geocode("작은도서관", fetch, NOW)
+        self.assertEqual(ambiguous["status"], "ambiguous")
+        self.assertIsNone(ambiguous["latitude"])
+
+    def test_region_outside_anseong_is_rejected_and_errors_are_retried(self):
+        doc = {"documents": [{"place_name": "경계 장소", "address_name": "경기 안성시 원곡면 1", "x": "127.10", "y": "37.05"}]}
+        fetch = fake({("keyword.json", "경계 장소"): doc,
+                      ("region", 127.1): {"documents": [{"region_type": "H", "code": "4122000000", "region_2depth_name": "평택시", "region_3depth_name": "x"}]}})
+        self.assertEqual(geocode("경계 장소", fetch, NOW)["status"], "outside")
+
+        def broken(path, params):
+            raise urllib.error.URLError("quota")
+        failed = geocode("안성맞춤아트홀", broken, NOW)
+        self.assertEqual(failed["status"], "error")
+        notices = [{"locations": {"knowledge": "known", "value": ["안성맞춤아트홀", "온라인"]}},
+                   {"locations": {"knowledge": "not_stated", "value": None}},
+                   {"locations": {"knowledge": "known", "value": "안성맞춤아트홀"}}]
+        self.assertEqual(known_locations(notices), ["안성맞춤아트홀", "온라인"])
+        previous = {"entries": [failed, {**failed, "location_text": "온라인", "status": "unmatched"}]}
+        ok = fake({("keyword.json", "안성맞춤아트홀"): {"documents": [
+            {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]}})
+        result = build(notices, ok, previous, NOW)
+        # error만 다시 조회하고, 끝난 결과는 재사용한다.
+        self.assertEqual([e["status"] for e in result["entries"]], ["matched", "unmatched"])
+        self.assertEqual(result["schema_version"], "citizen-geocode-v1")
+
+    def test_variants_strip_parentheses_and_trailing_area_words(self):
+        self.assertEqual(variants("공도읍 승두리 820 일원"), ["공도읍 승두리 820 일원", "공도읍 승두리 820"])
+        self.assertIn("안성맞춤아트홀", variants("안성맞춤아트홀(소공연장)"))
+
+
+if __name__ == "__main__":
+    unittest.main()

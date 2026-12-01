@@ -1,0 +1,132 @@
+"""장소 원문 → 좌표·읍면동. 안성시 안의 결과만 채택하고, 못 찾거나 애매하면 좌표를 만들지 않는다.
+
+판정 순서
+1. 일반 표현(온라인·비대면·각 읍면동 등)은 조회하지 않고 unmatched.
+2. 주소 검색: 결과 주소가 '경기 안성시'로 시작하는 첫 결과를 채택(address).
+3. 키워드 검색(안성시청 중심 20km): 안성시 안 결과 중 이름이 질의와 겹치는 첫 결과를 채택(keyword).
+   같은 이름의 다른 장소가 1km 넘게 떨어져 있으면 ambiguous. 안성시 밖 결과만 있으면 outside.
+4. 좌표의 행정동(H) 코드·이름을 붙이고, 안성시가 아니면 outside.
+호출 오류(쿼터·네트워크)는 error로 남겨 다음 실행에서 다시 조회한다.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from typing import Callable
+
+API = "https://dapi.kakao.com"
+CITY_HALL = (127.2797, 37.0080)  # (경도, 위도) 안성시청
+SCHEMA = "citizen-geocode-v1"
+GENERIC = re.compile(r"^(온라인|비대면|미정|추후\s*안내|추후\s*공지|별도\s*안내|각\s*.+|관내\s*.+|전\s*지역|안성시(\s*전체|\s*전역|\s*일원)?|해당\s*없음|"
+                     r"줌|zoom|유튜브|youtube|카카오톡|전화|우편|이메일|홈페이지)$", re.IGNORECASE)
+
+Fetch = Callable[[str, dict], dict]
+
+
+def http_fetch(key: str) -> Fetch:
+    def fetch(path: str, params: dict) -> dict:
+        url = f"{API}{path}?{urllib.parse.urlencode(params)}"
+        request = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {key}"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    return fetch
+
+
+def in_anseong(address: str | None) -> bool:
+    return bool(address) and re.match(r"^경기(도)?\s+안성시(\s|$)", address) is not None
+
+
+def compact(text: str) -> str:
+    return re.sub(r"[\s·,()\[\]{}<>「」『』\"'\-]", "", text)
+
+
+def variants(text: str) -> list[str]:
+    """원문, 괄호를 뺀 문구, 쉼표·가운뎃점 앞 첫 부분, 끝의 '일원·일대·등'을 뗀 문구 순으로 조회한다."""
+    found = []
+    for candidate in (text, re.sub(r"\(.*?\)|\[.*?\]", " ", text), re.split(r"[,·/]", text)[0],
+                      re.sub(r"\s*(일원|일대|등|외\s*\d+\s*곳)$", "", text)):
+        candidate = " ".join(candidate.split())
+        if candidate and candidate not in found and len(candidate) <= 100:
+            found.append(candidate)
+    return found
+
+
+def distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lng1, lat1, lng2, lat2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 6_371_000 * 2 * math.asin(math.sqrt(h))
+
+
+def geocode(text: str, fetch: Fetch, now: Callable[[], str] | None = None) -> dict:
+    now = now or (lambda: datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"))
+    entry = {"location_text": text, "status": "unmatched", "latitude": None, "longitude": None, "region_code": None,
+             "region_name": None, "matched_name": None, "matched_address": None, "query_kind": None, "geocoded_at": now()}
+    if GENERIC.match(" ".join(text.split())):
+        return entry
+    outside = False
+    try:
+        for query in variants(text):
+            docs = fetch("/v2/local/search/address.json", {"query": query, "analyze_type": "similar", "size": 10}).get("documents", [])
+            inside = [d for d in docs if in_anseong(d.get("address_name"))]
+            outside |= bool(docs) and not inside
+            if inside:
+                d = inside[0]
+                return locate(entry, d, "address", d.get("address_name"), d.get("address_name"), fetch)
+            docs = fetch("/v2/local/search/keyword.json", {"query": query, "x": CITY_HALL[0], "y": CITY_HALL[1],
+                                                           "radius": 20000, "size": 15, "sort": "accuracy"}).get("documents", [])
+            inside = [d for d in docs if in_anseong(d.get("address_name"))]
+            outside |= bool(docs) and not inside
+            q = compact(query)
+            named = [d for d in inside if q and (q in compact(d.get("place_name", "")) or compact(d.get("place_name", "")) in q)]
+            if named:
+                top = named[0]
+                point = (float(top["x"]), float(top["y"]))
+                same = [d for d in named[1:] if compact(d["place_name"]) == compact(top["place_name"])]
+                if any(distance_m(point, (float(d["x"]), float(d["y"]))) > 1000 for d in same):
+                    entry["status"] = "ambiguous"
+                    return entry
+                return locate(entry, top, "keyword", top.get("place_name"), top.get("road_address_name") or top.get("address_name"), fetch)
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, OSError):
+        entry["status"] = "error"
+        return entry
+    if outside:
+        entry["status"] = "outside"
+    return entry
+
+
+def locate(entry: dict, doc: dict, kind: str, name: str | None, address: str | None, fetch: Fetch) -> dict:
+    lng, lat = round(float(doc["x"]), 7), round(float(doc["y"]), 7)
+    regions = fetch("/v2/local/geo/coord2regioncode.json", {"x": lng, "y": lat}).get("documents", [])
+    region = next((r for r in regions if r.get("region_type") == "H"), None)
+    if not region or region.get("region_2depth_name") != "안성시" or not str(region.get("code", "")).startswith("41550"):
+        entry["status"] = "outside"
+        return entry
+    entry.update(status="matched", latitude=lat, longitude=lng, region_code=str(region["code"]), region_name=region["region_3depth_name"],
+                 matched_name=(name or "")[:255] or None, matched_address=(address or "")[:255] or None, query_kind=kind)
+    return entry
+
+
+def known_locations(notices: list[dict]) -> list[str]:
+    """공개 공지의 locations(known) 문자열을 처음 나온 순서대로 중복 없이 모은다."""
+    found: dict[str, None] = {}
+    for notice in notices:
+        field = notice.get("locations") or {}
+        if field.get("knowledge") != "known":
+            continue
+        values = field.get("value")
+        for value in values if isinstance(values, list) else [values]:
+            if isinstance(value, str) and value.strip():
+                found.setdefault(value, None)
+    return list(found)
+
+
+def build(notices: list[dict], fetch: Fetch, previous: dict | None = None, now: Callable[[], str] | None = None) -> dict:
+    """이전 결과 중 error가 아닌 것은 다시 조회하지 않는다. 공개본에 없는 장소는 내보내지 않는다."""
+    reuse = {e["location_text"]: e for e in (previous or {}).get("entries", []) if e.get("status") != "error"}
+    entries = [reuse.get(text) or geocode(text, fetch, now) for text in known_locations(notices)]
+    return {"schema_version": SCHEMA, "provider": "kakao-local", "entries": entries}

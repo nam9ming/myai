@@ -72,6 +72,21 @@ history의 정확한 키는 `scope/completeness/status/window/entries/error`다.
 
 V6는 `publication_audits(channel_key,head_version,audit_id)`의 일반 색인만 추가해 페이지 범위를 읽는다. 적용된 V1~V5·기존 행·canonical/hash는 변경하지 않는다. 페이지·응답 필드·자원 한도는 작성자의 내부 기술 선택이며 실제 팀원·Flutter 최종 합의와 구별한다.
 
+## 장소·변경 피드
+
+같은 `citizen-api-v1` envelope·오류 규격을 쓰는 읽기 전용 경로 두 개를 더 둔다. 리터럴 경로라 `/{event_id}`보다 먼저 매칭된다. query는 `snapshot_id`(생략 시 현행, 교체본은 409)와 changes의 `limit`만 받고 나머지·중복·빈 값은 422다.
+
+- `GET /api/v1/citizen/notices/places`: data는 `created_at/data_kind/mode/timezone/geocoding/notices/unresolved_count`다. `notices[]`는 `event_id/scope/districts/places`다.
+  - `places[]`는 `place_id/location_text/latitude/longitude/region_code/region_name/matched_name`이다. 공지의 `locations`(known) 문자열마다 좌표 표(`citizen_location_geocodes`, 파생 자료)에서 `matched`인 것만 하나씩 담는다. 장소가 여럿이면 여럿이다. 못 찾거나(`unmatched/outside/ambiguous/error`) 아직 조회하지 않은 문자열은 좌표를 만들지 않고 `unresolved_count`로만 센다.
+  - `districts`는 적용 지역(`regions`, known) 원문에 나온 안성시 15개 읍면동 이름과 장소 좌표의 행정동 이름의 합집합이다. '제외'가 들어간 지역 문구는 쓰지 않는다.
+  - `scope`: 적용 지역이 안성시 전역임을 분명히 적었고 특정 읍면동이 없으면 `citywide`, 읍면동을 하나라도 알면 `places`, 둘 다 모르면 `unknown`. 동네를 고를 때는 `citywide`와 그 읍면동이 든 공지만 보이고, `unknown`은 시 전체 조회에서만 보인다. 진행 장소의 읍면동은 적용 범위를 줄이지 않는다.
+  - `geocoding`은 현재 좌표 표를 만든 가져오기(`import_id/provider/imported_at`)이며 아직 없으면 null이다. 좌표는 공개본 bytes가 아니므로 같은 공개본이라도 가져오기 뒤에 바뀔 수 있다.
+- `GET /api/v1/citizen/notices/changes?limit=1~100`(기본 20): 현행 head까지 같은 자료 종류의 시민 공개본을 최근 20개까지 인접 공개본끼리 비교한다. data는 `created_at/data_kind/mode/timezone/window/changes`이고 `window`는 `from_version/to_version/publications`다.
+  - `changes[]`는 `kind/event_id/title/snapshot_id/published_at/head_version/in_current_snapshot/fields`이며 최신 head부터, 같은 버전은 `event_id` 순이다.
+  - `changed`: 두 공개본의 revision이 다르고 title·categories·12사실의 값(FieldValue는 `value`) 중 바뀐 것이 있을 때. `fields[]`는 `field/before/after`이며 신청 기간 → 진행 일정 → 장소 → 비용 → 나머지 계약 순서다.
+  - `withdrawn`: 직전 공개본에 있던 공지가 빠짐. 제목만 주고 이전 내용(`fields`)은 비운다. `restored`: 조회 범위 안에서 있었다가 빠진 뒤 다시 들어옴. 처음 공개(`first_observed`)는 넣지 않는다.
+  - `in_current_snapshot=false`면 현행 공개본에 없으므로 상세를 열 수 없다.
+
 ## 오류·일관성
 
 | 상태·코드 | 의미·다음 동작 |
