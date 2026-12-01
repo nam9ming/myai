@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from processing.collection import (
-    arthall_batch, edu_course_batch, gits_incidents, gosi_batch, library_program_batch, reference_tables, road_closures,
+    arthall_batch, edu_course_batch, event_api, gits_incidents, gosi_batch, library_program_batch, reference_tables, road_closures,
     sports_batch, tcs_works, youth_batch,
 )
 from processing.collection.d03 import prepare
@@ -18,7 +18,7 @@ from processing.collection.d03_sources import capture_assets
 from processing.collection.official_web import SourceHTTPError
 from processing.tests import (
     test_arthall, test_edu_courses, test_gosi_notices, test_library_programs, test_reference_garbage, test_reference_tables,
-    test_gits_incidents, test_road_closures, test_sports_notices, test_tcs_works,
+    test_event_api, test_gits_incidents, test_road_closures, test_sports_notices, test_tcs_works,
     test_youth_policy,
 )
 
@@ -362,6 +362,37 @@ class NewKindD03Test(unittest.TestCase):
                        self.raw_review("gits", "failed", ["900000000001"], url)):
             with self.subTest(review=review.name), self.assertRaises(ValueError):
                 prepare(review, f"gits-bad-{self.count}", self.private)
+
+    def test_event_api_pages_are_api_inputs(self):
+        events = test_event_api
+        root = self.private / event_api.EVENT_SECTION
+        with patch.object(event_api, "sleep"), patch.object(event_api, "fetch_page", side_effect=[
+                events.page(events.numbered(30, 20), total=23), events.page(events.numbered(10, 3), current=2, total=23)]):
+            event_api.collect_events("events", root, events.KEY)
+        with patch.object(event_api, "fetch_page", side_effect=[events.page(events.numbered(30, 20), total=40)]):
+            event_api.collect_events("first", root, events.KEY, max_pages=1)
+        with patch.object(event_api, "fetch_page", side_effect=[events.page([events.item(1)], extra=1)]):
+            event_api.collect_events("broken", root, events.KEY)
+        record = json.loads((root / "events" / "event_api.json").read_bytes())
+        url = record["responses"][1]["source_url"]
+        # 한 쪽에 행사가 여러 건이라 그 쪽이 여러 문서의 원본이 된다.
+        self.assertEqual(prepare(self.raw_review("event_api", "events", ["2", "2"], url), "events-ok",
+                                 self.private)["documents"], 2)
+        self.assertEqual({(d["raw_asset_path"], d["collection_method"], d["official_url"], d["collected_at"])
+                          for d in self.prepared("events-ok")},
+                         {(f"{event_api.EVENT_SECTION}/events/page-2.json", "anseong-event-api", url,
+                           record["responses"][1]["fetched_at"].replace("+00:00", "Z"))})
+        prepared = (self.private / "collection-d03" / "events-ok" / "source-import.json").read_text(encoding="utf-8")
+        self.assertNotIn(events.KEY, prepared)
+        # 일부 쪽만 받은 묶음도 받는다. 없는 쪽·다른 주소·실패 기록은 거부한다.
+        first = json.loads((root / "first" / "event_api.json").read_bytes())["responses"][0]["source_url"]
+        self.assertEqual(prepare(self.raw_review("event_api", "first", ["1"], first), "events-partial",
+                                 self.private)["documents"], 1)
+        for review in (self.raw_review("event_api", "events", ["3"], url),
+                       self.raw_review("event_api", "events", ["2"], url + "&x=1"),
+                       self.raw_review("event_api", "broken", ["1"], url)):
+            with self.subTest(review=review.name), self.assertRaises(ValueError):
+                prepare(review, f"events-bad-{self.count}", self.private)
 
     def test_sports_robots_unavailable_record_is_accepted(self):
         private = self.private / "unavailable"
