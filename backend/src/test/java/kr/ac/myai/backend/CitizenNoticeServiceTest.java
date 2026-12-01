@@ -210,6 +210,13 @@ class CitizenNoticeServiceTest {
         assertThat(mixedNotice.path("scope").asText()).isEqualTo("places");
         assertThat(mixedNotice.path("districts")).hasSize(1);
         assertThat(mixedNotice.path("districts").get(0).asText()).isEqualTo("공도읍");
+        // '안성시 전체, 공도읍 제외'는 일부를 뺀 것이라 citywide가 아니다(공도읍 필터에 보이지 않게).
+        revision(mixed).putObject("regions").put("knowledge", "known").putNull("reason").put("value", "안성시 전체, 공도읍 제외")
+                .putArray("evidence_ids").add("body-quote");
+        records.put(CURRENT, published(CURRENT, "synthetic", payload, town, partial, mixed));
+        for (var n : places.places(null).path("data").path("notices"))
+            if (n.path("event_id").asText().equals("30000000-0000-4000-8000-000000000040"))
+                assertThat(n.path("scope").asText()).isEqualTo("unknown");
         // '관내 일부'처럼 부분 범위는 전체가 아니다.
         assertThat(byEvent.get("30000000-0000-4000-8000-000000000030").path("scope").asText()).isEqualTo("unknown");
         // 좌표 저장소가 없으면(가져오기 전) 좌표 없이 지역 원문만으로 판단한다.

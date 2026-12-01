@@ -119,6 +119,8 @@ public class CitizenNoticeService {
             // 쉼표·가운뎃점·빗금·세미콜론으로 나눈 조각마다 본다. '제외'가 든 조각의 읍면동만 빼고 나머지 포함 지역은 쓴다.
             var segments = new ArrayList<String>();
             for (var region : known(notice.path("regions"))) segments.addAll(List.of(region.split("[,·/;，]")));
+            // 제외 조각이 하나라도 있으면 '전체'에서 일부를 뺀 것이라 citywide로 두지 않는다(그 동네에 보이지 않게).
+            boolean excluded = segments.stream().anyMatch(part -> part.contains("제외"));
             for (var region : segments) {
                 region = region.strip();
                 if (region.isEmpty() || region.contains("제외")) continue;
@@ -146,7 +148,7 @@ public class CitizenNoticeService {
             }
             // 적용 지역에 특정 읍면동이 함께 나오면 전체가 아니다(진행 장소의 읍면동은 적용 범위를 줄이지 않는다).
             // 지역도 장소도 모르면 unknown이며 '안성시 전체'에서만 보인다.
-            String scope = citywide && regionDistricts.isEmpty() ? "citywide" : districts.isEmpty() ? "unknown" : "places";
+            String scope = citywide && !excluded && regionDistricts.isEmpty() ? "citywide" : districts.isEmpty() ? "unknown" : "places";
             item.put("scope", scope);
             var names = item.putArray("districts");
             districts.forEach(names::add);
