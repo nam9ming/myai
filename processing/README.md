@@ -580,6 +580,7 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 | 도서관 이용시간 | `reference` | 기준표 이름 `library-hours` | `official-web-reference-table` |
 | 생활쓰레기 수거요일 | `reference` | 파싱된 쪽 번호 `1`… | `official-web-garbage-schedule` |
 | 고속도로 차단 계획 | `road_closures` | 응답 쪽 번호 `1`… | `ex-openapi-road-closures` |
+| 안성 행사 알리미 API | `event_api` | 응답 쪽 번호(`page-<쪽>.json`의 쪽) | `anseong-event-api` |
 | TCS 공사정보 | `tcs` | 안성 선택 행의 CSV 줄 번호 `591`… | `utic-tcs-csv` |
 | 경기도 돌발정보 | `gits` | 돌발상황 고유번호 `regSeq` | `gits-openapi-incidents` |
 
@@ -592,6 +593,7 @@ API 수집은 `archive_kind=portal`, API 수집 이름, `asset="1"` 같은 응�
 - 2026-12-01 실제 확인: TCS `tcs-20261201b`(안성 104행, `partial`)의 첫·마지막 안성 행(591·19111줄)을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. 같은 591줄(`1310-2024-000240`)을 다른 문서 ID로 다시 준비하면 거부됐고 같은 문서 ID의 새 버전은 준비됐다. Python 3.13·3.14 모두 통과했다. 임시 사본과 준비본은 삭제했다.
 - 경기도 돌발정보: 응답 하나(`incidents.xml`)에 경기도 전체 돌발이 있어 `asset`은 돌발상황 고유번호 `regSeq`이고 한 돌발이 한 문서다. 안성 시군도 이름에는 `안성`이 없을 수 있어 위치 문구로 고르지 못한 항목(`needs_review`)도 고를 수 있고, 안성 여부는 사람이 원문으로 판단한다. 파싱이 완료(`parsed`)된 묶음만 받고, 한 응답에 같은 `regSeq`가 두 번 있으면 거부한다. `official_url`은 키를 뺀 요청 주소(`https://openapigits.gg.go.kr/api/rest/getIncidentInfo`), `collected_at`은 응답 수신 시각이다. 모든 항목이 같은 원본·주소라 주소 중복 대조에서 빠지고, TCS의 `seq`처럼 `regSeq`로 기존 준비본 전체와 대조한다(같은 `regSeq`는 한 문서 ID와 그 새 버전만). 기존 준비본의 `regSeq`는 함께 보관한 `review.json`의 원본 키다. 앱에 가공·노출하기 전에는 이용약관 제18조 2항의 명시적 승인이 따로 필요하다([GITS 절](#경기도교통정보센터-돌발정보-api-수집)).
 - 2026-12-01 실제 확인: GITS `gits-20261201b`(8건, 안성 위치 문구 0건)의 첫·마지막 돌발(`202507164997`·`202612018436`)을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. 같은 `202507164997`을 다른 문서 ID로 다시 준비하면 거부됐고 새 버전은 준비됐다. Python 3.13·3.14 모두 통과했다. 임시 사본과 준비본은 삭제했다.
+- 안성 행사 알리미 API: 쪽 원본(`page-<쪽>.json`)에 행사 20건이 있어 `asset`은 응답 쪽 번호이고, 고속도로 차단 계획처럼 같은 쪽을 여러 문서의 원본으로 쓴다. `read_event_snapshot`이 원본 해시와 검증·선택을 다시 대조한다. 전체가 1600여 건이라 일부 쪽만 받은 `partial` 묶음도 받고 `failed`는 거부한다. `official_url`은 키를 뺀 요청 주소(`…/list.do?currentPage=<쪽>`), `collected_at`은 그 쪽의 수신 시각이다. API 쪽 원본은 포털·파일데이터 API처럼 주소 중복 대조를 하지 않는다. 같은 행사(`IDX`)를 웹 화면 묶음(`batch culture`)과 API에서 따로 준비하는 것도 막지 않으므로, 같은 행사는 한쪽 원본만 준비한다.
 - 2026-11-30 실제 확인: 수거요일 `garbage-schedule-20261129b`(28쪽)의 1·28쪽과 차단 계획 `ex-0010-20261130`(1쪽 52행)의 1쪽을 두 문서로, 임시 사본에서 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고 준비본에 키가 없었다. 임시 사본과 준비본은 삭제했다.
 - 중복: 이 수집들의 상세 주소는 번호로만 정해진다. 그래서 같은 등록 방식·같은 원문 주소의 문서는 기존 `collection-d03/*/source-import.json` 전체에서 한 문서 ID만 받고, 같은 문서 ID의 새 버전은 받는다. 기준표는 주소가 하나라 다시 수집한 표는 기존 문서 ID의 새 버전으로 준비한다. 도서관 행사 목록 문서는 여러 행사가 같은 주소를 쓰므로 대조하지 않고 짝인 상세 문서로 대조한다. 서로 다른 수집 종류에 같은 내용이 실린 경우는 대조하지 않는다.
 - 2026-11-29 실제 확인: 그날 받은 7종 묶음의 임시 사본에서 종류마다 파싱된 첫 원본 1건(도서관 행사는 상세·목록 2문서)을 `data_kind=real`인 합성 검토 입력으로 준비했다. Python 3.13·3.14 모두 통과했고, 같은 원본을 다른 문서 ID로 다시 준비하면 거부됐다. 임시 사본과 준비본은 삭제했다. 사람 검토 입력 작성과 MySQL 등록은 하지 않았다.
@@ -692,6 +694,22 @@ python3.13 -B -m processing.collection.library_program_batch --name library-prog
 `read_program_assets(private_root, name, ids)`는 `batch.json`에 기록된 목록·상세 원본 해시를 확인한다. 두 원본을 현재 파서로 다시 읽어 `parsed-<번호>.json`과 같은지 대조한 뒤 상세 원본 경로·해시·주소·수신 시각과 `collection_method=official-web-library-program`을 돌려준다. 접수현황 문구의 원본은 목록 페이지이므로 `listing_raw_asset_path`·`listing_raw_sha256`·`listing_url`·`listing_collected_at`도 돌려준다. 파일은 바꾸지 않는다. D03 준비(`archive_kind=program`)는 신청 상태의 증거로 상세 원본과 함께 이 목록 원본도 문서로 등록하게 한다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
 
 2026-11-28 실제 확인: 목록 7페이지(1·2·4·30·60·90·110) 135행과 상세 19건을 파싱했고(1페이지 재요청·수집 실행 2페이지를 포함하면 175행) Python 3.13·3.14 결과가 같았다. 상세 19건 중 첨부 목록 4건, 스크립트만 있는 첨부 칸 1건이 있었고 그림만 있는 본문은 없었다. 한 상세는 `행사내용`의 신청기간(`~마감시까지`)이 `접수기간` 칸과 달랐다. 둘 다 원문으로 두고 맞추지 않는다. 확인한 상세에는 공공누리 표시가 없었다. 앱 재게시 전 안성시 정책에 따른 이용 조건 확인이 필요하다.
+
+### 안성 행사 알리미 OPEN API 수집
+
+안성시 미디어센터가 2026-12-01 발급한 [안성 행사 알리미](https://www.anseong.go.kr/event/program/list.do) OPEN API(`https://www.anseong.go.kr/api/v1/event/program/list.do`)의 목록 응답을 쪽 단위 원본으로 보관한다. 웹 화면 내부 목록(`batch culture`)과 같은 행사 번호(`IDX`) 체계다(실제 1쪽 20건 중 9건이 기존 웹 수집과 같은 번호). 일일 호출 한도는 1000회, 키 유효기간은 2028-11-27까지다. robots.txt는 `/api/` 경로를 막지 않는다. D03 준비는 `archive_kind=event_api`로 연결했다([D03 준비](#수집-원본을-d03-등록-입력으로-준비하기)).
+
+```sh
+ANSEONG_EVENT_API_KEY=<인증키> python3.13 -B -m processing.collection.event_api --name event-api-20261201b --max-pages 5
+```
+
+- 키: 발급 키를 `ANSEONG_EVENT_API_KEY`에서만 읽고 요청 주소의 `apiKey`에만 붙인다. 원본·기록·오류 문구에는 쓰지 않고, 응답에 키가 되돌아오면(원문·URL 인코딩·JSON 이스케이프·문자 참조) 저장 전에 거부한다. 연계 가이드의 주의사항에 따라 외부에 내지 않는다.
+- 요청: 가이드에는 `apiKey`·`type`(기본 JSON)만 있다. 실제 응답의 `currentPage`를 같은 이름 인자로 보내면 그 쪽이 와서(2026-12-01 2쪽 확인) 쪽 이동에 쓴다. 쪽 크기 인자는 없어 실제 응답의 20건을 쓴다. 쪽 사이 1.5초를 쉬고 실행마다 40쪽 이하(`--max-pages`, 기본 5)만 받는다. `--start-page`로 이어 받는다. 리다이렉트는 따르지 않는다.
+- 구조: 최상위 객체의 키는 실제 응답과 같은 `success`·`code`·`totalCnt`·`currentPage`·`list`뿐이어야 하고, `success`가 `true`이고 `code`가 실제 값 `RS-00`일 때만 성공이다. `currentPage`는 요청과 같아야 하고 항목 수는 `totalCnt`로 계산한 그 쪽 몫과 같아야 한다. 항목은 문자열·정수·null 값만 받고 `IDX`는 양의 정수여야 한다. 항목 이름은 실제 응답의 20개(코드 `FIELDS`)이며 `UPDATE_DATE`는 수정된 행사에만 있다(실제 100건 중 11건). 값은 원문 그대로 두고 없거나 공백뿐인 값은 `null`과 `unknown`(`missing`·`empty`)으로 남긴다. 그 밖의 항목은 `undocumented`에 둔다. 일자·시각·요금은 해석하지 않는다(`EVENT_TIME`은 `16:00~20:00`, `16:00 ~ 17:00`처럼 자유 문구).
+- 쪽 밀림: 목록은 행사 번호 내림차순이라 받는 도중 새 행사가 등록되면 앞 쪽 행사가 다음 쪽에 다시 온다. 그래서 전체 건수가 바뀌거나 같은 `IDX`가 다시 오면 실패로 남긴다. 다시 받는다.
+- 선택: 시가 직접 내는 행사라 안성 여부는 거르지 않는다. 보이는 글자 열(`TITLE`·`EVENT_TIME`·`EVENT_PLACE`·`EVENT_TARGET`·`EVENT_FEE`·`CONTENTS`)에 `<`·`&`가 있거나(`markup`) 보이지 않는 문자가 있으면(`invisible`, 고속도로 차단 계획과 같은 기준) 검토로, `IS_DEL`이 `N`이 아니면 `deleted_flag` 검토로 보낸다. 나머지는 `rows`다. 실제 `markup` 3건은 HTML이 아니라 작품명 홑화살괄호(`<주현미 가요백년을 노래하다>`)와 본문 주소의 `&idx=`였다.
+- 보관: `data/private/collection-event-api/<name>/`에 `page-N.json`, 선택 결과 `events.json`, 마지막으로 `event_api.json`을 쓴다. 기록에는 키를 뺀 요청 주소·수신 시각·해시·쪽 건수가 남는다. 1쪽부터 전체를 받았으면 `complete`(종료 0), 일부만 받았으면 `partial`(종료 2), 형식 오류·HTTP 오류는 원본과 사유를 남긴 `failed`(종료 2)다. 키 미설정·입력 오류는 종료 1이다. `read_event_snapshot`은 쪽 원본 해시와 검증·선택을 다시 수행해 대조한다(실패 기록은 읽지 않음).
+- 실제 확인(2026-12-01): 전체 1627건 중 1~5쪽 100건을 `event-api-20261201b`로 받아 `partial`, `rows` 96·검토 4(`markup` 3·`invisible` 1), `undocumented` 0건이었다. Python 3.13·3.14 모두 다시 읽기가 통과했고 보관 파일에 키가 없었다. `URL`·`THUMBNAIL`·`ATTACH_ID`는 100건 모두 비었고 `CATEGORY`는 숫자 코드(뜻은 가이드에 없음)다.
 
 ### 경기도교통정보센터 돌발정보 API 수집
 

@@ -262,7 +262,7 @@ def prepare(input_path: Path, name: str, private_root: Path) -> dict:
     shape(review, "archive_kind archive_name data_kind documents", kind="input")
     kind = review["archive_kind"]
     require(kind in ("single", "batch", "portal", "odcloud", "media", "road", "board", "welfare", "course", "program",
-                     "gosi", "youth", "arthall", "sports", "reference", "road_closures", "tcs", "gits"), "$.archive_kind", "input")
+                     "gosi", "youth", "arthall", "sports", "reference", "road_closures", "tcs", "gits", "event_api"), "$.archive_kind", "input")
     archive_name = text(review["archive_name"], "$.archive_name", "input")
     validate_name(archive_name)
     require(review["data_kind"] in ("real", "synthetic"), "$.data_kind", "input")
@@ -281,7 +281,7 @@ def prepare(input_path: Path, name: str, private_root: Path) -> dict:
         ):
             value = text(item[key], path + "." + key, "input", pattern)
             # API 응답 한 페이지에 안성시 행이 여러 개 있을 수 있어 그 페이지는 여러 문서의 원본이 될 수 있다.
-            require(value not in known or (key == "asset" and kind in ("portal", "odcloud", "road_closures")),
+            require(value not in known or (key == "asset" and kind in ("portal", "odcloud", "road_closures", "event_api")),
                     path + "." + key, "input")
             known.add(value)
 

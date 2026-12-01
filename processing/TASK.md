@@ -34,6 +34,7 @@ Java의 `citizen-human-handoff-import-v1` 요청은 전체 이미지·등록 출
 | 분야 | 공식 원본 | 명령 | D03 `archive_kind` | 2026-11-27 실제 확인 |
 | --- | --- | --- | --- | --- |
 | 행사·문화 / 생활정보 | 축제·도서관 포털 표준데이터, 안성행사알림이, 도서관 공지 | `capture`, `batch`, `portal` | `single`, `batch`, `portal` | 기존 Codex 작업(PR #62~#66) |
+| 행사·문화 | 안성 행사 알리미 OPEN API(미디어센터 발급 키) | `event_api` | `event_api` | 2026-12-01 1627건 중 5쪽 100건 `partial`(검토 4건), 다시 읽기 통과 |
 | 생활정보 | 도서관 공지 이미지·첨부 | `media inspect`, `media store` | `media` | 본문 이미지·HWP/HWPX 첨부 구분(PR #67) |
 | 공사·교통 | 도로 공사현황 예정·진행중·완료 | `road_batch` | `road` | 73건 파싱·D03 재검증(PR #68·#69) |
 | 교육·지원·교통 통제 | 시청 공지사항 | `board_batch city`, `media inspect --board city` | `board`, `media` | 상세 19건 형식 확인, 묶음 23건 D03 재검증(PR #70~#72) |

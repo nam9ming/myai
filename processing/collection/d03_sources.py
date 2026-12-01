@@ -19,6 +19,7 @@ from .official_web import BOARDS, DETAIL_MAX_BYTES, ROAD_STATES, board_detail_ur
 from .odcloud import ODCLOUD_SECTION, read_odcloud_snapshot
 from .portal import read_portal_snapshot
 from .road_closures import CLOSURE_SECTION, read_road_closure_snapshot
+from .event_api import EVENT_SECTION, read_event_snapshot
 from .road_works import PARSER_VERSION as ROAD_PARSER_VERSION, parse_road_detail
 from .tcs_works import TCS_SECTION, read_tcs_snapshot
 from .gits_incidents import GITS_SECTION, read_incidents
@@ -176,6 +177,8 @@ _API_ARCHIVES = {
     "odcloud": (ODCLOUD_SECTION, read_odcloud_snapshot, "파일데이터 API", "data-go-kr-odcloud-api"),
     # 읽기 함수는 완료(`complete`)된 묶음만 받는다. 응답 주소에는 인증 키가 없다.
     "road_closures": (CLOSURE_SECTION, read_road_closure_snapshot, "고속도로 차단 계획 API", "ex-openapi-road-closures"),
+    # 일부 쪽만 받은 `partial` 묶음도 받는다(전체 1600여 건이라 실행마다 40쪽 이하로 나눠 받음).
+    "event_api": (EVENT_SECTION, read_event_snapshot, "안성 행사 알리미 API", "anseong-event-api"),
 }
 
 
