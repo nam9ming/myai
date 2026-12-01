@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 시스템 서비스(LaunchDaemon). 로그인 없이 배포 계정 권한으로 백엔드를 띄운다.
+     setup.sh가 __ROOT__·__USER__·__HOME__을 바꿔 shared/launchd에 만들고, install-daemons.sh가 sudo로 설치한다. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.noctide.myai-backend</string>
+  <key>UserName</key>
+  <string>__USER__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__ROOT__/bin/run-backend.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DEPLOY_ROOT</key>
+    <string>__ROOT__</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+</dict>
+</plist>

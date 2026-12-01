@@ -3,14 +3,15 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # develop 푸시는 배포가 도중에 끊기지 않도록 이전 실행을 취소하지 않는다.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -104,3 +105,78 @@ jobs:
           path: backend/build/repro/citizen-api-v1/
           retention-days: 14
           if-no-files-found: error
+
+  # develop에 들어간 커밋만, check가 통과한 뒤 맥미니(noctide.dev)에 올린다. deploy/noctide/README.md 참조.
+  deploy:
+    name: deploy
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: noctide
+    concurrency:
+      group: deploy-noctide
+      cancel-in-progress: false
+    env:
+      # 앱을 시민 API에 연결한 뒤 api로 바꾼다.
+      FRONTEND_DATA_MODE: prototype
+    steps:
+      - uses: actions/checkout@v7
+
+      # 검사가 늦게 끝난 옛 커밋이 최신 배포를 덮지 않도록, develop 최신 커밋일 때만 보낸다.
+      - name: develop 최신 커밋인지 확인
+        run: |
+          tip=$(git ls-remote origin refs/heads/develop | cut -f1)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::notice::develop 최신 커밋이 아니라 배포를 건너뜁니다. 최신 커밋의 CI가 배포한다."
+            echo "SKIP_DEPLOY=1" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/download-artifact@v8
+        if: env.SKIP_DEPLOY != '1'
+        with:
+          name: backend-${{ github.sha }}
+          path: jar
+
+      - name: 프런트 웹 빌드
+        if: env.SKIP_DEPLOY != '1' && hashFiles('frontend/pubspec.yaml') != ''
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          cd frontend
+          flutter pub get --enforce-lockfile
+          flutter build web --dart-define=DATA_MODE="$FRONTEND_DATA_MODE"
+          python3 tool/compress_web_assets.py build/web
+          python3 tool/check_web_build.py build/web
+
+      - name: 배포 묶음 만들기
+        if: env.SKIP_DEPLOY != '1'
+        run: |
+          mkdir bundle
+          jars=(jar/*.jar)
+          test "${#jars[@]}" -eq 1
+          cp "${jars[0]}" bundle/backend.jar
+          if [ -d frontend/build/web ]; then cp -R frontend/build/web bundle/web; fi
+          printf '%s\n' "$GITHUB_SHA" > bundle/REVISION
+          tar -czf bundle.tgz -C bundle .
+
+      - name: 맥미니로 보내기
+        if: env.SKIP_DEPLOY != '1'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "::warning::noctide 환경의 배포 비밀값이 없어 맥미니로 보내지 않았습니다."
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA" < bundle.tgz
+

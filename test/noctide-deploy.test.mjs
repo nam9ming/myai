@@ -1,0 +1,195 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, existsSync, writeFileSync, symlinkSync } from "node:fs";
+import { basename } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = "deploy/noctide";
+const SHA = "a".repeat(40);
+const SHA2 = "b".repeat(40);
+
+function bundle(work, name, files, { link } = {}) {
+  const source = join(work, `${name}-src`);
+  mkdirSync(source, { recursive: true });
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(join(source, path, ".."), { recursive: true });
+    writeFileSync(join(source, path), body);
+  }
+  if (link) symlinkSync("/etc/hosts", join(source, link));
+  const file = join(work, `${name}.tgz`);
+  // macOS tar가 확장 속성용 ._ 파일을 넣지 않게 한다(CI의 GNU tar 묶음과 같은 모양).
+  const result = spawnSync("tar", ["-czf", file, "-C", source, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  assert.equal(result.status, 0, String(result.stderr));
+  return file;
+}
+
+function receive(root, file, sha, env = {}) {
+  return spawnSync("bash", [`${dir}/receive.sh`], {
+    input: readFileSync(file),
+    encoding: "utf8",
+    env: { ...process.env, DEPLOY_ROOT: root, DEPLOY_RESTART: "true", DEPLOY_HEALTH: "true",
+      DEPLOY_HEALTH_SECONDS: "2", SSH_ORIGINAL_COMMAND: sha, ...env },
+  });
+}
+
+test("배포 스크립트는 셸 문법이 맞다", () => {
+  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh", "install-daemons.sh"]) {
+    const result = spawnSync("bash", ["-n", `${dir}/${name}`], { encoding: "utf8" });
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+  }
+});
+
+test("묶음을 새 릴리스로 펼치고 빠진 웹은 직전 릴리스에서 가져온다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  const first = bundle(work, "first", { REVISION: `${SHA}\n`, "backend.jar": "jar1", "web/index.html": "<p>1</p>" });
+  let result = receive(root, first, SHA);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(basename(readlinkSync(join(root, "current"))), new RegExp(`^${SHA}-\\d{14}-\\d+$`));
+  const second = bundle(work, "second", { REVISION: `${SHA2}\n`, "backend.jar": "jar2" });
+  result = receive(root, second, SHA2);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(root, "current", "backend.jar"), "utf8"), "jar2");
+  assert.equal(readFileSync(join(root, "current", "web", "index.html"), "utf8"), "<p>1</p>");
+});
+
+test("첫 배포가 실패하면 current를 남기지 않고, 임시 폴더를 못 만들어도 잠금을 남기지 않는다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  const first = bundle(work, "first", { REVISION: SHA, "backend.jar": "bad" });
+  const stopped = join(work, "stopped");
+  assert.equal(receive(root, first, SHA, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1",
+    DEPLOY_STOP: `touch '${stopped}'` }).status, 4);
+  assert.ok(!existsSync(join(root, "current")));
+  assert.ok(existsSync(stopped), "실패한 첫 릴리스의 서비스 프로세스를 멈춘다");
+  assert.ok(!existsSync(join(root, ".lock")));
+  chmodSync(join(root, "releases"), 0o500);
+  try {
+    assert.notEqual(receive(root, first, SHA).status, 0);
+    assert.ok(!existsSync(join(root, ".lock")));
+  } finally {
+    chmodSync(join(root, "releases"), 0o700);
+  }
+});
+
+test("헬스체크·재시작이 실패하면 직전 릴리스로 되돌리고 같은 커밋 재배포도 직전을 지우지 않는다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  assert.equal(receive(root, bundle(work, "ok", { REVISION: SHA, "backend.jar": "good" }), SHA).status, 0);
+  const good = readlinkSync(join(root, "current"));
+  const failures = [
+    ["bad-health", SHA2, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }],
+    ["bad-restart", SHA2, { DEPLOY_RESTART: "false" }],
+    ["same-sha", SHA, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" }],
+    // 전환 뒤 헬스체크 중에 종료 신호를 받으면(SSH 끊김·작업 시간 초과) 종료 처리에서 되돌린다.
+    ["terminated", SHA2, { DEPLOY_HEALTH: "kill -TERM $PPID; sleep 5" }, 143],
+  ];
+  for (const [name, sha, env, status = 4] of failures) {
+    const result = receive(root, bundle(work, name, { REVISION: sha, "backend.jar": "bad" }), sha, env);
+    assert.equal(result.status, status, `${name}: ${result.stderr}`);
+    assert.equal(readlinkSync(join(root, "current")), good, name);
+    assert.equal(readFileSync(join(good, "backend.jar"), "utf8"), "good", name);
+    assert.ok(!existsSync(join(root, ".lock")), name);
+  }
+});
+
+test("배포 키는 제한 항목으로만 등록하고 같은 키의 제한 없는 항목이 있으면 멈춘다", () => {
+  const home = mkdtempSync(join(tmpdir(), "noctide-home-"));
+  const pub = join(home, "deploy.pub");
+  writeFileSync(pub, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST myai-ci-deploy\n");
+  const run = (...args) => spawnSync("bash", [`${dir}/authorize-key.sh`, ...args], { encoding: "utf8", env: { ...process.env, HOME: home } });
+  const file = join(home, ".ssh", "authorized_keys");
+  assert.equal(run("/srv/deploy", pub).status, 0);
+  assert.equal(run("/srv/deploy", pub).status, 0);
+  assert.equal(readFileSync(file, "utf8"),
+    'restrict,command="DEPLOY_ROOT=/srv/deploy /srv/deploy/bin/receive.sh" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST myai-ci-deploy\n');
+  writeFileSync(file, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST someone\n");
+  assert.equal(run("/srv/deploy", pub).status, 3);
+  assert.equal(readFileSync(file, "utf8"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST someone\n");
+  writeFileSync(join(home, "rsa.pub"), "ssh-rsa AAAAB3Nza someone\n");
+  assert.equal(run("--check", join(home, "rsa.pub")).status, 2);
+});
+
+test("잘못된 커밋 값·REVISION 불일치·허용 밖 경로·링크·진행 중 배포를 거부한다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  const good = bundle(work, "good", { REVISION: SHA, "backend.jar": "jar" });
+  assert.equal(receive(root, good, "A".repeat(40)).status, 2);
+  assert.equal(receive(root, good, "a; rm -rf /").status, 2);
+  assert.equal(receive(root, good, SHA2).status, 2);
+  assert.equal(receive(root, bundle(work, "extra", { REVISION: SHA, "backend.jar": "jar", "other.txt": "x" }), SHA).status, 2);
+  assert.equal(receive(root, bundle(work, "link", { REVISION: SHA, "backend.jar": "jar" }, { link: "web" }), SHA).status, 2);
+  assert.equal(receive(root, bundle(work, "nojar", { REVISION: SHA }), SHA).status, 2);
+  // 풀린 뒤 크기가 한도를 넘으면 압축 크기가 작아도 거부한다.
+  const big = bundle(work, "big", { REVISION: SHA, "backend.jar": "0".repeat(4096) });
+  assert.equal(receive(root, big, SHA, { DEPLOY_MAX_UNPACKED: "1024" }).status, 2);
+  mkdirSync(join(root, ".lock"), { recursive: true });
+  assert.equal(receive(root, good, SHA).status, 3);
+  assert.ok(!existsSync(join(root, "current")));
+});
+
+test("current 링크는 임시 링크의 rename으로 바꾸고 launchd에 설치 경로를 넘긴다", () => {
+  const receiveText = readFileSync(`${dir}/receive.sh`, "utf8");
+  assert.doesNotMatch(receiveText, /ln -sfn "\$(release|previous)" "\$ROOT\/current"/);
+  assert.match(receiveText, /rename\(\$ARGV\[0\], \$ARGV\[1\]\)/);
+  // 기본 헬스체크는 재시작 전과 다른 launchd PID가 8080을 열었을 때만 성공으로 본다.
+  assert.match(receiveText, /\$pid != "\$\{old_pid:-\}"/);
+  assert.match(receiveText, /lsof -nP -t -iTCP@127\.0\.0\.1:8080 -sTCP:LISTEN/);
+  assert.match(readFileSync(`${dir}/dev.noctide.myai-backend.plist`, "utf8"), /<key>DEPLOY_ROOT<\/key>\s*<string>__ROOT__<\/string>/);
+});
+
+test("MySQL·백엔드는 배포 계정 권한의 시스템 서비스로 로그인 없이 뜨고 설치는 sudo에서만 된다", () => {
+  for (const label of ["dev.noctide.myai-mysql", "dev.noctide.myai-backend"]) {
+    const plist = readFileSync(`${dir}/${label}.plist`, "utf8");
+    assert.match(plist, /<key>UserName<\/key>\s*<string>__USER__<\/string>/, label);
+    assert.match(plist, /<key>KeepAlive<\/key>\s*<true\/>/, label);
+  }
+  const setup = readFileSync(`${dir}/setup.sh`, "utf8");
+  assert.match(setup, /bind-address=127\.0\.0\.1\nport=3307/);
+  // 초기화가 끝까지 됐다는 표시가 없으면 다시 실행해도 그대로 쓰지 않는다.
+  assert.match(setup, /-d \$ROOT\/mysql\/data && ! -f \$bootstrapped/);
+  assert.match(setup, /touch "\$bootstrapped"/);
+  // 비밀번호 없는 초기 root는 TCP 없이 소켓으로만 다룬다.
+  assert.match(setup, /--defaults-file="\$ROOT\/shared\/my\.cnf" --skip-networking &/);
+  assert.doesNotMatch(setup, /docker|colima|launchctl bootstrap/);
+  const receiveText = readFileSync(`${dir}/receive.sh`, "utf8");
+  assert.match(receiveText, /launchctl print "system\/\$SERVICE"/);
+  assert.doesNotMatch(receiveText, /gui\//);
+  const install = readFileSync(`${dir}/install-daemons.sh`, "utf8");
+  assert.match(install, /plutil -extract UserName raw/);
+  assert.match(install, /stat -f %Su "\$root"/);
+  assert.match(install, /! -f \$root\/current\/backend\.jar/);
+  const result = spawnSync("bash", [`${dir}/install-daemons.sh`], { encoding: "utf8" });
+  assert.equal(result.status, 2, "sudo 없이 실행하면 설치하지 않는다");
+});
+
+test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔드는 루프백에만 연다", () => {
+  const caddy = readFileSync(`${dir}/Caddyfile.noctide`, "utf8");
+  assert.match(caddy, /abort @not_cloudflare/);
+  assert.match(caddy, /path \/api\/v1\/citizen\/notices \/api\/v1\/citizen\/notices\/\*\n\s*method GET HEAD/);
+  assert.equal((caddy.match(/reverse_proxy/g) || []).length, 1);
+  assert.match(caddy, /reverse_proxy 127\.0\.0\.1:8080/);
+  assert.match(caddy, /handle \/api\/\* \{\s*respond 404/);
+  assert.match(readFileSync(`${dir}/run-backend.sh`, "utf8"), /--server\.address=127\.0\.0\.1 --server\.port=8080/);
+});
+
+test("배포 작업은 develop 푸시에서 check 뒤에만 돌고 주소·키를 저장소에 두지 않는다", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  const job = ci.slice(ci.indexOf("\n  deploy:"));
+  assert.match(job, /needs: check/);
+  assert.match(job, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/develop'/);
+  assert.match(job, /environment: noctide/);
+  assert.match(job, /StrictHostKeyChecking=yes/);
+  // 옛 커밋이 늦게 끝나도 최신 배포를 덮지 않게, 보내는 단계는 develop 최신 커밋일 때만 돈다.
+  assert.match(job, /git ls-remote origin refs\/heads\/develop/);
+  for (const step of ["download-artifact", "배포 묶음 만들기", "맥미니로 보내기"]) {
+    const at = job.indexOf(step);
+    assert.ok(at > 0 && job.slice(at, at + 200).includes("SKIP_DEPLOY != '1'"), step);
+  }
+  const text = ci + readFileSync(`${dir}/README.md`, "utf8") + readFileSync(`${dir}/setup.sh`, "utf8");
+  const addresses = (text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b(?!\/)/g) || []).filter((ip) => ip !== "127.0.0.1");
+  assert.deepEqual(addresses, []);
+  assert.match(ci, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+});
