@@ -51,7 +51,8 @@ if [[ ! -d $ROOT/mysql/data ]]; then
   ! nc -z 127.0.0.1 3307 2>/dev/null || { echo "127.0.0.1:3307을 다른 프로그램이 쓰고 있습니다." >&2; exit 1; }
   "$MYSQL/mysqld" --defaults-file="$ROOT/shared/my.cnf" --initialize-insecure
   # 처음 한 번만 임시로 띄워 DB·계정을 만들고 root 비밀번호를 정한 뒤 내린다. 이후는 시스템 서비스가 띄운다.
-  "$MYSQL/mysqld" --defaults-file="$ROOT/shared/my.cnf" &
+  # 비밀번호 없는 root가 다른 계정에 열리지 않도록 TCP를 끄고, 배포 계정만 쓸 수 있는 소켓으로만 접속한다.
+  "$MYSQL/mysqld" --defaults-file="$ROOT/shared/my.cnf" --skip-networking &
   for ((attempt = 0; attempt < 60; attempt++)); do
     "$MYSQL/mysqladmin" --socket="$ROOT/mysql/mysqld.sock" -uroot ping --silent >/dev/null 2>&1 && break
     sleep 1

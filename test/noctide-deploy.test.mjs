@@ -148,6 +148,8 @@ test("MySQL·백엔드는 배포 계정 권한의 시스템 서비스로 로그�
   }
   const setup = readFileSync(`${dir}/setup.sh`, "utf8");
   assert.match(setup, /bind-address=127\.0\.0\.1\nport=3307/);
+  // 비밀번호 없는 초기 root는 TCP 없이 소켓으로만 다룬다.
+  assert.match(setup, /--defaults-file="\$ROOT\/shared\/my\.cnf" --skip-networking &/);
   assert.doesNotMatch(setup, /docker|colima|launchctl bootstrap/);
   const receiveText = readFileSync(`${dir}/receive.sh`, "utf8");
   assert.match(receiveText, /launchctl print "system\/\$SERVICE"/);
