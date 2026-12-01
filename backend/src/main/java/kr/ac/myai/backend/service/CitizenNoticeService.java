@@ -53,7 +53,7 @@ public class CitizenNoticeService {
             "원곡면", "일죽면", "죽산면", "삼죽면", "고삼면", "안성1동", "안성2동", "안성3동");
     // 적용 지역이 안성시 전역임이 분명한 표현만 '전체'로 본다(특정 읍면동이 함께 있으면 전체가 아니다).
     private static final Pattern CITYWIDE = Pattern.compile(
-            "^(경기도\\s*)?안성시(\\s*(전체|전역|전 지역|전지역|관내|관내 전체|전 읍면동))?$|안성시\\s*(전체|전역)|전\\s*읍면동|읍면동\\s*전체");
+            "^(경기도\\s*)?안성시(\\s*(전체|전역|전 지역|전지역|관내|관내 전체|전 읍면동))?$|안성시\\s*(전체|전역|전\\s*지역|전\\s*읍면동|관내)");
     // 실제 시군 이름만 대조한다('신청시'처럼 '시'로 끝나는 낱말을 다른 시로 보지 않게). 안성과 맞닿거나 경기도인 시군.
     private static final Pattern OTHER_CITY = Pattern.compile("(수원|성남|의정부|안양|부천|광명|평택|동두천|안산|고양|과천|구리|남양주|오산|시흥|군포"
             + "|의왕|하남|용인|파주|이천|김포|화성|광주|양주|포천|여주|천안|아산|청주|세종|서울)시|(연천|가평|양평|진천|음성)군");
@@ -157,6 +157,8 @@ public class CitizenNoticeService {
         var window = repository.citizenAudits(selectedId, CHANGES_WINDOW);
         var audits = window.audits();
         if (window.headVersion() < 0 || audits.isEmpty()) throw invalid();
+        // 캐시를 보기 전에 감사 범위·행 수·연결을 확인한다(캐시가 있어도 손상된 이력으로 응답하지 않게).
+        checkWindow(selectedId, window.headVersion(), audits);
         var key = List.<Object>of(selectedId, selected.path("created_at").asText(), window.headVersion());
         ObjectNode full = changesCache.get(key);
         if (full == null) {
@@ -177,12 +179,18 @@ public class CitizenNoticeService {
         return envelope(selected, data);
     }
 
-    private ObjectNode buildChanges(JsonNode selected, long head, List<PublicSnapshotRepository.CitizenHistoric> audits) {
-        String selectedId = selected.path("snapshot_id").textValue();
-        // DB의 실제 head 버전에서 기대 범위를 계산해, 감사가 빠지거나 끝이 다른 공개본이면 쓰지 않는다.
+    private void checkWindow(String selectedId, long head, List<PublicSnapshotRepository.CitizenHistoric> audits) {
+        // DB의 실제 head 버전에서 기대 범위를 계산해, 감사가 빠지거나 끝이 다른 공개본이거나 연결이 끊기면 쓰지 않는다.
         long start = Math.max(0, head - CHANGES_WINDOW + 1);
         if (audits.getLast().version() != head || !selectedId.equals(audits.getLast().snapshotId())
                 || audits.getFirst().version() != start || audits.size() != head - start + 1) throw invalid();
+        for (int i = 1; i < audits.size(); i++)
+            if (audits.get(i).version() != audits.get(i - 1).version() + 1
+                    || !Objects.equals(audits.get(i).beforeId(), audits.get(i - 1).snapshotId())) throw invalid();
+    }
+
+    private ObjectNode buildChanges(JsonNode selected, long head, List<PublicSnapshotRepository.CitizenHistoric> audits) {
+        String selectedId = selected.path("snapshot_id").textValue();
         var reads = new Reads(CHANGES_BYTES);
         var current = new HashSet<String>();
         selected.path("notices").forEach(n -> current.add(n.path("event_id").textValue()));

@@ -240,6 +240,10 @@ class CitizenNoticeServiceTest {
         when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(3, List.of(
                 audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish"))));
         assertThatThrownBy(() -> service.changes(null, 20)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
+        // 같은 head라도 캐시를 쓰기 전에 감사 누락(행 수 부족)을 확인한다.
+        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(2, List.of(
+                audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish"))));
+        assertThatThrownBy(() -> service.changes(null, 20)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
         assertThatThrownBy(() -> service.changes(null, CitizenNoticeService.MAX_CHANGES + 1)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
     }
 

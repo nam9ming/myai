@@ -1,7 +1,7 @@
 import unittest
 import urllib.error
 
-from processing.geocode.kakao import build, geocode, known_locations, variants
+from processing.geocode.kakao import PROVIDER, build, geocode, known_locations, variants
 
 NOW = lambda: "2026-12-02T00:00:00Z"  # noqa: E731
 H = {"documents": [{"region_type": "H", "code": "4155051000", "region_2depth_name": "안성시", "region_3depth_name": "안성1동"}]}
@@ -63,6 +63,12 @@ class GeocodeTest(unittest.TestCase):
                                                                  "road_address": {"address_name": "경기 안성시 발화대길 21"}}]}})
         self.assertEqual(geocode("복지센터", one, NOW)["status"], "unmatched")  # 시설 종류만 적힌 질의는 정확히 같아야 한다
         self.assertEqual(geocode("경기도 안성시 중앙로 21", one, NOW)["status"], "unmatched")  # 도로명이 다르면 쓰지 않는다
+        pair = fake({("address.json", "경기도 안성시 중앙로 21"): {"documents": [{"address_name": "경기 안성시 현수동 21", "x": "127.2632", "y": "37.0049",
+                                                                       "road_address": {"address_name": "경기 안성시 중앙로 31"}}]}})
+        self.assertEqual(geocode("경기도 안성시 중앙로 21", pair, NOW)["status"], "unmatched")  # 지번 21이어도 도로명 번호가 31이면 쓰지 않는다
+        # 다른 규칙으로 만든 이전 결과는 다시 쓰지 않는다.
+        self.assertEqual(build([{"locations": {"knowledge": "known", "value": "온라인"}}], pair,
+                               {"provider": "kakao-local", "entries": [{"location_text": "온라인", "status": "matched"}]}, NOW)["entries"][0]["status"], "unmatched")
         attached = fake({("address.json", "안성시발화대길 21"): {"documents": [{"address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049",
                                                                        "road_address": {"address_name": "경기 안성시 발화대길 21"}}]},
                          ("keyword.json", "가상누리복지센터"): {"documents": [
@@ -94,7 +100,7 @@ class GeocodeTest(unittest.TestCase):
                    {"locations": {"knowledge": "not_stated", "value": None}},
                    {"locations": {"knowledge": "known", "value": "안성맞춤아트홀"}}]
         self.assertEqual(known_locations(notices), ["안성맞춤아트홀", "온라인"])
-        previous = {"entries": [failed, {**failed, "location_text": "온라인", "status": "unmatched"}]}
+        previous = {"provider": PROVIDER, "entries": [failed, {**failed, "location_text": "온라인", "status": "unmatched"}]}
         ok = fake({("keyword.json", "안성맞춤아트홀"): {"documents": [
             {"place_name": "안성맞춤아트홀", "address_name": "경기 안성시 현수동 1", "x": "127.2632", "y": "37.0049"}]}})
         result = build(notices, ok, previous, NOW)
@@ -103,8 +109,13 @@ class GeocodeTest(unittest.TestCase):
         self.assertEqual(result["schema_version"], "citizen-geocode-v1")
 
     def test_variants_strip_parentheses_and_trailing_area_words(self):
-        self.assertEqual(variants("공도읍 승두리 820 일원"), ["공도읍 승두리 820 일원", "공도읍 승두리 820"])
+        self.assertIn("공도읍 승두리 820", variants("공도읍 승두리 820 일원"))
         self.assertIn("안성맞춤아트홀", variants("안성맞춤아트홀(소공연장)"))
+        # 글 속 도로명 주소를 먼저, 층·방 이름을 뗀 시설명을 그다음으로 조회한다.
+        self.assertEqual(variants("안성시여성비전센터(발화대길 25) 2층 직업교육훈련실")[0], "경기도 안성시 발화대길 25")
+        self.assertIn("안성시 평생학습관", variants("안성시 평생학습관 다목적실"))
+        self.assertIn("공도도서관", variants("공도도서관 3층 다목적홀"))
+        self.assertEqual(variants("고삼면행정복지센터 회의실(2층) 안성시 고삼면 고삼호수로 21")[0], "안성시 고삼면 고삼호수로 21")
 
 
 if __name__ == "__main__":
