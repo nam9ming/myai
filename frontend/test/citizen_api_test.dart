@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/core/maintenance.dart';
 import 'package:yeogi_it/core/skeleton.dart';
 import 'package:yeogi_it/main.dart';
 import 'package:yeogi_it/core/ui.dart';
@@ -870,6 +871,64 @@ void main() {
     detail.complete();
     await tester.pumpAndSettle();
     expect(find.byType(DetailSkeleton), findsNothing);
+  });
+
+  testWidgets('배포 중(503 MAINTENANCE)에는 업데이트 안내를 보이고 10초 뒤 스스로 다시 불러온다', (
+    tester,
+  ) async {
+    var updating = true;
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (updating && url.endsWith('/citizen/notices'))
+          return HttpResult(
+            503,
+            jsonEncode({
+              'error': {
+                'code': 'MAINTENANCE',
+                'message': '여기:it을 업데이트하고 있어요.',
+                'retryable': true,
+              },
+            }),
+          );
+        return fallback.request(url, method: method, body: body);
+      };
+    await mount(tester, '/home', 1200, browser: browser, mode: 'api');
+    expect(find.byType(MaintenancePanel), findsOneWidget);
+    expect(find.text('자료를 불러오지 못했어요.'), findsNothing);
+    int lists() => browser.requests
+        .where((r) => r.url.endsWith('/citizen/notices'))
+        .length;
+    final before = lists();
+    updating = false;
+    await tester.pump(const Duration(seconds: 8));
+    expect(lists(), before);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(lists(), before + 1);
+    expect(find.byType(MaintenancePanel), findsNothing);
+    expect(find.byType(NoticeCard), findsWidgets);
+  });
+
+  testWidgets('좁은 화면에서도 업데이트 안내가 넘치지 않는다', (tester) async {
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async =>
+          url.endsWith('/citizen/notices')
+          ? HttpResult(
+              503,
+              jsonEncode({
+                'error': {
+                  'code': 'MAINTENANCE',
+                  'message': '업데이트 중',
+                  'retryable': true,
+                },
+              }),
+            )
+          : fallback.request(url, method: method, body: body);
+    await mount(tester, '/home', 320, browser: browser, mode: 'api');
+    expect(find.byType(MaintenancePanel), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   group('분류 그림', () {

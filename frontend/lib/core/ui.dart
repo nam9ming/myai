@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../app/app_context.dart';
 import '../data/models.dart';
 import 'icons.dart';
+import 'maintenance.dart';
 
 abstract final class Palette {
   static const ink = Color(0xff242724),
@@ -810,61 +811,64 @@ class ApiErrorPanel extends StatelessWidget {
   final VoidCallback? onRetry, onRefresh;
   const ApiErrorPanel(this.error, {super.key, this.onRetry, this.onRefresh});
   @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(26),
-    decoration: BoxDecoration(
-      color: Palette.background,
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          error.code == 'PUBLIC_DATA_NOT_READY'
-              ? '공개 자료를 준비하고 있어요.'
-              : error.code == 'SNAPSHOT_RETIRED'
-              ? '새로운 공개본이 있어요.'
-              : error.code.startsWith('UNSUPPORTED')
-              ? '이 정보는 아직 준비 중이에요.'
-              : '자료를 불러오지 못했어요.',
-          style: type(20, weight: FontWeight.w600),
-        ),
-        const SizedBox(height: 10),
-        Text(error.message, style: type(13, color: Palette.sub)),
-        if (error.currentSnapshotId != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            '새 공개본: ${error.currentSnapshotId}',
-            style: type(11, color: Palette.sub),
+  // 배포 중 백엔드 재시작(503 MAINTENANCE)은 오류가 아니라 업데이트 안내로 보이고 스스로 다시 불러온다.
+  Widget build(BuildContext context) => error.code == 'MAINTENANCE'
+      ? MaintenancePanel(onRetry: onRetry ?? onRefresh)
+      : Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(26),
+          decoration: BoxDecoration(
+            color: Palette.background,
+            borderRadius: BorderRadius.circular(12),
           ),
-        ],
-        if (error.fieldErrors.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            factText(error.fieldErrors),
-            style: type(12, color: Palette.red),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                error.code == 'PUBLIC_DATA_NOT_READY'
+                    ? '공개 자료를 준비하고 있어요.'
+                    : error.code == 'SNAPSHOT_RETIRED'
+                    ? '새로운 공개본이 있어요.'
+                    : error.code.startsWith('UNSUPPORTED')
+                    ? '이 정보는 아직 준비 중이에요.'
+                    : '자료를 불러오지 못했어요.',
+                style: type(20, weight: FontWeight.w600),
+              ),
+              const SizedBox(height: 10),
+              Text(error.message, style: type(13, color: Palette.sub)),
+              if (error.currentSnapshotId != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '새 공개본: ${error.currentSnapshotId}',
+                  style: type(11, color: Palette.sub),
+                ),
+              ],
+              if (error.fieldErrors.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  factText(error.fieldErrors),
+                  style: type(12, color: Palette.red),
+                ),
+              ],
+              if (error.requestId != null) ...[
+                const SizedBox(height: 8),
+                SelectableText(
+                  '문의 번호: ${error.requestId}',
+                  style: type(11, color: Palette.sub),
+                ),
+              ],
+              // 교체된 공개본(409)과 없는 공개본(404) 모두 목록을 새로 받아 현재 공개본으로 연다.
+              if ((error.code == 'SNAPSHOT_RETIRED' ||
+                      error.code == 'SNAPSHOT_NOT_FOUND') &&
+                  onRefresh != null) ...[
+                const SizedBox(height: 18),
+                UiButton('새 공개본으로 다시 보기', primary: true, onTap: onRefresh),
+              ],
+              if (error.retryable && onRetry != null) ...[
+                const SizedBox(height: 18),
+                UiButton('다시 시도', primary: true, onTap: onRetry),
+              ],
+            ],
           ),
-        ],
-        if (error.requestId != null) ...[
-          const SizedBox(height: 8),
-          SelectableText(
-            '문의 번호: ${error.requestId}',
-            style: type(11, color: Palette.sub),
-          ),
-        ],
-        // 교체된 공개본(409)과 없는 공개본(404) 모두 목록을 새로 받아 현재 공개본으로 연다.
-        if ((error.code == 'SNAPSHOT_RETIRED' ||
-                error.code == 'SNAPSHOT_NOT_FOUND') &&
-            onRefresh != null) ...[
-          const SizedBox(height: 18),
-          UiButton('새 공개본으로 다시 보기', primary: true, onTap: onRefresh),
-        ],
-        if (error.retryable && onRetry != null) ...[
-          const SizedBox(height: 18),
-          UiButton('다시 시도', primary: true, onTap: onRetry),
-        ],
-      ],
-    ),
-  );
+        );
 }

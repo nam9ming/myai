@@ -1,0 +1,158 @@
+import 'dart:async';
+
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'ui.dart';
+
+/// 배포 중 백엔드를 다시 띄우는 동안 시민 API가 주는 `503 MAINTENANCE`의 안내.
+/// 서버의 `Retry-After`(10초)와 같은 간격으로 스스로 다시 불러온다.
+/// 그림·문구는 웹 파일을 못 찾을 때 보이는 정적 화면(deploy/noctide/maintenance.html)과 같다.
+class MaintenancePanel extends StatefulWidget {
+  static const interval = 10;
+  final VoidCallback? onRetry;
+  const MaintenancePanel({super.key, this.onRetry});
+  @override
+  State<MaintenancePanel> createState() => _MaintenancePanelState();
+}
+
+class _MaintenancePanelState extends State<MaintenancePanel> {
+  int left = MaintenancePanel.interval;
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.onRetry == null) return;
+    timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (left > 1) {
+        setState(() => left--);
+      } else {
+        _retry();
+      }
+    });
+  }
+
+  void _retry() {
+    timer?.cancel();
+    widget.onRetry!();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final small = mobile(context);
+    final art = ExcludeSemantics(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: ColoredBox(
+          color: Palette.soft,
+          child: AspectRatio(
+            aspectRatio: 3 / 2,
+            child: SvgPicture.string(_scene),
+          ),
+        ),
+      ),
+    );
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          liveRegion: true,
+          child: Text(
+            '여기:it을 업데이트하고 있어요',
+            style: type(small ? 19 : 21, weight: FontWeight.w600, spacing: -.7),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '동네 소식판을 새로 단장하는 중이에요. 보통 1분 안에 끝나고, 끝나면 자동으로 다시 불러올게요.',
+          style: type(13, color: Palette.sub),
+        ),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: const BoxDecoration(
+                color: Palette.orange,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              // 1초마다 바뀌는 남은 시간은 화면 읽기에 알리지 않는다.
+              child: ExcludeSemantics(
+                child: Text(
+                  widget.onRetry == null
+                      ? '잠시 후 다시 시도해주세요.'
+                      : '$left초 뒤 다시 확인해요',
+                  style: type(12, color: Palette.sub),
+                ),
+              ),
+            ),
+            if (widget.onRetry != null)
+              UiButton('지금 다시 확인', primary: true, onTap: _retry),
+          ],
+        ),
+      ],
+    );
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(small ? 20 : 26),
+      decoration: BoxDecoration(
+        color: Palette.background,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: small
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [art, const SizedBox(height: 20), text],
+            )
+          : Row(
+              children: [
+                SizedBox(width: 240, child: art),
+                const SizedBox(width: 32),
+                Expanded(child: text),
+              ],
+            ),
+    );
+  }
+}
+
+/// 마을 게시판에 새 소식지를 붙이는 그림(정적 화면과 같은 장면, 움직임 없음).
+const _scene = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 240">
+<ellipse cx="180" cy="214" rx="122" ry="9" fill="#f6dccb"/>
+<rect x="112" y="150" width="11" height="64" rx="3" fill="#24543f"/>
+<rect x="237" y="150" width="11" height="64" rx="3" fill="#24543f"/>
+<path d="M78 52 180 20l102 32z" fill="#ee663b"/>
+<rect x="88" y="50" width="184" height="112" rx="8" fill="#2d6950"/>
+<rect x="97" y="59" width="166" height="94" rx="5" fill="#357a5d"/>
+<g transform="rotate(-4 140 104)">
+<rect x="112" y="70" width="58" height="70" rx="3" fill="#ffffff"/>
+<rect x="121" y="84" width="40" height="5" rx="2.5" fill="#e9eae5"/>
+<rect x="121" y="96" width="32" height="5" rx="2.5" fill="#e9eae5"/>
+<rect x="121" y="108" width="38" height="5" rx="2.5" fill="#e9eae5"/>
+<rect x="121" y="120" width="24" height="5" rx="2.5" fill="#e9eae5"/>
+<circle cx="141" cy="74" r="4" fill="#24543f"/>
+</g>
+<g transform="rotate(-2 226 76)">
+<rect x="196" y="72" width="60" height="74" rx="3" fill="#ffffff"/>
+<rect x="196" y="72" width="60" height="14" rx="3" fill="#ee663b"/>
+<rect x="196" y="80" width="60" height="6" fill="#ee663b"/>
+<rect x="205" y="96" width="42" height="5" rx="2.5" fill="#e9eae5"/>
+<rect x="205" y="108" width="34" height="5" rx="2.5" fill="#e9eae5"/>
+<rect x="205" y="120" width="40" height="5" rx="2.5" fill="#e9eae5"/>
+<rect x="205" y="132" width="22" height="5" rx="2.5" fill="#e9eae5"/>
+<circle cx="226" cy="76" r="4.5" fill="#242724"/>
+</g>
+</svg>
+''';
