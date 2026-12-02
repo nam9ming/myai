@@ -4,10 +4,10 @@
 // 고르는 순서(첫 분야 안에서):
 // 1. 제목 앞 꺾쇠가 분류 표시([주거]·[일자리·농업] 등)면 그 세부 분류.
 // 2. 제목 낱말: 가장 구체적인(긴) 낱말이 걸린 세부 분류, 동점이면 규칙 순서.
-//    '도서관' 같은 장소 낱말은 제목에 주제 낱말이 하나도 없을 때만 센다(기관 이름이 주제를 이기지 않게).
+//    도서관·미술관·박물관·갤러리 같은 기관 낱말은 제목에 주제 낱말이 하나도 없을 때만 센다(기관 이름이 주제를 이기지 않게).
 //    분류가 아닌 머리 표시(도서관 이름·접수마감 등)는 제목에서 떼어 보조 정보로 돌린다.
 // 3. 제목에서 아무것도 안 걸릴 때만 대상·모집 글(과 머리 표시)로 같은 방식.
-//    '제외·불가·아닌'이 든 조건 구절은 주제가 아니라 뺀다.
+//    제외·불가·아닌·미해당을 말하는 구절(괄호 포함)은 주제가 아니라 뺀다('불가피'는 남김).
 // 4. 그래도 없으면 분야 기본 그림.
 
 class Illustration {
@@ -171,7 +171,7 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
     (
       'cul-festival',
       '축제',
-      ['페스타', '축제', '페스티벌', '바우덕이', '남사당', '먹거리', '불꽃', '등불'],
+      ['한마당', '페스타', '축제', '페스티벌', '바우덕이', '남사당', '먹거리', '불꽃', '등불'],
     ),
     (
       'cul-sports',
@@ -241,7 +241,7 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
     (
       'cul-ceremony',
       '기념식·행사',
-      ['보고대회', '기념식', '기념행사', '준공식', '보고회', '회의', '창립', '개최', '전야제', '사전행사'],
+      ['보고대회', '기념식', '기념행사', '준공식', '보고회', '회의', '창립', '포럼', '전야제', '사전행사'],
     ),
     (
       'cul-town',
@@ -261,9 +261,6 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
         '장터',
         '마켓',
         '나눔',
-        '모집',
-        '공모',
-        '홈페이지',
       ],
     ),
   ],
@@ -339,7 +336,7 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
     ('liv-library', '도서관 운영', ['도서관', '휴관', '단축', '운영 안내', '회원']),
     ('liv-clean', '쓰레기·환경', ['쓰레기', '분리배출', '수거', '폐기물', '재활용', '환경', '청소']),
     ('liv-voice', '주민 의견', ['의견', '청취', '공청회', '설명회', '허가', '열람', '공람']),
-    ('liv-recruit', '모집·채용', ['모집', '채용', '위원', '공고', '기간제', '계약직']),
+    ('liv-recruit', '모집·채용', ['모집', '채용', '위원', '기간제', '계약직']),
   ],
 };
 
@@ -352,8 +349,9 @@ const illustrationTags = <String, Map<String, String>>{
 };
 
 final _tag = RegExp(r'^\s*[\[【]([^\]】]{1,12})[\]】]');
-const _venueWords = {'도서관'};
-final _clause = RegExp(r'[,·/;\n()（）]');
+const _venueWords = {'도서관', '미술관', '박물관', '갤러리'};
+final _clause = RegExp(r'[,·/;\n]');
+final _exclusion = RegExp(r'제외|미해당|불가(?!피)|아닌');
 
 /// 공지의 분류 그림. 분야를 모르면 null이다. 색 조합은 event_id 마지막 16진수의 홀짝으로 고정한다.
 /// [extra]는 대상·모집 글이다(제목에서 아무것도 안 걸릴 때만 쓴다).
@@ -399,7 +397,7 @@ Illustration? citizenIllustration(
   // 조건 구절 중 제외·불가를 말하는 부분은 주제가 아니다(예: '취업자 제외').
   final topics = extra
       .split(_clause)
-      .where((p) => !['제외', '불가', '아닌', '미해당'].any(p.contains))
+      .where((p) => !_exclusion.hasMatch(p))
       .join(' ');
   id ??= pick(text, skipVenue: true) ?? pick(text) ?? pick(topics);
   final kind = kinds.where((k) => k.$1 == id).firstOrNull;

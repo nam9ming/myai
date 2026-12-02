@@ -408,8 +408,14 @@ void main() {
       // 기관 이름의 장소 낱말('도서관')은 행사 주제를 이기지 않는다.
       expect(id('culture', '【일죽도서관】일죽도서관 영화 상영'), 'cul-film');
       expect(id('living', '공공도서관 6개관'), 'liv-library');
-      // 제외 조건 구절은 주제가 아니다.
+      expect(id('culture', '박물관 영화 상영'), 'cul-film');
+      expect(id('culture', '공도 작은미술관, 시옷 갤러리 「글꽃이 있는 풍경」 개최'), 'cul-exhibit');
+      // '공고' 같은 일반 표현은 모집으로 보지 않는다.
+      expect(id('living', '작은도서관 이용 공고'), 'liv-library');
+      // 제외 조건 구절(괄호 포함)은 주제가 아니다. '불가피' 같은 정상 구절은 남긴다.
       expect(id('support', '냉난방비 지원 안내', extra: '취업자 제외, 기초생활수급자'), 'support');
+      expect(id('support', '냉난방비 지원 안내', extra: '취업자(제외), 기초생활수급자'), 'support');
+      expect(id('support', '겨울나기 도움 안내', extra: '불가피한 사정의 청년'), 'sup-youth');
       // 대상 글은 제목이 고른 것을 뒤집지 않는다.
       expect(id('support', '안성맞춤 주택바우처', extra: '청년 가구'), 'sup-housing');
     });
