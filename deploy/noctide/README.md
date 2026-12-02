@@ -78,21 +78,24 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 
 ### Caddy 블록 적용·갱신
 
-root는 배포 계정의 스크립트를 실행하지 않는다. 배포 계정(sudo 없이)이 후보 파일을 만들고, 사람이 diff를 확인한 뒤 sudo로 복사·검증·적용한다.
+root는 배포 계정의 스크립트를 실행하지 않는다. 배포 계정(sudo 없이)이 후보 파일을 만들고, 사람이 root 전용 사본을 확인한 뒤 적용한다.
 
 1. 배포 계정에서 `shared/Caddyfile.noctide`를 새로 만들고(`setup.sh`의 `sed` 한 줄), `/etc/caddy/Caddyfile`의 `noctide.dev {` … 맨 앞 칸 `}` 블록만 바꾼 후보를 `shared/Caddyfile.candidate`로 만든다.
 2. 후보가 `caddy adapt`를 통과하고 noctide.dev 블록 밖은 운영 파일과 한 줄도 다르지 않은지 확인한다.
-3. 사람이 확인한 뒤 실행한다.
+3. 사람이 아래를 **한 단계씩** 실행한다. 먼저 root 전용 사본(`Caddyfile.next`)을 만들고, 그 뒤로는 이 사본만 보고·검증하고·설치한다(배포 계정 파일이 중간에 바뀌어도 반영되지 않는다).
 
 ```bash
-diff -u /etc/caddy/Caddyfile ~/myai-deploy/shared/Caddyfile.candidate   # 바뀌는 내용 확인
-sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)
-sudo /opt/homebrew/opt/caddy/bin/caddy validate --config ~/myai-deploy/shared/Caddyfile.candidate
-sudo cp ~/myai-deploy/shared/Caddyfile.candidate /etc/caddy/Caddyfile
-sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
+# ① root 전용 사본을 만들고 바뀌는 내용을 확인한다.
+sudo install -m 644 -o root -g wheel ~/myai-deploy/shared/Caddyfile.candidate /etc/caddy/Caddyfile.next
+diff -u /etc/caddy/Caddyfile /etc/caddy/Caddyfile.next
+# ② 확인했으면: 검증 → 백업 → rename 교체 → reload. 앞 단계가 실패하면 뒤 단계는 실행되지 않는다.
+sudo /opt/homebrew/opt/caddy/bin/caddy validate --config /etc/caddy/Caddyfile.next \
+  && sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S) \
+  && sudo mv /etc/caddy/Caddyfile.next /etc/caddy/Caddyfile \
+  && sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
 ```
 
-reload가 실패하면 방금 만든 백업을 `/etc/caddy/Caddyfile`로 되돌려 다시 reload한다.
+reload가 실패하면 방금 만든 백업을 같은 방식(`sudo cp -p <백업> /etc/caddy/Caddyfile.next && sudo mv /etc/caddy/Caddyfile.next /etc/caddy/Caddyfile`)으로 되돌린 뒤 다시 reload한다.
 
 - 배포가 강제 종료(SIGKILL)되면 `.lock`과 `.maintenance`가 남을 수 있다(잠금 잔존은 이 기능 전부터의 동작이다). 진행 중인 배포가 없는지 확인한 뒤 `rm -f ~/myai-deploy/.maintenance; rmdir ~/myai-deploy/.lock`으로 지운다. 표시만 남은 경우는 다음 배포가 시작할 때 지운다. 표시가 남아도 백엔드가 응답하면 서비스에는 영향이 없다.
 

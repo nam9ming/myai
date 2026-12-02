@@ -84,7 +84,7 @@ cleanup() {
     fi
   fi
   # 배포가 끝나면(성공·실패·중단 모두) 업데이트 중 표시를 내린다.
-  rm -f "$MAINTENANCE"
+  rm -f "$MAINTENANCE" 2>/dev/null || echo "경고: 업데이트 중 표시($MAINTENANCE)를 지우지 못했습니다." >&2
   rmdir "$ROOT/.lock" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -92,7 +92,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # 강제 종료(SIGKILL)된 이전 배포가 남긴 업데이트 중 표시를 지운다. 정리(trap)를 먼저 걸어 실패해도 잠금이 남지 않는다.
-rm -f "$MAINTENANCE" || true
+rm -f "$MAINTENANCE" 2>/dev/null || true
 staging=$(mktemp -d "$ROOT/releases/.incoming.XXXXXX")
 
 head -c $((MAX_BYTES + 1)) > "$staging.tgz"
@@ -165,7 +165,8 @@ if (( WEB_ONLY )); then
 fi
 
 old_pid=$(service_pid 2>/dev/null || true)
-: > "$MAINTENANCE"
+# 표시는 안내용이라 만들지 못해도 배포는 계속한다.
+: > "$MAINTENANCE" 2>/dev/null || echo "경고: 업데이트 중 표시($MAINTENANCE)를 만들지 못했습니다." >&2
 if restart; then
   for ((second = 0; second < HEALTH_SECONDS; second++)); do
     if healthy; then
