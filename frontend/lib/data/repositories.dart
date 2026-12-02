@@ -231,7 +231,7 @@ class CitizenNoticeRepository implements NoticeRepository {
   final String baseUrl;
   Map<String, dynamic>? envelope;
   int _feedGeneration = 0;
-  // 화면에 반영된 목록과 함께 받은 장소 정보(실패면 null). 상세가 목록과 같은 지역을 보이도록 재사용한다.
+  // 화면에 반영된 목록에 붙인 장소 정보(아직 없거나 실패면 null). 상세가 목록과 같은 지역을 보이도록 재사용한다.
   // 목록 세대(_feedGeneration)가 맞을 때만 바꾸므로 늦게 온 옛 응답이 덮어쓰지 못한다.
   String? _placesSnapshot;
   Map<String, Map<String, dynamic>>? _placesData;
@@ -241,8 +241,8 @@ class CitizenNoticeRepository implements NoticeRepository {
   @override
   Future<List<Notice>> loadFeed() async {
     final generation = ++_feedGeneration;
-    // 장소(부가 정보)는 목록과 동시에 요청하고, 목록이 온 뒤 최대 3초만 기다린다.
-    // 늦거나 실패하거나 다른 공개본이면 지역만 미확인으로 두고 목록을 그대로 쓴다.
+    // 장소(부가 정보)는 목록과 동시에 요청하되 기다리지 않는다. 목록을 먼저 돌려주고,
+    // 같은 세대·같은 공개본의 장소가 오면 attachPlaces()로 붙인다.
     final listNow = requestEnvelope(
       browser,
       '$baseUrl/citizen/notices',
@@ -252,30 +252,57 @@ class CitizenNoticeRepository implements NoticeRepository {
     final result = await listNow;
     final data = result['data'] as Map<String, dynamic>;
     final snapshot = result['snapshot_id'] as String;
-    final fetched = await placesNow.timeout(
-      const Duration(seconds: 3),
-      onTimeout: () => null,
-    );
-    final places = fetched?.$1 == snapshot ? fetched!.$2 : null;
-    final items = (data['notices'] as List? ?? [])
-        .whereType<Map>()
-        .map(
-          (j) => Notice.fromCitizen(
-            Map<String, dynamic>.from(j),
-            sources: data['sources'] as List? ?? const [],
-            snapshot: result['snapshot_id'] as String,
-            synthetic: data['data_kind'] == 'synthetic',
-            place: places?[j['event_id']],
-          ),
-        )
-        .toList();
     if (generation == _feedGeneration) {
       envelope = result;
       _placesSnapshot = snapshot;
-      _placesData = places;
+      _placesData = null;
+      _pending = (generation, snapshot, data, placesNow);
     }
-    return items;
+    return _build(data, snapshot, null);
   }
+
+  // 마지막으로 채택된 목록의 세대·공개본·자료와, 함께 요청한 장소.
+  (
+    int,
+    String,
+    Map<String, dynamic>,
+    Future<(String, Map<String, Map<String, dynamic>>)?>,
+  )?
+  _pending;
+
+  /// 목록과 함께 요청한 장소가 오면, 같은 세대·같은 공개본일 때만 장소를 붙인 목록을 돌려준다.
+  /// 늦거나 실패하거나 그 사이 목록이 바뀌었으면 null(지역은 미확인으로 남는다).
+  Future<List<Notice>?> attachPlaces() async {
+    final pending = _pending;
+    if (pending == null) return null;
+    final (generation, snapshot, data, placesNow) = pending;
+    final fetched = await placesNow;
+    if (generation != _feedGeneration ||
+        fetched == null ||
+        fetched.$1 != snapshot) {
+      return null;
+    }
+    _placesSnapshot = snapshot;
+    _placesData = fetched.$2;
+    return _build(data, snapshot, fetched.$2);
+  }
+
+  List<Notice> _build(
+    Map<String, dynamic> data,
+    String snapshot,
+    Map<String, Map<String, dynamic>>? places,
+  ) => (data['notices'] as List? ?? [])
+      .whereType<Map>()
+      .map(
+        (j) => Notice.fromCitizen(
+          Map<String, dynamic>.from(j),
+          sources: data['sources'] as List? ?? const [],
+          snapshot: snapshot,
+          synthetic: data['data_kind'] == 'synthetic',
+          place: places?[j['event_id']],
+        ),
+      )
+      .toList();
 
   @override
   Future<Notice?> detail(String id, {String? snapshot}) async {

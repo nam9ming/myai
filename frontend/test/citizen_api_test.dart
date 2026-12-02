@@ -84,7 +84,9 @@ void main() {
   test('목록과 같은 공개본으로 상세를 받고 이력을 함께 담는다', () async {
     final browser = FakeBrowser();
     final repo = CitizenNoticeRepository(browser, baseUrl: '$base/');
-    final items = await repo.loadFeed();
+    // 목록은 장소를 기다리지 않고 먼저 온다. 장소는 attachPlaces()로 붙는다.
+    expect((await repo.loadFeed()).single.scope, isNull);
+    final items = (await repo.attachPlaces())!;
     expect(items, hasLength(1));
     expect(browser.requests.first.url, '$base/citizen/notices');
     // 장소는 목록과 동시에 현재 공개본으로 받고, 응답의 snapshot_id가 목록과 같을 때만 붙인다.
@@ -302,14 +304,20 @@ void main() {
     expect(feed.demo, isFalse);
   });
 
-  testWidgets('홈은 최근 변경을 보여 주고 내려간 공지는 링크 없이 제목만 보인다', (tester) async {
-    await mount(tester, '/home', 1200, browser: FakeBrowser(), mode: 'api');
+  testWidgets('홈은 바뀐 공지만 보이고 공개 목록에서 빠진 공지는 띄우지 않는다', (tester) async {
+    final browser = FakeBrowser();
+    await mount(tester, '/home', 1200, browser: browser, mode: 'api');
     await tester.pumpAndSettle();
     expect(find.text('달라진 소식'), findsOneWidget);
     expect(find.text('내용 변경'), findsOneWidget);
     expect(find.text('비용: 5,000원'), findsOneWidget);
-    expect(find.text('공개 목록에서 제외'), findsOneWidget);
-    expect(find.text('내려간 합성 공지'), findsOneWidget);
+    expect(find.text('공개 목록에서 제외'), findsNothing);
+    expect(find.text('내려간 합성 공지'), findsNothing);
+    // 빠진 공지가 많아도 바뀐 공지를 찾을 수 있게 넉넉히 받아 거른다.
+    expect(
+      browser.requests.map((r) => r.url),
+      contains(contains('/citizen/notices/changes?limit=100')),
+    );
   });
 
   test('api 모드 동네 선택지는 장소 API가 주는 안성시 15개 읍면동이다', () {
@@ -383,6 +391,7 @@ void main() {
     final browser = FakeBrowser();
     final repo = CitizenNoticeRepository(browser, baseUrl: '/api/v1');
     await repo.loadFeed();
+    await repo.attachPlaces();
     final placeCalls = browser.requests
         .where((r) => r.url.contains('/places'))
         .length;
@@ -404,8 +413,9 @@ void main() {
       directBrowser.requests.where((r) => r.url.contains('/places')),
       isEmpty,
     );
-    // 목록이 반영된 뒤 다시 열면 목록과 같은 지역이다.
+    // 목록(과 장소)이 반영된 뒤 다시 열면 목록과 같은 지역이다.
     await directRepo.loadFeed();
+    await directRepo.attachPlaces();
     expect(
       (await directRepo.detail(id, snapshot: snapshot))!.districtLabel,
       '공도읍',
@@ -433,10 +443,12 @@ void main() {
     var failDetail = false;
     final fallback = FakeBrowser();
     final browser = FakeBrowser()
-      ..responder = (url, method, body) async =>
-          failDetail && url.contains('/citizen/notices/2')
-          ? const HttpResult(500, '{}')
-          : fallback.request(url, method: method, body: body);
+      ..responder = (url, method, body) async {
+        // 일시적인 네트워크 오류(재시도 가능)는 보던 본문을 유지한다.
+        if (failDetail && url.contains('/citizen/notices/2'))
+          throw StateError('offline');
+        return fallback.request(url, method: method, body: body);
+      };
     final state = await mount(
       tester,
       '/detail?id=20000000-0000-4000-8000-000000000004&snapshot_id=30000000-0000-4000-8000-000000000001',
@@ -454,6 +466,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('합성 시민 공지 😀'), findsWidgets);
     expect(find.byType(ApiErrorPanel), findsNothing);
+  });
+
+  testWidgets('목록이 갱신된 뒤 공지가 빠졌으면 옛 본문 대신 찾을 수 없음을 보인다', (tester) async {
+    var gone = false;
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async =>
+          gone && url.contains('/citizen/notices/2')
+          ? HttpResult(
+              404,
+              jsonEncode({
+                'error': {
+                  'code': 'NOTICE_NOT_FOUND',
+                  'message': '없음',
+                  'retryable': false,
+                },
+              }),
+            )
+          : fallback.request(url, method: method, body: body);
+    final state = await mount(
+      tester,
+      '/detail?id=20000000-0000-4000-8000-000000000004&snapshot_id=30000000-0000-4000-8000-000000000001',
+      1200,
+      browser: browser,
+      mode: 'api',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('합성 시민 공지 😀'), findsWidgets);
+    gone = true;
+    await state.reload();
+    await tester.pumpAndSettle();
+    expect(find.text('소식을 찾을 수 없어요.'), findsOneWidget);
+    expect(find.text('합성 시민 공지 😀'), findsNothing);
+  });
+
+  test('오류 본문 형식이 틀려도 오류로 알린다', () {
+    final failure = ApiFailure.fromResponse(500, {
+      'error': ['배열'],
+      'request_id': 3,
+    });
+    expect(failure.code, 'HTTP_ERROR');
+    expect(failure.retryable, isFalse);
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {

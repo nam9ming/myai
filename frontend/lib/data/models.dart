@@ -567,14 +567,17 @@ class ApiFailure implements Exception {
     this.fieldErrors = const {},
   });
   factory ApiFailure.fromResponse(int status, Map<String, dynamic> j) {
-    final e = j['error'] as Map? ?? {};
+    // 오류 본문의 형식이 틀려도 오류 자체는 알린다(타입 예외로 바꾸지 않는다).
+    final e = j['error'] is Map ? j['error'] as Map : const {};
     return ApiFailure(
-      e['code'] as String? ?? 'HTTP_ERROR',
-      e['message'] as String? ?? '요청을 처리하지 못했어요.',
+      e['code'] is String ? e['code'] as String : 'HTTP_ERROR',
+      e['message'] is String ? e['message'] as String : '요청을 처리하지 못했어요.',
       status: status,
       retryable: e['retryable'] == true,
-      requestId: j['request_id'],
-      currentSnapshotId: j['current_snapshot_id'],
+      requestId: j['request_id'] is String ? j['request_id'] as String : null,
+      currentSnapshotId: j['current_snapshot_id'] is String
+          ? j['current_snapshot_id'] as String
+          : null,
       fieldErrors: e['field_errors'] is Map
           ? Map<String, dynamic>.from(e['field_errors'])
           : {},

@@ -138,7 +138,7 @@ class AppState extends ChangeNotifier {
       final result = await repository.loadFeed();
       if (generation != _generation) return;
       items = result;
-      // 목록(과 장소 정보)이 바뀌었으니 그 전에 연 상세는 다시 불러 지역 등을 맞춘다.
+      // 목록이 바뀌었으니 그 전에 연 상세는 다시 불러 맞춘다.
       _details.clear();
       feedVersion++;
     } on ApiFailure catch (e) {
@@ -158,15 +158,29 @@ class AppState extends ChangeNotifier {
     if (generation == _generation &&
         error == null &&
         repo is CitizenNoticeRepository) {
+      // 장소(지역·좌표)는 목록을 먼저 보인 뒤 붙인다. 붙으면 상세도 다시 불러 지역을 맞춘다.
+      final placed = repo.attachPlaces().then((withPlaces) {
+        if (generation != _generation || withPlaces == null) return;
+        items = withPlaces;
+        _details.clear();
+        feedVersion++;
+        notifyListeners();
+      });
       try {
-        final found = await repo.changes();
+        // 홈 '달라진 소식'은 내용이 바뀌었거나 다시 공개된 공지만 보인다. 공개 목록에서 빠진 공지는
+        // 열 수 없고(잘못 넣어 지운 자료 등) 시민이 할 일이 없어 홈에 띄우지 않는다(API에는 그대로 있다).
+        final found = await repo.changes(limit: 100);
         if (generation == _generation) {
-          changes = found;
+          changes = found
+              .where((c) => c['kind'] != 'withdrawn')
+              .take(6)
+              .toList();
           notifyListeners();
         }
       } on ApiFailure {
         changes = const [];
       }
+      await placed;
     }
   }
 

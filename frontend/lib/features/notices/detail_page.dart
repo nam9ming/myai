@@ -199,11 +199,20 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         FutureBuilder<Notice?>(
           future: pending,
           builder: (context, result) {
+            // 같은 공개본을 다시 부르는 동안이나 일시 실패(재시도 가능)일 때만 보던 본문을 유지한다.
+            // 공개본이 바뀌었거나 공지가 없거나 공개본이 폐기된 경우는 옛 본문을 보이지 않는다.
+            final waiting = result.connectionState != ConnectionState.done;
+            final transient =
+                result.hasError &&
+                result.error is ApiFailure &&
+                (result.error as ApiFailure).retryable;
             final keep =
                 shown != null &&
-                (result.connectionState != ConnectionState.done ||
-                    result.hasError);
+                shown!.snapshotId ==
+                    (widget.snapshot ?? app.repository.snapshot) &&
+                (waiting || transient);
             if (keep) return _content(context, shown!);
+            if (!waiting) shown = null;
             if (result.connectionState != ConnectionState.done)
               return const Padding(
                 padding: EdgeInsets.all(60),
