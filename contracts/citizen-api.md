@@ -81,11 +81,12 @@ V6는 `publication_audits(channel_key,head_version,audit_id)`의 일반 색인�
   - `districts`는 적용 지역(`regions`, known) 원문에 나온 안성시 15개 읍면동 이름과 장소 좌표의 행정동 이름의 합집합이다. '제외'가 들어간 지역 문구는 쓰지 않는다.
   - `scope`: 적용 지역이 안성시 전역임을 분명히 적었고 특정 읍면동이 없으면 `citywide`, 읍면동을 하나라도 알면 `places`, 둘 다 모르면 `unknown`. 동네를 고를 때는 `citywide`와 그 읍면동이 든 공지만 보이고, `unknown`은 시 전체 조회에서만 보인다. 진행 장소의 읍면동은 적용 범위를 줄이지 않는다.
   - `geocoding`은 현재 좌표 표를 만든 가져오기(`import_id/provider/imported_at`)이며 아직 없으면 null이다. 좌표는 공개본 bytes가 아니므로 같은 공개본이라도 가져오기 뒤에 바뀔 수 있다.
-- `GET /api/v1/citizen/notices/changes?limit=1~100`(기본 20): 현행 head까지 같은 자료 종류의 시민 공개본을 최근 20개까지 인접 공개본끼리 비교한다. data는 `created_at/data_kind/mode/timezone/window/changes`이고 `window`는 `from_version/to_version/publications`다.
+- `GET /api/v1/citizen/notices/changes?limit=1~100&kinds=…`(limit 기본 20): 현행 head까지 같은 자료 종류의 시민 공개본을 최근 20개까지 인접 공개본끼리 비교한다. data는 `created_at/data_kind/mode/timezone/window/changes`이고 `window`는 `from_version/to_version/publications`다.
   - `changes[]`는 `kind/event_id/title/snapshot_id/published_at/head_version/in_current_snapshot/fields`이며 최신 head부터, 같은 버전은 `event_id` 순이다.
   - `changed`: 두 공개본의 revision이 다르고 title·categories·12사실의 값(FieldValue는 `value`) 중 바뀐 것이 있을 때. `fields[]`는 `field/before/after`이며 신청 기간 → 진행 일정 → 장소 → 비용 → 나머지 계약 순서다.
   - `withdrawn`: 직전 공개본에 있던 공지가 빠짐. 제목만 주고 이전 내용(`fields`)은 비운다. `restored`: 조회 범위 안에서 있었다가 빠진 뒤 다시 들어옴. 처음 공개(`first_observed`)는 넣지 않는다.
   - `in_current_snapshot=false`면 현행 공개본에 없으므로 상세를 열 수 없고, 그 공지는 `changed`여도 `fields`가 빈 배열(제목만)이다.
+  - `kinds`(선택): `changed,withdrawn,restored` 중 쉼표로 나눈 부분집합이다. 종류를 먼저 거른 뒤 `limit`을 적용하므로 철회가 많아도 고른 종류가 밀려나지 않는다. 생략하면 모든 종류다. 빈 값·중복·모르는 종류·두 번 지정은 422다.
 
 ## 오류·일관성
 
