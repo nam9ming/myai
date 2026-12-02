@@ -85,9 +85,10 @@ void main() {
     // 목록과 같은 공개본의 장소, 최근 변경만 더 받는다. POST(matches)는 보내지 않는다.
     expect(browser.requests.map((r) => r.method).toSet(), {'GET'});
     expect(browser.requests.first.url, '/api/v1/citizen/notices');
+    // 장소는 목록과 동시에 현재 공개본으로 받는다(응답 snapshot_id로 같은 공개본인지 확인).
     expect(
       browser.requests.map((r) => r.url),
-      contains(startsWith('/api/v1/citizen/notices/places?snapshot_id=')),
+      contains('/api/v1/citizen/notices/places'),
     );
     expect(find.byType(NoticeCard), findsOneWidget);
     expect(find.text('합성 시민 공지 😀'), findsOneWidget);
