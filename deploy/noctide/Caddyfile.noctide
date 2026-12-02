@@ -67,5 +67,9 @@ noctide.dev {
 				status 503
 			}
 		}
+		# 그 밖의 오류는 상태를 그대로 돌려준다(빈 200으로 끝나지 않게).
+		handle {
+			respond "{err.status_code} {err.status_text}" {err.status_code}
+		}
 	}
 }

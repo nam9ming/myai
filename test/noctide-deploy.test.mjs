@@ -281,7 +281,7 @@ test("Caddy는 백엔드·웹을 처리하지 못할 때만 업데이트 중(표
   assert.match(errors, /@api \{\s*path \/api\/\*\s*expression `\{err\.status_code\} >= 502 && \{err\.status_code\} <= 504`\s*\}/);
   assert.match(errors, /@web \{\s*not path \/api\/\*\s*expression `\{err\.status_code\} == 404 \|\| \{err\.status_code\} >= 500`\s*\}/);
   assert.match(errors, /handle @web \{/);
-  assert.doesNotMatch(errors, /\n\t\thandle \{/);
+  assert.match(errors, /\n\t\thandle \{\s*respond "\{err\.status_code\} \{err\.status_text\}" \{err\.status_code\}\s*\}/);
   // 오류 안내가 백엔드로 새 경로를 열지 않는다.
   assert.equal((caddy.match(/reverse_proxy/g) || []).length, 1);
   for (const body of errors.match(/`\{"[^`]*`/g)) JSON.parse(body.slice(1, -1));
