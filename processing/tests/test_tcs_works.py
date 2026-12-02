@@ -254,3 +254,19 @@ class ReviewTextTest(unittest.TestCase):
         self.assertIsNone(tcs.review_text({"constName": "합성 공사", "constFromDate": 20270701}))
         self.assertIsNone(tcs.review_text({"constName": "합성\t공사"}))
         self.assertIsNone(tcs.review_text({"constName": "합성 공사", "constRoad": "안성\x07"}))
+
+    def test_inputs_keep_rows_that_cannot_be_built_with_line_and_reason(self):
+        rows = [
+            {"match": {}, "record": {"line": 591, "fields": {"seq": "1310-2024-000240", "constName": "합성 공사"}}},
+            {"match": {}, "record": {"line": 600, "fields": {"seq": "1310-2024-000241", "constName": "합성\t공사"}}},
+            {"match": {}, "record": {"line": 601, "fields": {"seq": "1310-2024-000242", "constName": None}}},
+            {"match": {}, "record": {"line": 602, "fields": {"seq": "1310-2024-000243", "constName": "합성", "constToDate": 1}}},
+        ]
+        built, review = tcs.review_inputs(rows)
+        self.assertEqual([(b["line"], b["title"]) for b in built], [(591, "합성 공사")])
+        self.assertEqual(review, [
+            {"line": 600, "seq": "1310-2024-000241", "reason": "control_character"},
+            {"line": 601, "seq": "1310-2024-000242", "reason": "no_work_name"},
+            {"line": 602, "seq": "1310-2024-000243", "reason": "not_text"},
+        ])
+

@@ -182,6 +182,27 @@ _REVIEW_LINES = (("constRoad", "공사 위치", None), ("constFromDate", "공사
                  ("poliName", "관할 경찰서", None), ("seq", "공사 일련번호", None))
 
 
+def _review_parts(fields: dict) -> tuple[str, str] | str:
+    """제목·본문, 또는 자동으로 만들 수 없는 사유(no_work_name·not_text·control_character)."""
+    values = {}
+    for name in ("constName", *(key for key, _, _ in _REVIEW_LINES)):
+        value = fields.get(name)
+        if value is not None and not isinstance(value, str):
+            return "not_text"
+        value = (value or "").strip()
+        if _REVIEW_CONTROL.search(value):
+            return "control_character"
+        values[name] = value
+    if not values["constName"]:
+        return "no_work_name"
+    lines = [f"공사명: {values['constName']}"]
+    for key, label, shape in _REVIEW_LINES:
+        if values[key]:
+            lines.append(f"{label}: {shape(values[key]) if shape else values[key]}")
+    lines.append("출처: UTIC 교통정보센터 공사정보")
+    return values["constName"], "\n".join(lines)
+
+
 def review_text(fields: dict) -> tuple[str, str] | None:
     """선택 행 하나를 D03 검토 입력의 제목·본문으로 만든다. 자동으로 만들 수 없으면 None(사람이 원문으로 검토).
 
@@ -190,23 +211,26 @@ def review_text(fields: dict) -> tuple[str, str] | None:
     그대로 둔다. 빈 칸은 줄을 쓰지 않는다(값을 지어내지 않는다). 값이 문자열이 아니거나 제어 문자가 있으면 None이다.
     열 이름·원시 숫자를 그대로 넘기면 AI 정리가 일련번호를 제목으로, 숫자 나열을 일정으로 옮긴다(2026-12-02 확인).
     """
-    values = {}
-    for name in ("constName", *(key for key, _, _ in _REVIEW_LINES)):
-        value = fields.get(name)
-        if value is not None and not isinstance(value, str):
-            return None
-        value = (value or "").strip()
-        if _REVIEW_CONTROL.search(value):
-            return None
-        values[name] = value
-    if not values["constName"]:
-        return None
-    lines = [f"공사명: {values['constName']}"]
-    for key, label, shape in _REVIEW_LINES:
-        if values[key]:
-            lines.append(f"{label}: {shape(values[key]) if shape else values[key]}")
-    lines.append("출처: UTIC 교통정보센터 공사정보")
-    return values["constName"], "\n".join(lines)
+    parts = _review_parts(fields)
+    return parts if isinstance(parts, tuple) else None
+
+
+def review_inputs(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """안성 선택 행(anseong.json의 rows)을 D03 검토 입력으로 만들 수 있는 행과 사람 검토로 보낼 행으로 나눈다.
+
+    만든 행은 {line, seq, title, cleaned_text}, 만들 수 없는 행은 {line, seq, reason}이다. 만들 수 없는 행을
+    조용히 빼거나 D03 묶음 전체가 거부되지 않도록 CSV 줄 번호와 사유를 따로 돌려준다. 선택 결과 형식은 바꾸지 않는다.
+    """
+    built, review = [], []
+    for row in rows:
+        record = row["record"]
+        seq = record["fields"].get("seq")
+        parts = _review_parts(record["fields"])
+        if isinstance(parts, tuple):
+            built.append({"line": record["line"], "seq": seq, "title": parts[0], "cleaned_text": parts[1]})
+        else:
+            review.append({"line": record["line"], "seq": seq, "reason": parts})
+    return built, review
 
 
 def _selection(raw: bytes) -> tuple[bytes, dict]:
