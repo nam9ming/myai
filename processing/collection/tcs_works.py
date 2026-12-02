@@ -174,38 +174,39 @@ def _clock(value: str | None) -> str | None:
     return f"{text[:2]}:{text[2:]}" if re.fullmatch(r"[0-9]{4}", text) else (text or None)
 
 
-def review_text(fields: dict) -> tuple[str, str]:
-    """선택 행 하나를 D03 검토 입력의 제목·본문으로 만든다.
+# D03 제목·본문이 받지 않는 제어 문자(탭·줄바꿈 포함). 이런 값이 든 행은 자동으로 만들지 않고 사람 검토로 보낸다.
+_REVIEW_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_REVIEW_LINES = (("constRoad", "공사 위치", None), ("constFromDate", "공사 시작일", _date),
+                 ("constToDate", "공사 종료일", _date), ("constFromTime", "작업 시작 시각", _clock),
+                 ("constToTime", "작업 종료 시각", _clock), ("trafficControl", "교통 통제", None),
+                 ("poliName", "관할 경찰서", None), ("seq", "공사 일련번호", None))
 
-    제목은 공사명(없으면 공사 위치, 그것도 없으면 일련번호)이다. 본문은 한글 항목명과 원문 값이며,
-    날짜 8자리·시각 4자리는 모양만 'YYYY-MM-DD'·'HH:MM'으로 바꾼다. 열 이름·원시 숫자를 그대로 넘기면
-    AI 정리가 일련번호를 제목으로, 숫자 나열을 일정으로 옮긴다(2026-12-02 실제 공개본에서 확인).
+
+def review_text(fields: dict) -> tuple[str, str] | None:
+    """선택 행 하나를 D03 검토 입력의 제목·본문으로 만든다. 자동으로 만들 수 없으면 None(사람이 원문으로 검토).
+
+    제목은 공사명(constName) 원문이다. 공사명이 없으면 위치·일련번호로 대신하지 않는다(일련번호 제목이 다시 생긴다).
+    본문은 한글 항목명과 원문 값이며, 날짜 8자리·시각 4자리만 모양을 'YYYY-MM-DD'·'HH:MM'으로 바꾸고 다른 모양은
+    그대로 둔다. 빈 칸은 줄을 쓰지 않는다(값을 지어내지 않는다). 값이 문자열이 아니거나 제어 문자가 있으면 None이다.
+    열 이름·원시 숫자를 그대로 넘기면 AI 정리가 일련번호를 제목으로, 숫자 나열을 일정으로 옮긴다(2026-12-02 확인).
     """
-    def text(name):
+    values = {}
+    for name in ("constName", *(key for key, _, _ in _REVIEW_LINES)):
         value = fields.get(name)
-        return value.strip() if isinstance(value, str) and value.strip() else None
-
-    title = text("constName") or text("constRoad") or text("seq") or "UTIC 공사정보"
-    lines = []
-    if text("constName"):
-        lines.append(f"공사명: {text('constName')}")
-    if text("constRoad"):
-        lines.append(f"공사 위치: {text('constRoad')}")
-    start, end = _date(fields.get("constFromDate")), _date(fields.get("constToDate"))
-    if start or end:
-        lines.append(f"공사 기간: {start or '시작일 없음'} ~ {end or '종료일 없음'}")
-    begin, finish = _clock(fields.get("constFromTime")), _clock(fields.get("constToTime"))
-    if begin or finish:
-        lines.append(f"작업 시간: {begin or '시작 시각 없음'} ~ {finish or '종료 시각 없음'}")
-    if text("trafficControl"):
-        lines.append(f"교통 통제: {text('trafficControl')}")
-    if text("poliName"):
-        police = text("poliName")
-        lines.append(f"관할 경찰서: {police if police.endswith('경찰서') else police + '경찰서'}")
-    if text("seq"):
-        lines.append(f"공사 일련번호: {text('seq')}")
+        if value is not None and not isinstance(value, str):
+            return None
+        value = (value or "").strip()
+        if _REVIEW_CONTROL.search(value):
+            return None
+        values[name] = value
+    if not values["constName"]:
+        return None
+    lines = [f"공사명: {values['constName']}"]
+    for key, label, shape in _REVIEW_LINES:
+        if values[key]:
+            lines.append(f"{label}: {shape(values[key]) if shape else values[key]}")
     lines.append("출처: UTIC 교통정보센터 공사정보")
-    return title, "\n".join(lines)
+    return values["constName"], "\n".join(lines)
 
 
 def _selection(raw: bytes) -> tuple[bytes, dict]:
