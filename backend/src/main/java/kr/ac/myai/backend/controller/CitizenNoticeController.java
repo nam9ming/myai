@@ -30,14 +30,15 @@ public class CitizenNoticeController {
 
     @GetMapping("/changes")
     public JsonNode changes(@RequestParam MultiValueMap<String, String> parameters) {
-        if (parameters.keySet().stream().anyMatch(key -> !key.equals("snapshot_id") && !key.equals("limit")))
+        if (parameters.keySet().stream().anyMatch(key -> !key.equals("snapshot_id") && !key.equals("limit") && !key.equals("kinds")))
             throw ApiException.invalid("query", "지원하는 조회 조건을 확인해 주세요.");
         var rest = new org.springframework.util.LinkedMultiValueMap<>(parameters);
         Long limit = number(rest, "limit");
         rest.remove("limit");
+        var kinds = kinds(rest.remove("kinds"));
         int max = CitizenNoticeService.MAX_CHANGES;
         int value = limit == null ? 20 : (int) Math.max(0, Math.min(limit, max + 1L));
-        return notices.changes(snapshot(rest, false), value);
+        return notices.changes(snapshot(rest, false), value, kinds);
     }
 
     @GetMapping("/{eventId}")
@@ -60,6 +61,19 @@ public class CitizenNoticeController {
         if (values == null && !required) return null;
         if (values == null || values.size() != 1) throw ApiException.invalid("snapshot_id", "목록과 같은 공개본 ID를 하나 지정해 주세요.");
         return uuid(values.getFirst(), "snapshot_id");
+    }
+
+    /** kinds=changed,restored처럼 쉼표로 나눈 변경 종류. 없으면 모든 종류다. 빈 값·중복·모르는 종류는 거부한다. */
+    private java.util.Set<String> kinds(java.util.List<String> values) {
+        if (values == null) return CitizenNoticeService.CHANGE_KINDS;
+        if (values.size() != 1 || values.getFirst() == null || values.getFirst().isEmpty())
+            throw ApiException.invalid("kinds", "변경 종류를 쉼표로 나눠 한 번만 지정해 주세요.");
+        var result = new java.util.LinkedHashSet<String>();
+        for (var kind : values.getFirst().split(",", -1)) {
+            if (!CitizenNoticeService.CHANGE_KINDS.contains(kind) || !result.add(kind))
+                throw ApiException.invalid("kinds", "changed·withdrawn·restored 중에서 중복 없이 지정해 주세요.");
+        }
+        return java.util.Set.copyOf(result);
     }
 
     private Long number(MultiValueMap<String, String> parameters, String field) {

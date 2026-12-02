@@ -267,6 +267,10 @@ class CitizenNoticeServiceTest {
             }
         }
         assertThat(service.changes(null, 1).path("data").path("changes")).hasSize(1);
+        // 종류를 고르면 그 종류만 돌려준다.
+        var picked = service.changes(null, 20, java.util.Set.of("changed", "restored")).path("data").path("changes");
+        assertThat(picked).hasSize(2);
+        for (var change : picked) assertThat(change.path("kind").asText()).isIn("changed", "restored");
         // limit만 바꿔도 지난 공개본을 다시 읽지 않는다(공개본·head 버전별로 한 번만 계산).
         verify(repository, times(1)).citizenPublished(first);
         verify(repository, times(1)).citizenPublished(second);
@@ -280,6 +284,39 @@ class CitizenNoticeServiceTest {
                 audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish"))));
         assertThatThrownBy(() -> service.changes(null, 20)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
         assertThatThrownBy(() -> service.changes(null, CitizenNoticeService.MAX_CHANGES + 1)).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
+    }
+
+    @Test
+    void manyWithdrawalsDoNotHideOlderChangesWhenKindsAreChosen() throws Exception {
+        String first = "30000000-0000-4000-8000-000000000061", second = "30000000-0000-4000-8000-000000000062";
+        var changed = payload.deepCopy();
+        revision(changed).put("revision_id", CHANGED_REVISION).put("title", "바뀐 제목");
+        var others = new ArrayList<ObjectNode>();
+        for (int i = 0; i < CitizenNoticeService.MAX_CHANGES + 1; i++) {
+            others.add(otherNotice(payload, String.format("31000000-0000-4000-8000-%012d", i),
+                    String.format("32000000-0000-4000-8000-%012d", i), "빠질 공지 " + i));
+        }
+        var withOthers = new ArrayList<ObjectNode>(others);
+        withOthers.add(0, payload);
+        records.put(first, published(first, "synthetic", withOthers.toArray(ObjectNode[]::new)));
+        withOthers.set(0, changed);
+        records.put(second, published(second, "synthetic", withOthers.toArray(ObjectNode[]::new)));
+        records.put(CURRENT, published(CURRENT, "synthetic", changed));
+        when(repository.citizenAudits(CURRENT, CitizenNoticeService.CHANGES_WINDOW)).thenReturn(new PublicSnapshotRepository.CitizenAudits(2, List.of(
+                audit(first, null, 1, "publish"), audit(second, null, 2, "publish"), audit(CURRENT, null, 3, "publish"))));
+        // 모든 종류: 최신 공개본의 철회 101건이 한도를 채워 이전의 변경이 밀려난다.
+        var all = service.changes(null, CitizenNoticeService.MAX_CHANGES).path("data").path("changes");
+        assertThat(all).hasSize(CitizenNoticeService.MAX_CHANGES);
+        for (var change : all) assertThat(change.path("kind").asText()).isEqualTo("withdrawn");
+        // kinds를 생략한 응답은 모든 종류를 고른 것과 같다(기존 응답 그대로).
+        assertThat(service.changes(null, 37, CitizenNoticeService.CHANGE_KINDS).path("data").path("changes"))
+                .isEqualTo(service.changes(null, 37).path("data").path("changes"));
+        // 종류를 먼저 거르면 이전 공개본의 변경도 보인다.
+        var changes = service.changes(null, 6, java.util.Set.of("changed", "restored")).path("data").path("changes");
+        assertThat(changes).hasSize(1);
+        assertThat(changes.get(0).path("kind").asText()).isEqualTo("changed");
+        assertThat(changes.get(0).path("title").asText()).isEqualTo("바뀐 제목");
+        assertThatThrownBy(() -> service.changes(null, 6, java.util.Set.of())).isInstanceOf(kr.ac.myai.backend.exception.ApiException.class);
     }
 
     @Test

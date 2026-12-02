@@ -48,6 +48,8 @@ public class CitizenNoticeService {
     private static final long CHANGES_BYTES = 192L * 1024 * 1024;
     public static final int CHANGES_WINDOW = 20;
     public static final int MAX_CHANGES = 100;
+    // 변경 피드의 종류. 순서는 응답 정렬과 무관하다(정렬은 head 버전·event_id).
+    public static final Set<String> CHANGE_KINDS = Set.of("changed", "withdrawn", "restored");
     // 안성시 읍면동(행정동). 설정 화면의 동네 선택지와 같다.
     // 안성시 행정동(H) 코드. 카카오 행정구역 조회 결과(2026-12-02)와 같다. 좌표 반입 때 이름과 코드를 짝으로 검사한다.
     public static final Map<String, String> DISTRICT_CODES = Map.ofEntries(
@@ -165,7 +167,13 @@ public class CitizenNoticeService {
 
     /** 최근 공개본끼리 비교한 공지 변경(바뀜·공개 목록에서 제외·다시 공개). 처음 공개는 넣지 않는다. */
     public JsonNode changes(UUID snapshotId, int limit) {
+        return changes(snapshotId, limit, CHANGE_KINDS);
+    }
+
+    /** 고른 종류의 변경만 최신 공개본부터 limit건. 종류를 먼저 거른 뒤 한도를 적용한다. */
+    public JsonNode changes(UUID snapshotId, int limit, Set<String> kinds) {
         if (limit < 1 || limit > MAX_CHANGES) throw ApiException.invalid("limit", "변경 개수는1~100을 사용해 주세요.");
+        if (kinds.isEmpty() || !CHANGE_KINDS.containsAll(kinds)) throw ApiException.invalid("kinds", "변경 종류를 확인해 주세요.");
         JsonNode selected = select(snapshotId, new Reads(HISTORY_BYTES));
         String selectedId = selected.path("snapshot_id").textValue();
         // 롤백으로 같은 공개본이 다시 head가 되면 버전이 바뀌므로 head 버전까지 키에 넣는다.
@@ -186,11 +194,14 @@ public class CitizenNoticeService {
                 }
             }
         }
-        // 요청한 항목만 복사한다.
+        // 고른 종류의 목록(종류마다 최신 100건)을 합쳐 최신 공개본·event_id 순으로 limit건만 복사한다.
         var data = shared.select(full, "created_at data_kind mode timezone window");
-        var all = full.path("changes");
+        var picked = new ArrayList<JsonNode>();
+        for (var kind : CHANGE_KINDS) if (kinds.contains(kind)) full.path("by_kind").path(kind).forEach(picked::add);
+        picked.sort(Comparator.comparingLong((JsonNode n) -> n.path("head_version").longValue()).reversed()
+                .thenComparing(n -> n.path("event_id").asText()));
         var changes = data.putArray("changes");
-        for (int i = 0; i < Math.min(limit, all.size()); i++) changes.add(all.get(i).deepCopy());
+        picked.stream().limit(limit).forEach(change -> changes.add(change.deepCopy()));
         return envelope(selected, data);
     }
 
@@ -251,9 +262,14 @@ public class CitizenNoticeService {
         var data = shared.select(selected, "created_at data_kind mode timezone");
         data.putObject("window").put("from_version", audits.getFirst().version()).put("to_version", audits.getLast().version())
                 .put("publications", audits.size());
-        var changes = data.putArray("changes");
-        // 요청 한도(최대 100)보다 많이 둘 필요가 없어 캐시에는 100건까지만 담는다.
-        entries.stream().limit(MAX_CHANGES).forEach(entry -> changes.add(entry.node()));
+        // 요청 한도(최대 100)보다 많이 둘 필요가 없어 캐시에는 종류마다 최신 100건까지만 담는다.
+        // 종류별로 따로 자르므로 철회가 많아도 바뀐·다시 공개된 공지가 밀려나지 않는다.
+        var byKind = data.putObject("by_kind");
+        for (var kind : CHANGE_KINDS) {
+            var list = byKind.putArray(kind);
+            entries.stream().filter(entry -> entry.node().path("kind").asText().equals(kind)).limit(MAX_CHANGES)
+                    .forEach(entry -> list.add(entry.node()));
+        }
         return data;
     }
 

@@ -84,8 +84,11 @@ class CitizenNoticeApiTest {
         mvc.perform(get(BASE + "/places?snapshot_id=" + ID)).andExpect(status().isOk());
         mvc.perform(get(BASE + "/changes?limit=5")).andExpect(status().isOk()).andExpect(jsonPath("$.data.changes").isEmpty())
                 .andExpect(jsonPath("$.data.window.publications").value(1));
+        mvc.perform(get(BASE + "/changes?kinds=changed,restored&limit=6")).andExpect(status().isOk());
         for (String bad : new String[] {"/changes?limit=0", "/changes?limit=abc", "/changes?limit=1&limit=2", "/changes?limit=101",
-                "/changes?q=x", "/places?category=education", "/places?snapshot_id=" + ID.toUpperCase()}) {
+                "/changes?q=x", "/places?category=education", "/places?snapshot_id=" + ID.toUpperCase(),
+                "/changes?kinds=", "/changes?kinds=moved", "/changes?kinds=changed,changed", "/changes?kinds=changed,",
+                "/changes?kinds=changed&kinds=restored", "/changes?kinds=Changed"}) {
             mvc.perform(get(BASE + bad)).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
         }
         mvc.perform(get(BASE + "/changes?snapshot_id=" + OTHER)).andExpect(status().isNotFound());
