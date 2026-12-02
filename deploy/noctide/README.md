@@ -67,7 +67,7 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
    - 자체 서명 원본 인증서(`certs/origin.*`, noctide.dev와 `*.noctide.dev`)를 만든다.
    - `authorize-key.sh`로 배포 키를 강제 명령으로 등록한다. 같은 공개키가 다른 옵션으로 이미 있으면 덮어쓰지 않고 중단한다.
    - `shared/Caddyfile.noctide`와 시스템 서비스 plist 두 개(`shared/launchd/`)를 만든다.
-   - `bin/`에 `receive.sh`·`run-backend.sh`·`apply-caddy.sh`를, `shared/`에 배포 중 화면 `maintenance.html`을 둔다.
+   - `bin/`에 `receive.sh`·`run-backend.sh`를, `shared/`에 배포 중 화면 `maintenance.html`을 둔다.
 2. 같은 계정에서 `sudo deploy/noctide/install-daemons.sh`를 실행한다. 배포 폴더를 바꿨으면 그 경로를 인자로 준다.
    - plist의 `UserName`이 sudo를 실행한 계정인지 확인한 뒤 `/Library/LaunchDaemons`에 설치하고 띄운다.
    - 예전 로그인용 백엔드 서비스(`gui/<uid>/dev.noctide.myai-backend`)가 있으면 내린다.
@@ -78,15 +78,23 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 
 ### Caddy 블록 적용·갱신
 
-`Caddyfile.noctide`를 바꾼 뒤에는 맥미니에서 `shared/Caddyfile.noctide`를 새로 만들고(`setup.sh` 또는 같은 `sed` 한 줄) 아래를 실행한다. `/etc/caddy/Caddyfile`의 `noctide.dev {` … 맨 앞 칸 `}` 블록만 바꾸고 다른 사이트 블록은 그대로 둔다. 새 설정 검증에 실패하면 파일을 바꾸지 않고, 적용(reload)에 실패하면 백업(`Caddyfile.bak-<시각>`)으로 되돌린다. 내용이 같으면 아무것도 하지 않는다.
+root는 배포 계정의 스크립트를 실행하지 않는다. 배포 계정(sudo 없이)이 후보 파일을 만들고, 사람이 diff를 확인한 뒤 sudo로 복사·검증·적용한다.
+
+1. 배포 계정에서 `shared/Caddyfile.noctide`를 새로 만들고(`setup.sh`의 `sed` 한 줄), `/etc/caddy/Caddyfile`의 `noctide.dev {` … 맨 앞 칸 `}` 블록만 바꾼 후보를 `shared/Caddyfile.candidate`로 만든다.
+2. 후보가 `caddy adapt`를 통과하고 noctide.dev 블록 밖은 운영 파일과 한 줄도 다르지 않은지 확인한다.
+3. 사람이 확인한 뒤 실행한다.
 
 ```bash
-sudo ~/myai-deploy/bin/apply-caddy.sh
+diff -u /etc/caddy/Caddyfile ~/myai-deploy/shared/Caddyfile.candidate   # 바뀌는 내용 확인
+sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)
+sudo /opt/homebrew/opt/caddy/bin/caddy validate --config ~/myai-deploy/shared/Caddyfile.candidate
+sudo cp ~/myai-deploy/shared/Caddyfile.candidate /etc/caddy/Caddyfile
+sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
 ```
 
-- 바뀌는 내용을 `diff`로 보여 주고 `y`를 받아야 적용한다. 지우는 구간 안에서 다른 사이트 시작이 보이거나(닫는 줄에 주석이 붙은 경우 등), 블록 파일 모양이 틀리면 아무것도 바꾸지 않는다. 파일은 같은 폴더 임시 파일의 rename으로 바꿔 중간에 끊겨도 잘린 설정이 남지 않는다.
-- 신뢰 전제: 스크립트와 블록 파일은 배포 계정 소유다. 배포 계정이 맥미니 관리자(sudo 가능) 계정이라 권한이 새로 늘지는 않지만, root로 도는 Caddy에 들어갈 내용이므로 diff를 보고 적용한다.
-- 배포가 강제 종료(SIGKILL)되면 `.lock`과 `.maintenance`가 남을 수 있다. 진행 중인 배포가 없는지 확인한 뒤 `rm -f ~/myai-deploy/.maintenance; rmdir ~/myai-deploy/.lock`으로 지운다. 표시만 남은 경우는 다음 배포가 시작할 때 지운다. 표시가 남아도 백엔드가 응답하면 서비스에는 영향이 없다.
+reload가 실패하면 방금 만든 백업을 `/etc/caddy/Caddyfile`로 되돌려 다시 reload한다.
+
+- 배포가 강제 종료(SIGKILL)되면 `.lock`과 `.maintenance`가 남을 수 있다(잠금 잔존은 이 기능 전부터의 동작이다). 진행 중인 배포가 없는지 확인한 뒤 `rm -f ~/myai-deploy/.maintenance; rmdir ~/myai-deploy/.lock`으로 지운다. 표시만 남은 경우는 다음 배포가 시작할 때 지운다. 표시가 남아도 백엔드가 응답하면 서비스에는 영향이 없다.
 
 최초 적용(2026-12-02)은 아래처럼 손으로 했다.
 

@@ -35,7 +35,7 @@ function receive(root, file, sha, env = {}) {
 }
 
 test("배포 스크립트는 셸 문법이 맞다", () => {
-  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh", "install-daemons.sh", "apply-caddy.sh"]) {
+  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh", "install-daemons.sh"]) {
     const result = spawnSync("bash", ["-n", `${dir}/${name}`], { encoding: "utf8" });
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
@@ -275,55 +275,6 @@ test("Caddy는 백엔드·웹을 처리하지 못할 때만 업데이트 중(표
   for (const body of errors.match(/`[^`]*`/g)) JSON.parse(body.slice(1, -1));
 });
 
-test("apply-caddy.sh는 noctide.dev 블록만 바꾸고, 검증 실패면 그대로 두고 적용 실패면 백업으로 되돌린다", () => {
-  const work = mkdtempSync(join(tmpdir(), "noctide-"));
-  const root = join(work, "root");
-  mkdirSync(join(root, "shared"), { recursive: true });
-  writeFileSync(join(root, "shared", "Caddyfile.noctide"), "# 머리 주석\n# 둘째 줄\nnoctide.dev {\n\tnew\n}\n");
-  const target = join(work, "Caddyfile");
-  const oldBlock = "noctide.dev {\n\told\n\thandle {\n\t\tx\n\t}\n}\n";
-  const original = `{\n\temail ops@example.test\n}\nmon.noctide.dev {\n\tmon\n}\n\n${oldBlock}\ncomfy.noctide.dev {\n\tcomfy\n}\n`;
-  writeFileSync(target, original);
-  const fake = join(work, "caddy");
-  const run = (failing, args = ["--yes"]) => {
-    writeFileSync(fake, `#!/bin/bash\n[[ $1 == ${failing} ]] && exit 1\nexit 0\n`);
-    chmodSync(fake, 0o755);
-    return spawnSync("bash", [`${dir}/apply-caddy.sh`, ...args], { encoding: "utf8", input: "",
-      env: { ...process.env, DEPLOY_ROOT: root, CADDY_FILE: target, CADDY_BIN: fake } });
-  };
-  let result = run("validate");
-  assert.notEqual(result.status, 0);
-  assert.equal(readFileSync(target, "utf8"), original);
-  result = run("reload");
-  assert.notEqual(result.status, 0);
-  assert.equal(readFileSync(target, "utf8"), original);
-  result = run("none");
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(target, "utf8"), original.replace(oldBlock, "noctide.dev {\n\tnew\n}\n"));
-  assert.ok(readdirSync(work).some((name) => name.startsWith("Caddyfile.bak-")));
-  assert.match(run("none").stdout, /바뀐 내용이 없습니다/);
-  // 블록이 없으면 대상 파일을 건드리지 않고 멈춘다.
-  writeFileSync(target, "mon.noctide.dev {\n}\n");
-  assert.notEqual(run("none").status, 0);
-  assert.equal(readFileSync(target, "utf8"), "mon.noctide.dev {\n}\n");
-  // 닫는 줄에 주석이 붙어 다음 사이트까지 지우게 되는 경우는 멈춘다.
-  const commented = `noctide.dev {\n\told\n} # end\ncomfy.noctide.dev {\n\tcomfy\n}\n`;
-  writeFileSync(target, commented);
-  assert.notEqual(run("none").status, 0);
-  assert.equal(readFileSync(target, "utf8"), commented);
-  // 확인할 터미널이 없고 --yes도 없으면 적용하지 않는다.
-  writeFileSync(target, original);
-  result = run("none", []);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /--yes/);
-  assert.equal(readFileSync(target, "utf8"), original);
-  // 블록 파일이 비었거나 모양이 틀리면 멈춘다.
-  writeFileSync(join(root, "shared", "Caddyfile.noctide"), "# 주석만\n");
-  assert.notEqual(run("none").status, 0);
-  assert.equal(readFileSync(target, "utf8"), original);
-  assert.equal(existsSync(`${target}.apply-lock`), false);
-});
-
 test("업데이트 중 화면은 외부 파일 없이 열리고 사이트가 열리면 스스로 새로 고친다", () => {
   const page = readFileSync(`${dir}/maintenance.html`, "utf8");
   assert.doesNotMatch(page, /<(script|link|img)[^>]+(src|href)=/);
@@ -331,7 +282,6 @@ test("업데이트 중 화면은 외부 파일 없이 열리고 사이트가 열
   assert.match(page, /location\.reload\(\)/);
   assert.match(page, /prefers-reduced-motion:reduce/);
   const setup = readFileSync(`${dir}/setup.sh`, "utf8");
-  assert.match(setup, /install -m 700 [^\n]*"\$HERE\/apply-caddy\.sh" "\$ROOT\/bin\/"/);
   assert.match(setup, /install -m 600 "\$HERE\/maintenance\.html" "\$ROOT\/shared\/maintenance\.html"/);
 });
 
