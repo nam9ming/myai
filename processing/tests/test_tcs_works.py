@@ -205,5 +205,73 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(tcs.main(), 0)
 
 
+class ReviewTextTest(unittest.TestCase):
+    def test_title_is_the_work_name_and_dates_are_readable(self):
+        title, text = tcs.review_text({
+            "seq": "1310-2024-000240", "poliName": "안성", "constFromDate": "20270701", "constToDate": "20270731",
+            "constFromTime": "0900", "constToTime": "1700", "constRoad": "국도 45호선 동향교 (용인방향)",
+            "trafficControl": None, "constName": "국도 77호선 조암교 등 시설물 보수공사중 교량점검시설 설치",
+        })
+        self.assertEqual(title, "국도 77호선 조암교 등 시설물 보수공사중 교량점검시설 설치")
+        self.assertEqual(text.splitlines(), [
+            "공사명: 국도 77호선 조암교 등 시설물 보수공사중 교량점검시설 설치",
+            "공사 위치: 국도 45호선 동향교 (용인방향)",
+            "공사 시작일: 2027-07-01",
+            "공사 종료일: 2027-07-31",
+            "작업 시작 시각: 09:00",
+            "작업 종료 시각: 17:00",
+            "관할 경찰서: 안성",
+            "공사 일련번호: 1310-2024-000240",
+            "출처: UTIC 교통정보센터 공사정보",
+        ])
+        # 원시 열 이름이 본문에 가지 않고, 관할 원문('안성')에 말을 덧붙이지 않는다.
+        self.assertNotIn("constFromDate", text)
+        self.assertNotIn("안성경찰서", text)
+
+    def test_other_shapes_stay_and_empty_cells_are_left_out(self):
+        title, text = tcs.review_text({
+            "seq": "1310-2026-000001", "constName": "합성 공사", "constFromDate": "2026.1.2", "constToDate": None,
+            "constFromTime": "0", "constToTime": "2400", "constRoad": " 안성시 일원 ", "trafficControl": "부분통제",
+        })
+        self.assertEqual(title, "합성 공사")
+        self.assertIn("공사 시작일: 2026.1.2", text)
+        self.assertNotIn("공사 종료일", text)
+        self.assertIn("작업 시작 시각: 0", text)
+        self.assertIn("작업 종료 시각: 24:00", text)
+        self.assertIn("공사 위치: 안성시 일원", text)
+        self.assertIn("교통 통제: 부분통제", text)
+        self.assertNotIn("없음", text)
+
+    def test_rows_that_cannot_be_built_go_to_review(self):
+        # 공사명이 없으면 위치·일련번호로 제목을 대신하지 않는다.
+        self.assertIsNone(tcs.review_text({"seq": "1310-2026-000002", "constRoad": "안성시 일원"}))
+        self.assertIsNone(tcs.review_text({"seq": "1310-2026-000003", "constName": "  "}))
+        # 문자열이 아닌 값·제어 문자(탭 포함)가 있는 행은 묶음 전체를 막지 않고 그 행만 검토로 보낸다.
+        self.assertIsNone(tcs.review_text({"constName": "합성 공사", "constFromDate": 20270701}))
+        self.assertIsNone(tcs.review_text({"constName": "합성\t공사"}))
+        self.assertIsNone(tcs.review_text({"constName": "합성 공사", "constRoad": "안성\x07"}))
+        # 앞뒤에 붙은 탭·줄바꿈도 떼어 내기 전에 걸러 사람 검토로 보낸다.
+        self.assertIsNone(tcs.review_text({"constName": "\t합성 공사"}))
+        # 한글 채움 문자·폭 없는 문자만 있는 공사명은 빈 공사명이고, 그런 다른 칸은 줄을 쓰지 않는다.
+        self.assertIsNone(tcs.review_text({"constName": "\u3164"}))
+        self.assertIsNone(tcs.review_text({"constName": "\u200b \u3164"}))
+        self.assertNotIn("공사 위치", tcs.review_text({"constName": "합성 공사", "constRoad": "\u3164"})[1])
+        self.assertIsNone(tcs.review_text({"constName": "합성 공사", "seq": "1310-2026-000004\n"}))
+
+    def test_inputs_keep_rows_that_cannot_be_built_with_line_and_reason(self):
+        rows = [
+            {"match": {}, "record": {"line": 591, "fields": {"seq": "1310-2024-000240", "constName": "합성 공사"}}},
+            {"match": {}, "record": {"line": 600, "fields": {"seq": "1310-2024-000241", "constName": "합성\t공사"}}},
+            {"match": {}, "record": {"line": 601, "fields": {"seq": "1310-2024-000242", "constName": None}}},
+            {"match": {}, "record": {"line": 602, "fields": {"seq": "1310-2024-000243", "constName": "합성", "constToDate": 1}}},
+        ]
+        built, review = tcs.review_inputs(rows)
+        self.assertEqual([(b["line"], b["title"]) for b in built], [(591, "합성 공사")])
+        self.assertEqual(review, [
+            {"line": 600, "seq": "1310-2024-000241", "reason": "control_character"},
+            {"line": 601, "seq": "1310-2024-000242", "reason": "no_work_name"},
+            {"line": 602, "seq": "1310-2024-000243", "reason": "not_text"},
+        ])
+
 if __name__ == "__main__":
     unittest.main()

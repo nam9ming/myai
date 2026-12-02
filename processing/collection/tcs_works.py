@@ -162,6 +162,79 @@ def select_records(records: list[dict]) -> tuple[list, list]:
     return matched, review
 
 
+def _date(value: str | None) -> str | None:
+    """'20270701' → '2027-07-01'. 모양이 다르면 원문 그대로(해석하지 않는다)."""
+    text = (value or "").strip()
+    return f"{text[:4]}-{text[4:6]}-{text[6:]}" if re.fullmatch(r"[0-9]{8}", text) else (text or None)
+
+
+def _clock(value: str | None) -> str | None:
+    """'0900' → '09:00'. 모양이 다르면 원문 그대로."""
+    text = (value or "").strip()
+    return f"{text[:2]}:{text[2:]}" if re.fullmatch(r"[0-9]{4}", text) else (text or None)
+
+
+# D03 제목·본문이 받지 않는 제어 문자(탭·줄바꿈 포함). 이런 값이 든 행은 자동으로 만들지 않고 사람 검토로 보낸다.
+_REVIEW_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_REVIEW_LINES = (("constRoad", "공사 위치", None), ("constFromDate", "공사 시작일", _date),
+                 ("constToDate", "공사 종료일", _date), ("constFromTime", "작업 시작 시각", _clock),
+                 ("constToTime", "작업 종료 시각", _clock), ("trafficControl", "교통 통제", None),
+                 ("poliName", "관할 경찰서", None), ("seq", "공사 일련번호", None))
+
+
+def _review_parts(fields: dict) -> tuple[str, str] | str:
+    """제목·본문, 또는 자동으로 만들 수 없는 사유(no_work_name·not_text·control_character)."""
+    values = {}
+    for name in ("constName", *(key for key, _, _ in _REVIEW_LINES)):
+        value = fields.get(name)
+        if value is not None and not isinstance(value, str):
+            return "not_text"
+        # 앞뒤 탭·줄바꿈도 원문 그대로 검사한다(공백을 떼기 전에 본다).
+        if _REVIEW_CONTROL.search(value or ""):
+            return "control_character"
+        value = (value or "").strip()
+        # 한글 채움 문자·폭 없는 문자만 있으면 빈 값이다(겉보기에 빈 제목이 되지 않게).
+        values[name] = value if _INVISIBLE.sub("", value).strip() else ""
+    if not values["constName"]:
+        return "no_work_name"
+    lines = [f"공사명: {values['constName']}"]
+    for key, label, shape in _REVIEW_LINES:
+        if values[key]:
+            lines.append(f"{label}: {shape(values[key]) if shape else values[key]}")
+    lines.append("출처: UTIC 교통정보센터 공사정보")
+    return values["constName"], "\n".join(lines)
+
+
+def review_text(fields: dict) -> tuple[str, str] | None:
+    """선택 행 하나를 D03 검토 입력의 제목·본문으로 만든다. 자동으로 만들 수 없으면 None(사람이 원문으로 검토).
+
+    제목은 공사명(constName) 원문이다. 공사명이 없으면 위치·일련번호로 대신하지 않는다(일련번호 제목이 다시 생긴다).
+    본문은 한글 항목명과 원문 값이며, 날짜 8자리·시각 4자리만 모양을 'YYYY-MM-DD'·'HH:MM'으로 바꾸고 다른 모양은
+    그대로 둔다. 빈 칸은 줄을 쓰지 않는다(값을 지어내지 않는다). 값이 문자열이 아니거나 제어 문자가 있으면 None이다.
+    열 이름·원시 숫자를 그대로 넘기면 AI 정리가 일련번호를 제목으로, 숫자 나열을 일정으로 옮긴다(2026-12-02 확인).
+    """
+    parts = _review_parts(fields)
+    return parts if isinstance(parts, tuple) else None
+
+
+def review_inputs(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """안성 선택 행(anseong.json의 rows)을 D03 검토 입력으로 만들 수 있는 행과 사람 검토로 보낼 행으로 나눈다.
+
+    만든 행은 {line, seq, title, cleaned_text}, 만들 수 없는 행은 {line, seq, reason}이다. 만들 수 없는 행을
+    조용히 빼거나 D03 묶음 전체가 거부되지 않도록 CSV 줄 번호와 사유를 따로 돌려준다. 선택 결과 형식은 바꾸지 않는다.
+    """
+    built, review = [], []
+    for row in rows:
+        record = row["record"]
+        seq = record["fields"].get("seq")
+        parts = _review_parts(record["fields"])
+        if isinstance(parts, tuple):
+            built.append({"line": record["line"], "seq": seq, "title": parts[0], "cleaned_text": parts[1]})
+        else:
+            review.append({"line": record["line"], "seq": seq, "reason": parts})
+    return built, review
+
+
 def _selection(raw: bytes) -> tuple[bytes, dict]:
     """원본에서 선택 결과와 기록 요약을 만든다. 디코딩·형식·크기 오류는 ValueError로 알린다."""
     text, encoding = decode_csv(raw)
