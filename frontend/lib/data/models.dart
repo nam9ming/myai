@@ -262,9 +262,9 @@ class Notice {
         j['title'] is String ? j['title'] as String : '',
         j['event_id'] as String,
         // 제목에서 분류가 안 잡힐 때만 쓰는 보조 정보.
+        // 자격 글은 제외 조건이 많아 주제로 쓰지 않는다.
         extra: [
           known('target'),
-          known('eligibility'),
           known('recruitment'),
         ].whereType<String>().join(' '),
       ),

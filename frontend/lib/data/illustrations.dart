@@ -4,8 +4,10 @@
 // 고르는 순서(첫 분야 안에서):
 // 1. 제목 앞 꺾쇠가 분류 표시([주거]·[일자리·농업] 등)면 그 세부 분류.
 // 2. 제목 낱말: 가장 구체적인(긴) 낱말이 걸린 세부 분류, 동점이면 규칙 순서.
+//    '도서관' 같은 장소 낱말은 제목에 주제 낱말이 하나도 없을 때만 센다(기관 이름이 주제를 이기지 않게).
 //    분류가 아닌 머리 표시(도서관 이름·접수마감 등)는 제목에서 떼어 보조 정보로 돌린다.
-// 3. 제목에서 아무것도 안 걸릴 때만 대상·자격·모집 글(과 머리 표시)로 같은 방식.
+// 3. 제목에서 아무것도 안 걸릴 때만 대상·모집 글(과 머리 표시)로 같은 방식.
+//    '제외·불가·아닌'이 든 조건 구절은 주제가 아니라 뺀다.
 // 4. 그래도 없으면 분야 기본 그림.
 
 class Illustration {
@@ -350,9 +352,11 @@ const illustrationTags = <String, Map<String, String>>{
 };
 
 final _tag = RegExp(r'^\s*[\[【]([^\]】]{1,12})[\]】]');
+const _venueWords = {'도서관'};
+final _clause = RegExp(r'[,·/;\n()（）]');
 
 /// 공지의 분류 그림. 분야를 모르면 null이다. 색 조합은 event_id 마지막 16진수의 홀짝으로 고정한다.
-/// [extra]는 대상·자격·모집 글이다(제목에서 아무것도 안 걸릴 때만 쓴다).
+/// [extra]는 대상·모집 글이다(제목에서 아무것도 안 걸릴 때만 쓴다).
 Illustration? citizenIllustration(
   Iterable<String> categories,
   String title,
@@ -376,12 +380,13 @@ Illustration? citizenIllustration(
   }
 
   // 가장 긴 낱말이 걸린 세부 분류. 동점이면 앞선 규칙을 둔다.
-  String? pick(String source) {
+  String? pick(String source, {bool skipVenue = false}) {
     final lower = source.toLowerCase();
     String? chosen;
     var top = 0;
     for (final kind in kinds) {
       for (final word in kind.$3) {
+        if (skipVenue && _venueWords.contains(word)) continue;
         if (word.length > top && lower.contains(word.toLowerCase())) {
           top = word.length;
           chosen = kind.$1;
@@ -391,7 +396,12 @@ Illustration? citizenIllustration(
     return chosen;
   }
 
-  id ??= pick(text) ?? pick(extra);
+  // 조건 구절 중 제외·불가를 말하는 부분은 주제가 아니다(예: '취업자 제외').
+  final topics = extra
+      .split(_clause)
+      .where((p) => !['제외', '불가', '아닌', '미해당'].any(p.contains))
+      .join(' ');
+  id ??= pick(text, skipVenue: true) ?? pick(text) ?? pick(topics);
   final kind = kinds.where((k) => k.$1 == id).firstOrNull;
   final last = eventId.isEmpty
       ? null

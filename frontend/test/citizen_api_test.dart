@@ -405,6 +405,11 @@ void main() {
         'edu-kids',
       );
       expect(id('education', '도시를 구하는 이끼 테라리움'), 'education');
+      // 기관 이름의 장소 낱말('도서관')은 행사 주제를 이기지 않는다.
+      expect(id('culture', '【일죽도서관】일죽도서관 영화 상영'), 'cul-film');
+      expect(id('living', '공공도서관 6개관'), 'liv-library');
+      // 제외 조건 구절은 주제가 아니다.
+      expect(id('support', '냉난방비 지원 안내', extra: '취업자 제외, 기초생활수급자'), 'support');
       // 대상 글은 제목이 고른 것을 뒤집지 않는다.
       expect(id('support', '안성맞춤 주택바우처', extra: '청년 가구'), 'sup-housing');
     });
