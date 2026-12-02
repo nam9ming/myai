@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,10 +7,20 @@ import 'package:material_ui/material_ui.dart';
 import 'ui.dart';
 
 /// 배포 중 백엔드를 다시 띄우는 동안 시민 API가 주는 `503 MAINTENANCE`의 안내.
-/// 서버의 `Retry-After`(10초)와 같은 간격으로 스스로 다시 불러온다.
+/// 스스로 다시 불러오되, 안내가 연달아 다시 뜨면(점검이 길어지면) 간격을 10초부터 1.5배씩 최대 60초로 늘리고
+/// ±10% 흔들어 열린 탭들이 한꺼번에 요청하지 않게 한다. 12번 넘게 이어지면 자동 확인을 멈추고 단추만 남긴다.
 /// 그림·문구는 웹 파일을 못 찾을 때 보이는 정적 화면(deploy/noctide/maintenance.html)과 같다.
 class MaintenancePanel extends StatefulWidget {
-  static const interval = 10;
+  static const interval = 10, maxAuto = 12;
+  // 연달아 뜬 횟수. 마지막 안내 뒤 2분이 지나면 새로 센다.
+  static int _streak = 0;
+  static DateTime? _last;
+  @visibleForTesting
+  static void resetStreak() {
+    _streak = 0;
+    _last = null;
+  }
+
   final VoidCallback? onRetry;
   const MaintenancePanel({super.key, this.onRetry});
   @override
@@ -17,13 +28,28 @@ class MaintenancePanel extends StatefulWidget {
 }
 
 class _MaintenancePanelState extends State<MaintenancePanel> {
-  int left = MaintenancePanel.interval;
+  late int left;
+  late final bool auto;
   Timer? timer;
+  bool retried = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.onRetry == null) return;
+    final now = DateTime.now();
+    final last = MaintenancePanel._last;
+    if (last == null || now.difference(last) > const Duration(minutes: 2))
+      MaintenancePanel._streak = 0;
+    MaintenancePanel._streak++;
+    MaintenancePanel._last = now;
+    final streak = MaintenancePanel._streak;
+    auto = widget.onRetry != null && streak <= MaintenancePanel.maxAuto;
+    final base = math.min(
+      MaintenancePanel.interval * math.pow(1.5, streak - 1),
+      60,
+    );
+    left = math.max(1, (base * (.9 + math.Random().nextDouble() * .2)).round());
+    if (!auto) return;
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (left > 1) {
         setState(() => left--);
@@ -33,8 +59,11 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
     });
   }
 
+  // 자동·수동 재시도가 겹쳐도 한 번만 부른다(화면이 바뀌기 전 중복 요청 방지).
   void _retry() {
     timer?.cancel();
+    if (retried) return;
+    retried = true;
     widget.onRetry!();
   }
 
@@ -93,6 +122,8 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
                 child: Text(
                   widget.onRetry == null
                       ? '잠시 후 다시 시도해주세요.'
+                      : !auto
+                      ? '자동 확인을 멈췄어요. 잠시 뒤 다시 확인해주세요.'
                       : '$left초 뒤 다시 확인해요',
                   style: type(12, color: Palette.sub),
                 ),

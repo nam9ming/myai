@@ -19,6 +19,16 @@ String kstText(dynamic value) {
   return '${kst.year}.${kst.month.toString().padLeft(2, '0')}.${kst.day.toString().padLeft(2, '0')} ${kst.hour.toString().padLeft(2, '0')}:${kst.minute.toString().padLeft(2, '0')} KST';
 }
 
+/// 근거 인용의 맨 앞 목록 기호 하나(❍·○·● 등, 또는 뒤에 공백이 오는 '-'·'–')만 뗀다.
+/// '-3℃'처럼 숫자 앞 부호나 그 밖의 글자는 원문 그대로 둔다.
+String evidenceText(String quote) {
+  final text = quote.replaceFirst(
+    RegExp(r'^\s*(?:[❍○●◦•·∙※□■▶▷◆◇]\s*|[-–]\s+)'),
+    '',
+  );
+  return text.isEmpty ? quote : text;
+}
+
 const _citizenHistoryKinds = {
   'first_observed': '처음 공개 확인',
   'observed': '공개 상태 확인',
@@ -892,7 +902,9 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final ambiguous = field['knowledge'] == 'ambiguous';
     // 모호한 항목에 값이 없으면 아래 '원문 확인 필요' 안내만 둔다(같은 말을 두 번 쓰지 않게).
     final lines = value is List
-        ? value.map((e) => e.toString()).toList()
+        ? (value.isEmpty
+              ? ['없음 (명시됨)']
+              : value.map((e) => e.toString()).toList())
         : value == null
         ? (ambiguous ? <String>[] : ['원문 확인 필요'])
         : [value.toString()];
@@ -964,9 +976,9 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     );
   }
 
-  // 원문 근거 한 문장. 앞의 목록 기호(❍·○·- 등)만 떼고 글자는 원문 그대로 둔다.
+  // 원문 근거 한 문장. 맨 앞 목록 기호 하나만 떼고 글자는 원문 그대로 둔다(evidenceText).
   Widget _evidence(String id, int no, String quote, List<String>? usedBy) {
-    final text = quote.replaceFirst(RegExp(r'^[\s❍○●◦•·∙\-–※□■▶▷◆◇]+'), '');
+    final text = evidenceText(quote);
     final active = _highlight == id;
     return AnimatedContainer(
       key: _evidenceKeys.putIfAbsent(id, GlobalKey.new),
@@ -1007,10 +1019,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               children: [
                 Semantics(
                   label: '근거 $no',
-                  child: SelectableText(
-                    text.isEmpty ? quote : text,
-                    style: type(14, height: 1.85),
-                  ),
+                  child: SelectableText(text, style: type(14, height: 1.85)),
                 ),
                 const SizedBox(height: 6),
                 Text(

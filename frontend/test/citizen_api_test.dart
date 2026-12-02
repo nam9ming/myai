@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/maintenance.dart';
+import 'package:yeogi_it/features/notices/detail_page.dart';
 import 'package:yeogi_it/core/skeleton.dart';
 import 'package:yeogi_it/main.dart';
 import 'package:yeogi_it/core/ui.dart';
@@ -208,6 +209,12 @@ void main() {
             url.contains('/changes'))
           return result;
         final json = jsonDecode(result.body) as Map<String, dynamic>;
+        ((json['data'] as Map)['notice'] as Map)['locations'] = {
+          'knowledge': 'known',
+          'value': [],
+          'reason': null,
+          'evidence_ids': ['body-quote'],
+        };
         ((json['data'] as Map)['notice'] as Map)['target'] = {
           'knowledge': 'ambiguous',
           'value': null,
@@ -226,6 +233,8 @@ void main() {
     );
     expect(find.text('원문 확인 필요 · 대상 항목에 인원수만 있다.'), findsOneWidget);
     expect(find.text('원문 확인 필요'), findsNothing);
+    // 공지가 '없다'고 밝힌 빈 목록은 빈칸이 아니라 없음으로 보인다.
+    expect(find.text('없음 (명시됨)'), findsWidgets);
   });
 
   testWidgets('홈은 시민 공개 목록으로 안내하고 마감 바로가기를 두지 않는다', (tester) async {
@@ -947,6 +956,7 @@ void main() {
           );
         return fallback.request(url, method: method, body: body);
       };
+    MaintenancePanel.resetStreak();
     await mount(tester, '/home', 1200, browser: browser, mode: 'api');
     expect(find.byType(MaintenancePanel), findsOneWidget);
     expect(find.text('자료를 불러오지 못했어요.'), findsNothing);
@@ -957,7 +967,7 @@ void main() {
     updating = false;
     await tester.pump(const Duration(seconds: 8));
     expect(lists(), before);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(lists(), before + 1);
     expect(find.byType(MaintenancePanel), findsNothing);
@@ -980,9 +990,67 @@ void main() {
               }),
             )
           : fallback.request(url, method: method, body: body);
+    MaintenancePanel.resetStreak();
     await mount(tester, '/home', 320, browser: browser, mode: 'api');
     expect(find.byType(MaintenancePanel), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('업데이트가 길어지면 다시 확인 간격을 늘리고 12번 뒤에는 자동 확인을 멈춘다', (tester) async {
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async =>
+          url.endsWith('/citizen/notices')
+          ? HttpResult(
+              503,
+              jsonEncode({
+                'error': {
+                  'code': 'MAINTENANCE',
+                  'message': '업데이트 중',
+                  'retryable': true,
+                },
+              }),
+            )
+          : fallback.request(url, method: method, body: body);
+    MaintenancePanel.resetStreak();
+    await mount(tester, '/home', 1200, browser: browser, mode: 'api');
+    int lists() => browser.requests
+        .where((r) => r.url.endsWith('/citizen/notices'))
+        .length;
+    final start = lists();
+    // 첫 간격 약 10초(9~11초).
+    await tester.pump(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+    expect(lists(), start + 1);
+    // 두 번째 간격은 약 15초(13.5~16.5초)라 12초 안에는 다시 부르지 않는다.
+    await tester.pump(const Duration(seconds: 12));
+    expect(lists(), start + 1);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(lists(), start + 2);
+    // 이어지는 간격은 최대 60초(66초 안)로, 자동 확인 12번 뒤에는 더 부르지 않는다.
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(seconds: 67));
+      await tester.pumpAndSettle();
+    }
+    expect(lists(), start + 12);
+    expect(find.text('자동 확인을 멈췄어요. 잠시 뒤 다시 확인해주세요.'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 3));
+    expect(lists(), start + 12);
+    // 단추로는 계속 다시 확인할 수 있다.
+    await tester.tap(find.text('지금 다시 확인'));
+    await tester.pumpAndSettle();
+    expect(lists(), start + 13);
+    MaintenancePanel.resetStreak();
+  });
+
+  test('근거 인용은 맨 앞 목록 기호 하나만 떼고 숫자 앞 부호는 그대로 둔다', () {
+    expect(evidenceText('○ -3℃ 이하'), '-3℃ 이하');
+    expect(evidenceText('-3℃ 이하'), '-3℃ 이하');
+    expect(evidenceText('- 일시: 10월 1일'), '일시: 10월 1일');
+    expect(evidenceText('❍ 일 시 : 2026. 10. 1.'), '일 시 : 2026. 10. 1.');
+    expect(evidenceText('○ ○ 두 번째 기호'), '○ 두 번째 기호');
+    expect(evidenceText('○'), '○');
   });
 
   group('분류 그림', () {

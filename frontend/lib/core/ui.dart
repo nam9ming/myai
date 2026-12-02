@@ -813,7 +813,8 @@ class ApiErrorPanel extends StatelessWidget {
   @override
   // 배포 중 백엔드 재시작(503 MAINTENANCE)은 오류가 아니라 업데이트 안내로 보이고 스스로 다시 불러온다.
   Widget build(BuildContext context) => error.code == 'MAINTENANCE'
-      ? MaintenancePanel(onRetry: onRetry ?? onRefresh)
+      // 새 실패마다 새 카운트다운을 시작한다(같은 화면 위치라도 상태를 다시 만든다).
+      ? MaintenancePanel(key: ObjectKey(error), onRetry: onRetry ?? onRefresh)
       : Container(
           width: double.infinity,
           padding: const EdgeInsets.all(26),
