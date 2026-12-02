@@ -84,9 +84,7 @@ void main() {
   test('목록과 같은 공개본으로 상세를 받고 이력을 함께 담는다', () async {
     final browser = FakeBrowser();
     final repo = CitizenNoticeRepository(browser, baseUrl: '$base/');
-    // 목록은 장소를 기다리지 않고 먼저 온다. 장소는 attachPlaces()로 붙는다.
-    expect((await repo.loadFeed()).single.scope, isNull);
-    final items = (await repo.attachPlaces())!;
+    final items = await repo.loadFeed();
     expect(items, hasLength(1));
     expect(browser.requests.first.url, '$base/citizen/notices');
     // 장소는 목록과 동시에 현재 공개본으로 받고, 응답의 snapshot_id가 목록과 같을 때만 붙인다.
@@ -391,7 +389,6 @@ void main() {
     final browser = FakeBrowser();
     final repo = CitizenNoticeRepository(browser, baseUrl: '/api/v1');
     await repo.loadFeed();
-    await repo.attachPlaces();
     final placeCalls = browser.requests
         .where((r) => r.url.contains('/places'))
         .length;
@@ -415,7 +412,6 @@ void main() {
     );
     // 목록(과 장소)이 반영된 뒤 다시 열면 목록과 같은 지역이다.
     await directRepo.loadFeed();
-    await directRepo.attachPlaces();
     expect(
       (await directRepo.detail(id, snapshot: snapshot))!.districtLabel,
       '공도읍',

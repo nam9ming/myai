@@ -241,8 +241,9 @@ class CitizenNoticeRepository implements NoticeRepository {
   @override
   Future<List<Notice>> loadFeed() async {
     final generation = ++_feedGeneration;
-    // 장소(부가 정보)는 목록과 동시에 요청하되 기다리지 않는다. 목록을 먼저 돌려주고,
-    // 같은 세대·같은 공개본의 장소가 오면 attachPlaces()로 붙인다.
+    // 장소(부가 정보)는 목록과 동시에 요청하고, 목록이 온 뒤 최대 3초만 기다린다.
+    // 동네 필터·지도가 처음부터 맞도록 함께 반영하되, 늦거나 실패하거나 다른 공개본이면
+    // 지역만 미확인으로 두고 목록을 그대로 쓴다(운영 응답은 보통 1초 안이다).
     final listNow = requestEnvelope(
       browser,
       '$baseUrl/citizen/notices',
@@ -252,39 +253,17 @@ class CitizenNoticeRepository implements NoticeRepository {
     final result = await listNow;
     final data = result['data'] as Map<String, dynamic>;
     final snapshot = result['snapshot_id'] as String;
+    final fetched = await placesNow.timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => null,
+    );
+    final places = fetched?.$1 == snapshot ? fetched!.$2 : null;
     if (generation == _feedGeneration) {
       envelope = result;
       _placesSnapshot = snapshot;
-      _placesData = null;
-      _pending = (generation, snapshot, data, placesNow);
+      _placesData = places;
     }
-    return _build(data, snapshot, null);
-  }
-
-  // 마지막으로 채택된 목록의 세대·공개본·자료와, 함께 요청한 장소.
-  (
-    int,
-    String,
-    Map<String, dynamic>,
-    Future<(String, Map<String, Map<String, dynamic>>)?>,
-  )?
-  _pending;
-
-  /// 목록과 함께 요청한 장소가 오면, 같은 세대·같은 공개본일 때만 장소를 붙인 목록을 돌려준다.
-  /// 늦거나 실패하거나 그 사이 목록이 바뀌었으면 null(지역은 미확인으로 남는다).
-  Future<List<Notice>?> attachPlaces() async {
-    final pending = _pending;
-    if (pending == null) return null;
-    final (generation, snapshot, data, placesNow) = pending;
-    final fetched = await placesNow;
-    if (generation != _feedGeneration ||
-        fetched == null ||
-        fetched.$1 != snapshot) {
-      return null;
-    }
-    _placesSnapshot = snapshot;
-    _placesData = fetched.$2;
-    return _build(data, snapshot, fetched.$2);
+    return _build(data, snapshot, places);
   }
 
   List<Notice> _build(

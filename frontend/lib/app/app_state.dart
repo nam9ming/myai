@@ -127,6 +127,8 @@ class AppState extends ChangeNotifier {
     loading = true;
     error = null;
     if (!isPrototype) items = [];
+    // 공개본이 바뀔 수 있으니 이전 공개본의 변경 항목은 새 응답이 올 때까지 보이지 않는다.
+    changes = const [];
     _details.clear();
     notifyListeners();
     try {
@@ -158,17 +160,11 @@ class AppState extends ChangeNotifier {
     if (generation == _generation &&
         error == null &&
         repo is CitizenNoticeRepository) {
-      // 장소(지역·좌표)는 목록을 먼저 보인 뒤 붙인다. 붙으면 상세도 다시 불러 지역을 맞춘다.
-      final placed = repo.attachPlaces().then((withPlaces) {
-        if (generation != _generation || withPlaces == null) return;
-        items = withPlaces;
-        _details.clear();
-        feedVersion++;
-        notifyListeners();
-      });
       try {
         // 홈 '달라진 소식'은 내용이 바뀌었거나 다시 공개된 공지만 보인다. 공개 목록에서 빠진 공지는
         // 열 수 없고(잘못 넣어 지운 자료 등) 시민이 할 일이 없어 홈에 띄우지 않는다(API에는 그대로 있다).
+        // shortcut: 서버가 최신 100건을 먼저 자르므로 빠진 공지가 100건을 채우면 이전 변경이 안 보인다.
+        //   서버에 종류 거르기(kind)가 생기면 그쪽으로 옮긴다.
         final found = await repo.changes(limit: 100);
         if (generation == _generation) {
           changes = found
@@ -180,7 +176,6 @@ class AppState extends ChangeNotifier {
       } on ApiFailure {
         changes = const [];
       }
-      await placed;
     }
   }
 
