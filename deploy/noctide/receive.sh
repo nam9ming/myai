@@ -65,6 +65,8 @@ sha=${SSH_ORIGINAL_COMMAND:-${1:-}}
 
 mkdir -p "$ROOT/releases"
 mkdir "$ROOT/.lock" 2>/dev/null || fail "다른 배포가 진행 중입니다." 3
+# 강제 종료(SIGKILL)된 이전 배포가 남긴 업데이트 중 표시를 지운다(정리 단계를 못 거친 경우).
+rm -f "$MAINTENANCE"
 # 잠금을 잡은 직후에 정리를 등록해, 이후 어느 단계에서 실패해도 잠금이 남지 않게 한다.
 staging=
 previous=
