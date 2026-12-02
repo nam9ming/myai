@@ -342,6 +342,34 @@ void main() {
     expect(local.districts, local.prototype.districts);
   });
 
+  test('시민 공지 카드의 지역 표시는 장소 API 범위를 따른다', () {
+    Notice citizen(String? scope, List<String> districts, {bool api = true}) =>
+        Notice(
+          id: 'x',
+          category: 'event',
+          title: 'x',
+          scope: scope,
+          districts: districts,
+          api: api ? {'citizen': true} : null,
+        );
+    expect(citizen('citywide', const []).districtLabel, '안성시 전체');
+    expect(citizen('places', const ['공도읍']).districtLabel, '공도읍');
+    expect(citizen('places', const ['공도읍', '대덕면']).districtLabel, '공도읍 외 1곳');
+    expect(citizen('unknown', const []).districtLabel, '지역 확인 필요');
+    // 장소 API를 못 받은 시민 공지도 '안성시 전체'로 단정하지 않는다.
+    expect(citizen(null, const []).districtLabel, '지역 확인 필요');
+    // 시제품 공지는 기존 district를 그대로 쓴다.
+    expect(
+      const Notice(
+        id: 'p',
+        category: 'event',
+        title: 'p',
+        district: '보개면',
+      ).districtLabel,
+      '보개면',
+    );
+  });
+
   group('분류 그림', () {
     test('첫 분야 안에서 제목 키워드로 세부 분류를 고르고 없으면 분야 기본 그림이다', () {
       String id(List<String> c, String t) => citizenIllustration(

@@ -410,7 +410,7 @@ class SupportRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '${notice.district} · ${traffic ? notice.scheduleText ?? dateRange(notice.start, notice.end) : notice.target}',
+                      '${notice.districtLabel} · ${traffic ? notice.scheduleText ?? dateRange(notice.start, notice.end) : notice.target}',
                       style: type(11, color: Palette.sub),
                     ),
                     if (traffic && notice.hours != null)

@@ -327,7 +327,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         ),
         const SizedBox(height: 12),
         Text(
-          '${n.agency} · ${n.district}',
+          '${n.agency} · ${n.districtLabel}',
           style: type(12, color: Palette.sub),
         ),
         const SizedBox(height: 20),

@@ -587,7 +587,7 @@ class _NoticeCardState extends State<NoticeCard> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${n.agency} · ${n.district}',
+          '${n.agency} · ${n.districtLabel}',
           style: type(small ? 10 : 11, color: Palette.sub),
         ),
         const SizedBox(height: 6),
