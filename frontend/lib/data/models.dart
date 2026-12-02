@@ -261,6 +261,12 @@ class Notice {
         categoryValues,
         j['title'] is String ? j['title'] as String : '',
         j['event_id'] as String,
+        // 제목에서 분류가 안 잡힐 때만 쓰는 보조 정보.
+        extra: [
+          known('target'),
+          known('eligibility'),
+          known('recruitment'),
+        ].whereType<String>().join(' '),
       ),
       agency: refs.isEmpty
           ? '출처 확인 필요'

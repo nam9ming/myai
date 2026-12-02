@@ -370,6 +370,45 @@ void main() {
       expect(citizenIllustration([], '제목', 'a'), isNull);
     });
 
+    test('꺾쇠 분류 표시·구체적인 낱말·보조 정보 순서로 고른다(운영 공지에서 점검한 사례)', () {
+      String id(String category, String title, {String extra = ''}) {
+        final asset = citizenIllustration(
+          [category],
+          title,
+          'x-0',
+          extra: extra,
+        )!.asset;
+        return asset.substring(6, asset.lastIndexOf('-'));
+      }
+
+      // 1. 분류를 적은 머리 표시가 먼저다. 분야마다 다른 세부 분류로 간다.
+      expect(id('support', '[주거] 2026년 청년월세 지원사업'), 'sup-housing');
+      expect(id('support', '[일자리·농업] 2026년 청년농업인 시범사업'), 'sup-work');
+      expect(id('education', '[일자리·농업] 2026년 청년농업인 선도농가 현장실습'), 'edu-career');
+      // 2. 더 구체적인(긴) 낱말이 이긴다.
+      expect(
+        id('construction_traffic', '대덕면 시도36호선 외 1개노선 차선재도색공사'),
+        'ct-road',
+      );
+      expect(id('culture', '안성시육아종합지원센터5주년 성과보고대회'), 'cul-ceremony');
+      expect(id('education', '바리스타 1급 자격증 과정'), 'edu-cooking');
+      // 분류가 아닌 머리 표시는 제목에서 떼어 낸다(도서관 이름이 공연을 이기지 않게).
+      expect(id('culture', '【일죽도서관】일죽도서관 겨울 재즈 콘서트'), 'cul-stage');
+      expect(
+        id('education', '[청년튜터] 달콤매콤 미리 크리스마스(케이크&디핑소스만들기)'),
+        'edu-cooking',
+      );
+      // 3. 제목에서 안 잡힐 때만 머리 표시·대상 글을 본다.
+      expect(id('culture', '[고삼작은도서관] 12월 프로그램 안내'), 'cul-books');
+      expect(
+        id('education', '도시를 구하는 이끼 테라리움', extra: '초등학생 및 가족'),
+        'edu-kids',
+      );
+      expect(id('education', '도시를 구하는 이끼 테라리움'), 'education');
+      // 대상 글은 제목이 고른 것을 뒤집지 않는다.
+      expect(id('support', '안성맞춤 주택바우처', extra: '청년 가구'), 'sup-housing');
+    });
+
     test('색 조합은 event_id 마지막 16진수의 홀짝으로 고정된다', () {
       expect(
         citizenIllustration(['support'], '청년월세', 'x-0')!.asset,

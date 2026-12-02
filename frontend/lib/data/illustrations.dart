@@ -1,5 +1,12 @@
-// 시민 공지 분류 그림. 첫 분야 안에서 제목 키워드가 처음 맞는 세부 분류를 고르고, 없으면 분야 기본 그림이다.
-// 장식용이라 신청 자격·진행 상태 판단에 쓰지 않는다. 그림은 tool/make_kind_posters.py가 만들며 ID가 같아야 한다.
+// 시민 공지 분류 그림. 장식용이라 신청 자격·진행 상태 판단에 쓰지 않는다.
+// 그림은 tool/make_kind_posters.py가 만들며 세부 분류 ID·이름이 같아야 한다(시험이 대조).
+//
+// 고르는 순서(첫 분야 안에서):
+// 1. 제목 앞 꺾쇠가 분류 표시([주거]·[일자리·농업] 등)면 그 세부 분류.
+// 2. 제목 낱말: 가장 구체적인(긴) 낱말이 걸린 세부 분류, 동점이면 규칙 순서.
+//    분류가 아닌 머리 표시(도서관 이름·접수마감 등)는 제목에서 떼어 보조 정보로 돌린다.
+// 3. 제목에서 아무것도 안 걸릴 때만 대상·자격·모집 글(과 머리 표시)로 같은 방식.
+// 4. 그래도 없으면 분야 기본 그림.
 
 class Illustration {
   final String asset, label;
@@ -14,7 +21,7 @@ const illustrationCategories = {
   'living': '생활정보',
 };
 
-// 분야 → (세부 ID, 이름, 키워드). 앞에서부터 처음 맞는 것을 쓴다.
+// 분야 → (세부 ID, 이름, 키워드).
 const illustrationKinds = <String, List<(String, String, List<String>)>>{
   'education': [
     (
@@ -46,6 +53,7 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
       'edu-cooking',
       '요리·베이킹',
       [
+        '달콤',
         '요리',
         '베이킹',
         '쿠킹',
@@ -85,20 +93,31 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
         '만들기',
         '정원',
         '스노우볼',
-        '크리스마스',
         '엽서',
       ],
     ),
     (
       'edu-life',
       '평생학습',
-      ['평생교육', '어르신', '시니어', '장애인', '언어', '영어', '사주', '명리', '자율신경', '노후'],
+      [
+        '노후 준비',
+        '건강',
+        '평생교육',
+        '어르신',
+        '시니어',
+        '장애인',
+        '언어',
+        '영어',
+        '사주',
+        '명리',
+        '자율신경',
+        '노후',
+      ],
     ),
     (
       'edu-career',
       '자격증·진로',
       [
-        '청년',
         '자격증',
         '자격',
         '1급',
@@ -143,12 +162,15 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
         '필라테스',
         '체조',
         '운동',
-        '건강',
       ],
     ),
   ],
   'culture': [
-    ('cul-festival', '축제', ['축제', '페스티벌', '바우덕이', '남사당', '먹거리', '불꽃', '등불']),
+    (
+      'cul-festival',
+      '축제',
+      ['페스타', '축제', '페스티벌', '바우덕이', '남사당', '먹거리', '불꽃', '등불'],
+    ),
     (
       'cul-sports',
       '체육·대회',
@@ -189,18 +211,35 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
         '무용',
       ],
     ),
-    ('cul-exhibit', '전시', ['전시', '원화', '갤러리', '사진전', '작품', '미술관', '박물관']),
+    (
+      'cul-exhibit',
+      '전시',
+      ['전시회', '전시', '원화', '갤러리', '사진전', '작품', '미술관', '박물관'],
+    ),
     ('cul-film', '영화', ['영화', '상영', '시네마']),
     ('cul-books', '도서관·책', ['도서관', '책', '독서', '북', '희망도서', '작가']),
     (
       'cul-hands',
       '체험·만들기',
-      ['그리는', '엽서', '크리스마스', '떡집', '체험', '만들기', '공방', '클래스', '원데이'],
+      [
+        '공예체험',
+        '문화장인',
+        '키링',
+        '그리는',
+        '엽서',
+        '크리스마스',
+        '떡집',
+        '체험',
+        '만들기',
+        '공방',
+        '클래스',
+        '원데이',
+      ],
     ),
     (
       'cul-ceremony',
       '기념식·행사',
-      ['기념식', '기념행사', '준공식', '보고회', '회의', '창립', '개최', '전야제', '사전행사'],
+      ['보고대회', '기념식', '기념행사', '준공식', '보고회', '회의', '창립', '개최', '전야제', '사전행사'],
     ),
     (
       'cul-town',
@@ -220,7 +259,6 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
         '장터',
         '마켓',
         '나눔',
-        '성과보고',
         '모집',
         '공모',
         '홈페이지',
@@ -228,7 +266,7 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
     ),
   ],
   'construction_traffic': [
-    ('ct-transit', '버스·셔틀', ['버스', '셔틀', '노선', '정류장', '택시', '대중교통']),
+    ('ct-transit', '버스·셔틀', ['버스', '셔틀', '정류장', '택시', '대중교통']),
     ('ct-parking', '주정차', ['주정차', '주차', '단속', '견인']),
     ('ct-traffic', '교통 통제', ['통제', '차단', '우회', '사고', '1310-', '교통', '신호']),
     (
@@ -246,6 +284,9 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
         '교량',
         '도로',
         '배수',
+        '도색',
+        '차선',
+        '보수',
         '교면',
         '복구',
         '교차로',
@@ -300,20 +341,58 @@ const illustrationKinds = <String, List<(String, String, List<String>)>>{
   ],
 };
 
+// 제목 앞 꺾쇠 안 분류 표시 → 분야별 세부 분류. 여기 없는 표시는 분류로 보지 않는다.
+const illustrationTags = <String, Map<String, String>>{
+  '일자리·농업': {'support': 'sup-work', 'education': 'edu-career'},
+  '복지·건강': {'support': 'sup-care'},
+  '주거': {'support': 'sup-housing'},
+  '강연': {'education': 'edu-talk'},
+};
+
+final _tag = RegExp(r'^\s*[\[【]([^\]】]{1,12})[\]】]');
+
 /// 공지의 분류 그림. 분야를 모르면 null이다. 색 조합은 event_id 마지막 16진수의 홀짝으로 고정한다.
+/// [extra]는 대상·자격·모집 글이다(제목에서 아무것도 안 걸릴 때만 쓴다).
 Illustration? citizenIllustration(
   Iterable<String> categories,
   String title,
-  String eventId,
-) {
+  String eventId, {
+  String extra = '',
+}) {
   final category = categories
       .where(illustrationCategories.containsKey)
       .firstOrNull;
   if (category == null) return null;
-  final text = title.toLowerCase();
-  final kind = illustrationKinds[category]!
-      .where((k) => k.$3.any((w) => text.contains(w.toLowerCase())))
-      .firstOrNull;
+  final kinds = illustrationKinds[category]!;
+  String? id;
+  var text = title;
+  final tag = _tag.firstMatch(title);
+  if (tag != null) {
+    final label = tag.group(1)!.trim();
+    id = illustrationTags[label]?[category];
+    // 분류가 아닌 머리 표시는 내용이 아니므로 제목에서 떼어 보조 정보로 돌린다.
+    text = title.substring(tag.end);
+    extra = '$label $extra';
+  }
+
+  // 가장 긴 낱말이 걸린 세부 분류. 동점이면 앞선 규칙을 둔다.
+  String? pick(String source) {
+    final lower = source.toLowerCase();
+    String? chosen;
+    var top = 0;
+    for (final kind in kinds) {
+      for (final word in kind.$3) {
+        if (word.length > top && lower.contains(word.toLowerCase())) {
+          top = word.length;
+          chosen = kind.$1;
+        }
+      }
+    }
+    return chosen;
+  }
+
+  id ??= pick(text) ?? pick(extra);
+  final kind = kinds.where((k) => k.$1 == id).firstOrNull;
   final last = eventId.isEmpty
       ? null
       : int.tryParse(eventId[eventId.length - 1], radix: 16);
