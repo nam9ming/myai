@@ -1,7 +1,7 @@
 """시민 공지 분야·세부 분류 그림(SVG)을 만든다.
 
 시제품 포스터(assets/posters/*.svg)와 같은 720×540 양식이다: 단색 배경, 영문 머리말, 한글 2줄 문구, 단순한 사물 그림.
-특정 공지의 사실을 말하지 않는 분위기 문구만 쓰고, 아래에 '분야 · 세부'와 분류 그림이라는 표시를 넣는다.
+특정 공지의 사실·진행 상태를 말하지 않는 중립 문구만 쓴다. '분류 그림' 표시는 앱이 그림 밖에 붙인다.
 분류 규칙은 lib/data/illustrations.dart가 원본이다. 여기 ID와 그쪽 ID가 같아야 한다(시험이 파일 존재를 확인).
 
 사용: python3 tool/make_kind_posters.py   (assets/posters/kinds/에 <id>-1.svg, <id>-2.svg를 쓴다)
@@ -378,13 +378,13 @@ def poster(kind, palette_name):
     font = 'font-family="sans-serif"'
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="540" viewBox="0 0 720 540">'
+        # 분류 표시는 앱이 그림 밖에 읽을 수 있는 크기로 붙인다. 파일에는 제목으로만 남긴다(시험이 규칙 이름과 대조).
+        f'<title>{escape(CATEGORY_NAMES[category] + " · " + name)} · 여기:it 분류 그림(공지 원본 이미지 아님)</title>'
         f'<rect width="720" height="540" fill="{bg}"/>'
         f'<text x="40" y="54" {font} font-size="17" letter-spacing="2" fill="{ink}" opacity=".75">{escape(kicker)}</text>'
         f'<text x="40" y="132" {font} font-size="54" font-weight="700" fill="{ink}">{escape(line1)}</text>'
         f'<text x="40" y="200" {font} font-size="54" font-weight="700" fill="{ink}">{escape(line2)}</text>'
         f'{draw(c)}'
-        f'<text x="40" y="468" {font} font-size="18" font-weight="600" fill="{ink}">{escape(CATEGORY_NAMES[category] + " · " + name)}</text>'
-        f'<text x="40" y="505" {font} font-size="12" fill="{ink}" opacity=".7">여기:it 분류 그림 · 공지 원본 이미지가 아니에요</text>'
         '</svg>\n'
     )
 
