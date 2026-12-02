@@ -189,10 +189,10 @@ def _review_parts(fields: dict) -> tuple[str, str] | str:
         value = fields.get(name)
         if value is not None and not isinstance(value, str):
             return "not_text"
-        value = (value or "").strip()
-        if _REVIEW_CONTROL.search(value):
+        # 앞뒤 탭·줄바꿈도 원문 그대로 검사한다(공백을 떼기 전에 본다).
+        if _REVIEW_CONTROL.search(value or ""):
             return "control_character"
-        values[name] = value
+        values[name] = (value or "").strip()
     if not values["constName"]:
         return "no_work_name"
     lines = [f"공사명: {values['constName']}"]

@@ -205,10 +205,6 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(tcs.main(), 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReviewTextTest(unittest.TestCase):
     def test_title_is_the_work_name_and_dates_are_readable(self):
         title, text = tcs.review_text({
@@ -254,6 +250,9 @@ class ReviewTextTest(unittest.TestCase):
         self.assertIsNone(tcs.review_text({"constName": "합성 공사", "constFromDate": 20270701}))
         self.assertIsNone(tcs.review_text({"constName": "합성\t공사"}))
         self.assertIsNone(tcs.review_text({"constName": "합성 공사", "constRoad": "안성\x07"}))
+        # 앞뒤에 붙은 탭·줄바꿈도 떼어 내기 전에 걸러 사람 검토로 보낸다.
+        self.assertIsNone(tcs.review_text({"constName": "\t합성 공사"}))
+        self.assertIsNone(tcs.review_text({"constName": "합성 공사", "seq": "1310-2026-000004\n"}))
 
     def test_inputs_keep_rows_that_cannot_be_built_with_line_and_reason(self):
         rows = [
@@ -270,3 +269,5 @@ class ReviewTextTest(unittest.TestCase):
             {"line": 602, "seq": "1310-2024-000243", "reason": "not_text"},
         ])
 
+if __name__ == "__main__":
+    unittest.main()
