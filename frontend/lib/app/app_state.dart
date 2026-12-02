@@ -122,7 +122,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> reload() async {
+  /// 목록을 새로 받는다. 진행 중인 가장 최근 로드는 [_reloading]으로 함께 기다릴 수 있다.
+  Future<void> reload() => _reloading = _reload();
+  Future<void>? _reloading;
+
+  Future<void> _reload() async {
     final generation = ++_generation;
     loading = true;
     error = null;
@@ -187,21 +191,30 @@ class AppState extends ChangeNotifier {
 
   /// 지도용 시민 공지. 아직 없거나 불러오는 중이면 다시 불러온 뒤 돌려준다.
   Future<List<Notice>> citizenNotices() async {
-    // 장소 재시도·교체 복구가 진행 중이면 그 결과(성공·실패)를 그대로 쓴다. 기다린 뒤 다시 reload를 시작하지 않는다.
-    final pending = _placesRetry;
-    if (pending != null) {
-      await pending;
-      if (error != null) throw error!;
-      return items;
-    }
-    if (items.isEmpty || loading) {
-      await reload();
-    } else {
-      // 목록은 있는데 장소(좌표)를 못 받았으면 지도를 열거나 새로고침할 때 장소만 다시 받는다.
-      await retryPlaces();
+    // 진행 중인 장소 복구나 목록 로드가 있으면 새로 시작하지 않고 그 결과(성공·실패)를 그대로 쓴다.
+    if (!await _awaitInFlight()) {
+      if (items.isEmpty || error != null) {
+        await reload();
+      } else {
+        // 목록은 있는데 장소(좌표)를 못 받았으면 지도를 열거나 새로고침할 때 장소만 다시 받는다.
+        await retryPlaces();
+      }
+      // 그 사이 다른 곳에서 시작된 더 새로운 로드도 끝날 때까지 기다린다.
+      await _awaitInFlight();
     }
     if (error != null) throw error!;
     return items;
+  }
+
+  /// 진행 중인 장소 복구·목록 로드를 가장 최근 것까지 기다린다. 하나라도 기다렸으면 true.
+  Future<bool> _awaitInFlight() async {
+    var waited = false;
+    while (true) {
+      final pending = _placesRetry ?? (loading ? _reloading : null);
+      if (pending == null) return waited;
+      waited = true;
+      await pending;
+    }
   }
 
   /// 못 받은 장소를 다시 받아 붙인다. 붙으면 목록·지도·동네 필터가 맞춰지고 상세도 다시 부른다.

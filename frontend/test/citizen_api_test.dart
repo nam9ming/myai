@@ -693,10 +693,28 @@ void main() {
     final a = fourth.citizenNotices();
     await Future<void>.delayed(Duration.zero);
     final b = fourth.citizenNotices();
-    for (final call in [a, b]) {
-      await expectLater(call, throwsA(isA<ApiFailure>()));
-    }
+    await Future.wait([
+      for (final call in [a, b]) expectLater(call, throwsA(isA<ApiFailure>())),
+    ]);
     expect(lists(), before4 + 1);
+    // 복구가 진행되는 도중 다른 곳에서 목록을 새로 받기 시작해도, 지도 호출은 가장 최근 로드를 기다려
+    // 빈 목록을 성공으로 내지 않는다.
+    final fifth = AppState(prototype(), browser, mode: 'api');
+    listDown = false;
+    retired = false;
+    placesDown = true;
+    await fifth.reload();
+    placesDown = false;
+    retired = true;
+    final before5 = lists();
+    final recovering = fifth.citizenNotices();
+    await Future<void>.delayed(Duration.zero);
+    final manual = fifth.reload();
+    final map = fifth.citizenNotices();
+    final fifthResults = await Future.wait([recovering, map]);
+    await manual;
+    expect(fifthResults.every((r) => r.isNotEmpty), isTrue);
+    expect(lists(), before5 + 2);
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {
