@@ -1066,6 +1066,44 @@ void main() {
     MaintenancePanel.reset();
   });
 
+  testWidgets('업데이트 안내의 자동 확인 횟수는 목록·상세 흐름마다 따로 센다', (tester) async {
+    MaintenancePanel.reset();
+    Widget panel(String flow) => MaterialApp(
+      home: Scaffold(
+        body: MaintenancePanel(key: UniqueKey(), flow: flow, onRetry: () {}),
+      ),
+    );
+    int seconds() => int.parse(
+      RegExp(r'(\d+)초 뒤')
+          .firstMatch(
+            find
+                .textContaining('초 뒤')
+                .evaluate()
+                .map((e) => (e.widget as Text).data!)
+                .first,
+          )!
+          .group(1)!,
+    );
+    // 상세에서 자동 확인을 두 번 하면 상세 간격만 늘어난다.
+    for (var i = 0; i < 2; i++) {
+      await tester.pumpWidget(panel('detail'));
+      await tester.pump(const Duration(seconds: 17));
+    }
+    await tester.pumpWidget(panel('detail'));
+    expect(seconds(), inInclusiveRange(20, 25));
+    await tester.pumpWidget(panel('feed'));
+    expect(seconds(), inInclusiveRange(9, 11));
+    // 목록이 성공해도 상세 횟수는 그대로, 상세가 성공하면 상세만 새로 센다.
+    MaintenancePanel.reset('feed');
+    await tester.pumpWidget(panel('detail'));
+    expect(seconds(), inInclusiveRange(20, 25));
+    MaintenancePanel.reset('detail');
+    await tester.pumpWidget(panel('detail'));
+    expect(seconds(), inInclusiveRange(9, 11));
+    await tester.pumpWidget(const SizedBox());
+    MaintenancePanel.reset();
+  });
+
   test('근거 인용은 맨 앞 목록 기호 하나만 떼고 숫자 앞 부호는 그대로 둔다', () {
     expect(evidenceText('○ -3℃ 이하'), '-3℃ 이하');
     expect(evidenceText('-3℃ 이하'), '-3℃ 이하');

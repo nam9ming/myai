@@ -809,12 +809,24 @@ class _NoticeGridState extends State<NoticeGrid> {
 class ApiErrorPanel extends StatelessWidget {
   final ApiFailure error;
   final VoidCallback? onRetry, onRefresh;
-  const ApiErrorPanel(this.error, {super.key, this.onRetry, this.onRefresh});
+  // 업데이트 안내의 자동 확인 횟수를 따로 세는 조회 흐름(목록 'feed', 상세 'detail').
+  final String flow;
+  const ApiErrorPanel(
+    this.error, {
+    super.key,
+    this.onRetry,
+    this.onRefresh,
+    this.flow = 'feed',
+  });
   @override
   // 배포 중 백엔드 재시작(503 MAINTENANCE)은 오류가 아니라 업데이트 안내로 보이고 스스로 다시 불러온다.
   Widget build(BuildContext context) => error.code == 'MAINTENANCE'
       // 새 실패마다 새 카운트다운을 시작한다(같은 화면 위치라도 상태를 다시 만든다).
-      ? MaintenancePanel(key: ObjectKey(error), onRetry: onRetry ?? onRefresh)
+      ? MaintenancePanel(
+          key: ObjectKey(error),
+          onRetry: onRetry ?? onRefresh,
+          flow: flow,
+        )
       : Container(
           width: double.infinity,
           padding: const EdgeInsets.all(26),

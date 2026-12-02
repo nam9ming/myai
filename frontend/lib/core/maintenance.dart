@@ -9,20 +9,29 @@ import 'ui.dart';
 /// 배포 중 백엔드를 다시 띄우는 동안 시민 API가 주는 `503 MAINTENANCE`의 안내.
 /// 스스로 다시 불러오되, 자동 확인이 실패로 이어질수록(점검이 길어지면) 간격을 10초부터 1.5배씩 최대 60초로 늘리고
 /// ±10% 흔들어 열린 탭들이 한꺼번에 요청하지 않게 한다. 자동 확인 12번 뒤에는 멈추고 단추만 남긴다.
-/// 횟수는 실제 자동 확인만 세며, 소식을 받으면([reset]) 또는 마지막 자동 확인 뒤 2분이 지나면 새로 센다.
+/// 횟수는 조회 흐름([flow]: 목록·상세)마다 실제 자동 확인만 세며, 그 흐름이 성공하면([reset]) 또는
+/// 마지막 자동 확인 뒤 2분이 지나면 새로 센다.
 /// 그림·문구는 웹 파일을 못 찾을 때 보이는 정적 화면(deploy/noctide/maintenance.html)과 같다.
 class MaintenancePanel extends StatefulWidget {
   static const interval = 10, maxAuto = 12;
-  // 이어진 자동 확인 횟수와 마지막 자동 확인 시각.
-  static int _streak = 0;
-  static DateTime? _last;
-  static void reset() {
-    _streak = 0;
-    _last = null;
+  // 흐름별로 이어진 자동 확인 횟수와 마지막 자동 확인 시각.
+  static final _streaks = <String, int>{};
+  static final _lasts = <String, DateTime>{};
+
+  /// [flow]의 조회가 성공했을 때 부른다. 흐름을 주지 않으면 모두 지운다(시험용).
+  static void reset([String? flow]) {
+    if (flow == null) {
+      _streaks.clear();
+      _lasts.clear();
+    } else {
+      _streaks.remove(flow);
+      _lasts.remove(flow);
+    }
   }
 
   final VoidCallback? onRetry;
-  const MaintenancePanel({super.key, this.onRetry});
+  final String flow;
+  const MaintenancePanel({super.key, this.onRetry, this.flow = 'feed'});
   @override
   State<MaintenancePanel> createState() => _MaintenancePanelState();
 }
@@ -36,11 +45,12 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
   @override
   void initState() {
     super.initState();
-    final last = MaintenancePanel._last;
+    final flow = widget.flow;
+    final last = MaintenancePanel._lasts[flow];
     if (last != null &&
         DateTime.now().difference(last) > const Duration(minutes: 2))
-      MaintenancePanel.reset();
-    final streak = MaintenancePanel._streak;
+      MaintenancePanel.reset(flow);
+    final streak = MaintenancePanel._streaks[flow] ?? 0;
     auto = widget.onRetry != null && streak < MaintenancePanel.maxAuto;
     final base = math.min(
       MaintenancePanel.interval * math.pow(1.5, streak),
@@ -52,8 +62,10 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
       if (left > 1) {
         setState(() => left--);
       } else {
-        MaintenancePanel._streak++;
-        MaintenancePanel._last = DateTime.now();
+        final flow = widget.flow;
+        MaintenancePanel._streaks[flow] =
+            (MaintenancePanel._streaks[flow] ?? 0) + 1;
+        MaintenancePanel._lasts[flow] = DateTime.now();
         _retry();
       }
     });

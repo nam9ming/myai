@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../app/app_context.dart';
+import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
 import '../../core/skeleton.dart';
@@ -273,6 +274,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                   : const ApiFailure('PROTOCOL_ERROR', '상세 응답을 읽지 못했어요.');
               return ApiErrorPanel(
                 error,
+                flow: 'detail',
                 onRetry: () {
                   app.retryDetail(widget.id, snapshot: widget.snapshot);
                   setState(() => pending = null);
@@ -297,6 +299,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                 onTap: () => env.go('/list'),
               );
             shown = n;
+            // 상세를 받았으면 상세 흐름의 업데이트 안내 자동 확인 횟수를 새로 센다.
+            MaintenancePanel.reset('detail');
             return _content(context, n);
           },
         ),

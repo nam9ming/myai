@@ -51,8 +51,8 @@ class FeedGate extends StatelessWidget {
         onRetry: () => unawaited(app.reload()),
         onRefresh: () => unawaited(app.reload()),
       );
-    // 소식을 받았으면 업데이트 안내의 자동 확인 횟수를 새로 센다.
-    MaintenancePanel.reset();
+    // 목록을 받았으면(오류 없음) 목록 흐름의 업데이트 안내 자동 확인 횟수를 새로 센다.
+    MaintenancePanel.reset('feed');
     return child;
   }
 }
