@@ -721,7 +721,8 @@ class IllustrationTag extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     '분류 그림 · 공지 원본 아님',
     semanticsLabel: '분류 그림, $label. 공지 원본 이미지가 아니에요.',
-    style: type(11, color: Palette.sub, height: 1.4),
+    // 흰 배경 대비 4.5:1 이상(본문 글자색).
+    style: type(11, color: Palette.ink, height: 1.4),
   );
 }
 
