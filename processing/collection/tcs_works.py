@@ -162,6 +162,52 @@ def select_records(records: list[dict]) -> tuple[list, list]:
     return matched, review
 
 
+def _date(value: str | None) -> str | None:
+    """'20270701' → '2027-07-01'. 모양이 다르면 원문 그대로(해석하지 않는다)."""
+    text = (value or "").strip()
+    return f"{text[:4]}-{text[4:6]}-{text[6:]}" if re.fullmatch(r"[0-9]{8}", text) else (text or None)
+
+
+def _clock(value: str | None) -> str | None:
+    """'0900' → '09:00'. 모양이 다르면 원문 그대로."""
+    text = (value or "").strip()
+    return f"{text[:2]}:{text[2:]}" if re.fullmatch(r"[0-9]{4}", text) else (text or None)
+
+
+def review_text(fields: dict) -> tuple[str, str]:
+    """선택 행 하나를 D03 검토 입력의 제목·본문으로 만든다.
+
+    제목은 공사명(없으면 공사 위치, 그것도 없으면 일련번호)이다. 본문은 한글 항목명과 원문 값이며,
+    날짜 8자리·시각 4자리는 모양만 'YYYY-MM-DD'·'HH:MM'으로 바꾼다. 열 이름·원시 숫자를 그대로 넘기면
+    AI 정리가 일련번호를 제목으로, 숫자 나열을 일정으로 옮긴다(2026-12-02 실제 공개본에서 확인).
+    """
+    def text(name):
+        value = fields.get(name)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
+    title = text("constName") or text("constRoad") or text("seq") or "UTIC 공사정보"
+    lines = []
+    if text("constName"):
+        lines.append(f"공사명: {text('constName')}")
+    if text("constRoad"):
+        lines.append(f"공사 위치: {text('constRoad')}")
+    start, end = _date(fields.get("constFromDate")), _date(fields.get("constToDate"))
+    if start or end:
+        lines.append(f"공사 기간: {start or '시작일 없음'} ~ {end or '종료일 없음'}")
+    begin, finish = _clock(fields.get("constFromTime")), _clock(fields.get("constToTime"))
+    if begin or finish:
+        lines.append(f"작업 시간: {begin or '시작 시각 없음'} ~ {finish or '종료 시각 없음'}")
+    if text("trafficControl"):
+        lines.append(f"교통 통제: {text('trafficControl')}")
+    if text("poliName"):
+        police = text("poliName")
+        lines.append(f"관할 경찰서: {police if police.endswith('경찰서') else police + '경찰서'}")
+    if text("seq"):
+        lines.append(f"공사 일련번호: {text('seq')}")
+    lines.append("출처: UTIC 교통정보센터 공사정보")
+    return title, "\n".join(lines)
+
+
 def _selection(raw: bytes) -> tuple[bytes, dict]:
     """원본에서 선택 결과와 기록 요약을 만든다. 디코딩·형식·크기 오류는 ValueError로 알린다."""
     text, encoding = decode_csv(raw)

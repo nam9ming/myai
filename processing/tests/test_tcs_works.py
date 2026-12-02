@@ -207,3 +207,37 @@ class ImportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewTextTest(unittest.TestCase):
+    def test_title_is_the_work_name_and_dates_are_readable(self):
+        title, text = tcs.review_text({
+            "seq": "1310-2024-000240", "poliName": "안성", "constFromDate": "20270701", "constToDate": "20270731",
+            "constFromTime": "0900", "constToTime": "1700", "constRoad": "국도 45호선 동향교 (용인방향)",
+            "trafficControl": None, "constName": "국도 77호선 조암교 등 시설물 보수공사중 교량점검시설 설치",
+        })
+        self.assertEqual(title, "국도 77호선 조암교 등 시설물 보수공사중 교량점검시설 설치")
+        self.assertEqual(text.splitlines(), [
+            "공사명: 국도 77호선 조암교 등 시설물 보수공사중 교량점검시설 설치",
+            "공사 위치: 국도 45호선 동향교 (용인방향)",
+            "공사 기간: 2027-07-01 ~ 2027-07-31",
+            "작업 시간: 09:00 ~ 17:00",
+            "관할 경찰서: 안성경찰서",
+            "공사 일련번호: 1310-2024-000240",
+            "출처: UTIC 교통정보센터 공사정보",
+        ])
+        # 일련번호·원시 열 이름이 제목이나 본문 앞머리로 가지 않는다.
+        self.assertNotIn("constFromDate", text)
+
+    def test_odd_values_stay_as_they_are_and_title_falls_back(self):
+        title, text = tcs.review_text({
+            "seq": "1310-2026-000001", "constFromDate": "2026.1.2", "constToDate": None, "constFromTime": "0000",
+            "constToTime": "2400", "constRoad": " 안성시 일원 ", "trafficControl": "부분통제", "poliName": "안성경찰서",
+        })
+        self.assertEqual(title, "안성시 일원")
+        self.assertIn("공사 기간: 2026.1.2 ~ 종료일 없음", text)
+        self.assertIn("작업 시간: 00:00 ~ 24:00", text)
+        self.assertIn("교통 통제: 부분통제", text)
+        self.assertIn("관할 경찰서: 안성경찰서", text)
+        self.assertEqual(tcs.review_text({"seq": "1310-2026-000002"})[0], "1310-2026-000002")
+
