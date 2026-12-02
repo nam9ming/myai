@@ -300,7 +300,9 @@ class Notice {
   /// 아니면 읍면동이 맞을 때만 보인다. 지역 미확인(unknown)은 '안성시 전체'에서만 보인다.
   bool inDistrict(String selected) {
     if (selected == citywide) return true;
-    if (scope != null)
+    // 시민 공지는 장소 API 범위로 판단한다. 장소를 못 받은 시민 공지(scope 없음)는 지역을 모르므로
+    // 미확인과 같이 '안성시 전체'에서만 보인다(모든 동네에 잘못 보이지 않게).
+    if (scope != null || citizen)
       return scope == 'citywide' || districts.contains(selected);
     return district == citywide || district == selected;
   }

@@ -370,6 +370,9 @@ void main() {
     );
     // 장소 API를 못 받은 시민 공지도 '안성시 전체'로 단정하지 않는다.
     expect(citizen(null, const []).districtLabel, '지역 확인 필요');
+    // 동네 필터에서도 지역을 모르는 공지는 '안성시 전체'에서만 보인다.
+    expect(citizen(null, const []).inDistrict('공도읍'), isFalse);
+    expect(citizen(null, const []).inDistrict(citywide), isTrue);
     // 시제품 공지는 기존 district를 그대로 쓴다.
     expect(
       const Notice(
