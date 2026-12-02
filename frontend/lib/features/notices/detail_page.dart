@@ -174,6 +174,37 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   int? pendingFeed;
   // 마지막으로 보인 본문. 목록 갱신으로 다시 부르는 동안·실패해도 같은 공지면 그대로 보인다.
   Notice? shown;
+  // 사실 행의 '근거 n'을 누르면 해당 원문 문장으로 옮겨 잠깐 강조한다.
+  final _evidenceKeys = <String, GlobalKey>{};
+  String? _highlight;
+  Timer? _highlightTimer;
+
+  @override
+  void dispose() {
+    _highlightTimer?.cancel();
+    super.dispose();
+  }
+
+  void _showEvidence(String id) {
+    final target = _evidenceKeys[id]?.currentContext;
+    if (target == null) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        target,
+        alignment: .15,
+        duration: reducedMotion(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+    setState(() => _highlight = id);
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _highlight = null);
+    });
+  }
+
   @override
   void didUpdateWidget(NoticeDetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -266,12 +297,24 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   /// 상세 본문(요약·본문). 목록 갱신으로 다시 부르는 동안에도 같은 모양으로 그린다.
   Widget _content(BuildContext context, Notice n) {
     final summary = KeyedSubtree(key: summaryKey, child: _summary(context, n));
-    final body = KeyedSubtree(key: contentKey, child: _body(context, n));
     if (mobile(context))
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [summary, const SizedBox(height: 20), body],
+        children: [
+          _header(context, n),
+          const SizedBox(height: 20),
+          summary,
+          KeyedSubtree(key: contentKey, child: _body(context, n)),
+        ],
       );
+    // 읽는 순서: 제목 → 요약 → 공지 내용·근거. 오른쪽 카드는 한눈에 보기와 원문 보기.
+    final body = KeyedSubtree(
+      key: contentKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [_header(context, n), _body(context, n)],
+      ),
+    );
     // 재배치 중 비활성화된 요소를 읽지 않도록 레이아웃 이후 참조한다.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -322,111 +365,135 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         saved != null &&
         n.snapshotId != null &&
         saved['snapshot_id'] != n.snapshotId;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            Text(
-              categories[n.category] ?? '공개 소식',
-              style: type(12, color: Palette.green, weight: FontWeight.w500),
+    final small = mobile(context);
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(small ? 18 : 22),
+      decoration: BoxDecoration(
+        color: small ? Palette.background : Palette.paper,
+        border: small ? null : Border.all(color: Palette.line),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('한눈에 보기', style: type(14, weight: FontWeight.w600)),
+          const SizedBox(height: 14),
+          _fact(
+            '신청 기간',
+            n.applicationText ??
+                (n.applyStart == null && n.deadline == null
+                    ? '신청 기간 미기재'
+                    : dateRange(n.applyStart, n.deadline)),
+          ),
+          _fact('진행 기간', n.scheduleText ?? dateRange(n.start, n.end)),
+          if (n.hours != null) _fact('진행 시간', n.hours!),
+          _fact('장소', n.place ?? '장소 확인 필요'),
+          _fact('대상', n.target),
+          _fact('비용', n.costLabel),
+          if (n.classification != null)
+            _fact('조건 조회', switch (n.classification) {
+              'candidate' => '시간·거리 조건이 맞는 후보',
+              'needs_check' => '추가 확인 필요',
+              'cancelled' => '취소',
+              _ => '계산 결과 확인 필요',
+            }),
+          if (n.api != null && !n.citizen) ...[
+            _fact(
+              '거리',
+              n.api!['distance_m'] == null
+                  ? '계산 결과 미제공'
+                  : '${n.api!['distance_m']}m · 기준: ${_distanceBasis(n.api!['distance_basis'])}',
             ),
-            NoticeBadge(n),
-            if (n.synthetic) Text('예시 자료', style: type(11, color: Palette.sub)),
+            _fact(
+              '시간 중첩',
+              n.api!['time_overlap_minutes'] == null
+                  ? '계산 결과 미제공'
+                  : '${n.api!['time_overlap_minutes']}분',
+            ),
           ],
-        ),
-        const SizedBox(height: 14),
-        Text(
+          if (outdated)
+            Container(
+              padding: const EdgeInsets.all(12),
+              color: Palette.soft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '저장한 뒤 공개본이 바뀌었어요. 현재 내용을 확인한 뒤 저장 정보를 갱신할 수 있어요.',
+                    style: type(12),
+                  ),
+                  UiButton(
+                    '저장 정보 갱신',
+                    quiet: true,
+                    onTap: () {
+                      env.state.refreshSaved(n);
+                      env.toast('현재 공개본으로 저장 정보를 갱신했어요.');
+                    },
+                  ),
+                ],
+              ),
+            ),
+          if (!mobile(context)) ...[
+            const SizedBox(height: 15),
+            _actions(context, n),
+          ],
+          const SizedBox(height: 13),
+          Text(
+            n.synthetic
+                ? '실제 신청 원문이 없는 예시 정보입니다.'
+                : '신청 자격과 최신 일정은 원문에서 확인해주세요.',
+            style: type(11, color: Palette.sub),
+          ),
+          if (sourceRefs(n).any((s) => !fixtureSource(n, s)))
+            UiButton(
+              '원문 주소 확인·복사',
+              quiet: true,
+              icon: 'external',
+              onTap: () => unawaited(showSource(context, n, addressOnly: true)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // 분야·상태, 제목, 기관·지역. 본문 열 맨 위(좁은 화면은 요약 카드 위)에 둔다.
+  Widget _header(BuildContext context, Notice n) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            categories[n.category] ?? '공개 소식',
+            style: type(12, color: Palette.green, weight: FontWeight.w500),
+          ),
+          NoticeBadge(n),
+          if (n.synthetic) Text('예시 자료', style: type(11, color: Palette.sub)),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Semantics(
+        header: true,
+        child: SelectableText(
           n.title,
           style: type(
-            mobile(context) ? 24 : 27,
+            mobile(context) ? 24 : 30,
             weight: FontWeight.w600,
-            height: 1.5,
+            height: 1.45,
             spacing: -1.1,
           ),
         ),
-        const SizedBox(height: 12),
-        Text(
-          '${n.agency} · ${n.districtLabel}',
-          style: type(12, color: Palette.sub),
-        ),
-        const SizedBox(height: 20),
-        _fact(
-          '신청 기간',
-          n.applicationText ??
-              (n.applyStart == null && n.deadline == null
-                  ? '신청 기간 미기재'
-                  : dateRange(n.applyStart, n.deadline)),
-        ),
-        _fact('진행 기간', n.scheduleText ?? dateRange(n.start, n.end)),
-        if (n.hours != null) _fact('진행 시간', n.hours!),
-        _fact('장소', n.place ?? '장소 확인 필요'),
-        _fact('대상', n.target),
-        _fact('비용', n.costLabel),
-        if (n.classification != null)
-          _fact('조건 조회', switch (n.classification) {
-            'candidate' => '시간·거리 조건이 맞는 후보',
-            'needs_check' => '추가 확인 필요',
-            'cancelled' => '취소',
-            _ => '계산 결과 확인 필요',
-          }),
-        if (n.api != null && !n.citizen) ...[
-          _fact(
-            '거리',
-            n.api!['distance_m'] == null
-                ? '계산 결과 미제공'
-                : '${n.api!['distance_m']}m · 기준: ${_distanceBasis(n.api!['distance_basis'])}',
-          ),
-          _fact(
-            '시간 중첩',
-            n.api!['time_overlap_minutes'] == null
-                ? '계산 결과 미제공'
-                : '${n.api!['time_overlap_minutes']}분',
-          ),
-        ],
-        if (outdated)
-          Container(
-            padding: const EdgeInsets.all(12),
-            color: Palette.soft,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '저장한 뒤 공개본이 바뀌었어요. 현재 내용을 확인한 뒤 저장 정보를 갱신할 수 있어요.',
-                  style: type(12),
-                ),
-                UiButton(
-                  '저장 정보 갱신',
-                  quiet: true,
-                  onTap: () {
-                    env.state.refreshSaved(n);
-                    env.toast('현재 공개본으로 저장 정보를 갱신했어요.');
-                  },
-                ),
-              ],
-            ),
-          ),
-        if (!mobile(context)) ...[
-          const SizedBox(height: 15),
-          _actions(context, n),
-        ],
-        const SizedBox(height: 13),
-        Text(
-          n.synthetic ? '실제 신청 원문이 없는 예시 정보입니다.' : '신청 자격과 최신 일정은 원문에서 확인해주세요.',
-          style: type(11, color: Palette.sub),
-        ),
-        if (sourceRefs(n).any((s) => !fixtureSource(n, s)))
-          UiButton(
-            '원문 주소 확인·복사',
-            quiet: true,
-            icon: 'external',
-            onTap: () => unawaited(showSource(context, n, addressOnly: true)),
-          ),
-      ],
-    );
-  }
+      ),
+      const SizedBox(height: 10),
+      Text(
+        '${n.agency} · ${n.districtLabel}',
+        style: type(13, color: Palette.sub),
+      ),
+    ],
+  );
 
   String _distanceBasis(dynamic v) => switch (v) {
     'point' => '기준 지점',
@@ -435,21 +502,36 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     _ => '서버 제공 기준',
   };
   Widget _fact(String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 13),
+    padding: const EdgeInsets.only(bottom: 12),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: 74,
-          child: Text(label, style: type(12, color: Palette.sub)),
+          width: 68,
+          child: Text(label, style: type(12, color: Palette.sub, height: 1.75)),
         ),
-        Expanded(child: Text(value, style: type(13))),
+        Expanded(child: Text(value, style: type(14, height: 1.6))),
       ],
     ),
   );
-  Widget _heading(String text) => Padding(
-    padding: const EdgeInsets.only(top: 28, bottom: 13),
-    child: Text(text, style: type(18, weight: FontWeight.w600, spacing: -.5)),
+  Widget _heading(String text, {String? note}) => Padding(
+    padding: const EdgeInsets.only(top: 40, bottom: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            text,
+            style: type(19, weight: FontWeight.w600, spacing: -.5),
+          ),
+        ),
+        if (note != null) ...[
+          const SizedBox(height: 4),
+          Text(note, style: type(12, color: Palette.sub)),
+        ],
+      ],
+    ),
   );
   Widget _body(BuildContext context, Notice n) {
     final raw = n.api;
@@ -475,13 +557,21 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               ),
             ),
           ),
-        _heading('소식 안내'),
-        SelectableText(
-          n.description.isEmpty
-              ? '공개된 일정과 대상·예외, 근거를 함께 확인해주세요.'
-              : n.description,
-          style: type(14, color: const Color(0xff50584a), height: 1.95),
-        ),
+        // 시민 공지는 AI 요약이 있을 때만 요약 칸을 둔다(없으면 빈 안내 문구 대신 바로 공지 내용으로).
+        if (!n.citizen || n.description.isNotEmpty) ...[
+          n.citizen
+              ? _heading(
+                  '요약',
+                  note: '공지 원문을 AI로 정리한 내용이에요. 아래 근거와 원문으로 확인할 수 있어요.',
+                )
+              : _heading('소식 안내'),
+          SelectableText(
+            n.description.isEmpty
+                ? '공개된 일정과 대상·예외, 근거를 함께 확인해주세요.'
+                : n.description,
+            style: type(15, color: const Color(0xff3d4339), height: 1.9),
+          ),
+        ],
         if (n.synthetic)
           Padding(
             padding: const EdgeInsets.only(top: 18),
@@ -567,7 +657,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           ],
         ],
         if (refs.isNotEmpty) ...[
-          _heading('출처와 확인 시각'),
+          _heading('출처와 확인 시각', note: '이 소식을 가져온 원문과 확인한 시각이에요.'),
           for (final s in refs)
             Container(
               width: double.infinity,
@@ -588,21 +678,23 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                     s['publisher'] as String? ?? '기관 미기재',
                     style: type(12, color: Palette.sub),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '게시일 ${kstText(s['published_date'])}\n원문 확인 ${kstText(s['last_verified_at'])}\n최근 확인 시도 ${kstText(s['latest_check_attempt_at'])}',
-                    style: type(11, color: Palette.sub),
+                  const SizedBox(height: 12),
+                  _sourceFact('게시일', kstText(s['published_date'])),
+                  _sourceFact('원문 확인', kstText(s['last_verified_at'])),
+                  _sourceFact(
+                    '최근 확인 시도',
+                    kstText(s['latest_check_attempt_at']),
                   ),
-                  Text(
+                  _sourceFact(
+                    '확인 상태',
                     s['check_result'] == 'verified'
                         ? '공개본에 기록된 원문 확인 상태: 확인됨'
                         : '공개본에 기록된 원문 확인 상태: 추가 확인 필요',
-                    style: type(11, color: Palette.sub),
                   ),
                   if (s['current_last_verified_at'] != null)
-                    Text(
-                      '공개본 생성 시 확보한 확인 시각 ${kstText(s['current_last_verified_at'])}',
-                      style: type(11, color: Palette.sub),
+                    _sourceFact(
+                      '공개본 생성 시',
+                      '확보한 확인 시각 ${kstText(s['current_last_verified_at'])}',
                     ),
                   UiButton(
                     fixtureSource(n, s) ? '예시 출처 안내' : '원문 보기',
@@ -671,52 +763,107 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     );
   }
 
-  // 시민 공지: 사실 12개를 원문 그대로, 미기재·모호·해당 없음은 그 상태와 사유로 보여 준다.
+  Widget _sourceFact(String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 96,
+          child: Text(label, style: type(12, color: Palette.sub)),
+        ),
+        Expanded(child: Text(value, style: type(12))),
+      ],
+    ),
+  );
+
+  // 시민 공지: 공지에 나온 사실은 원문 그대로 한 줄씩, 근거는 번호를 붙여 한 번만 보여 준다.
+  // 공지에 나오지 않은 항목은 하나로 묶어 반복을 줄이고, 모호한 항목은 사유와 함께 원문 확인을 권한다.
   List<Widget> _citizenBody(Map<String, dynamic> raw) {
-    final quotes = {
+    final quotes = <String, String>{
       for (final e in (raw['evidence'] as List? ?? []).whereType<Map>())
-        e['evidence_id']: e['quote'],
+        if (e['evidence_id'] is String && e['quote'] is String)
+          e['evidence_id'] as String: e['quote'] as String,
     };
+    // 근거 번호는 사실에서 처음 쓰인 순서, 그다음 쓰이지 않은 근거 순서다.
+    final order = <String>[], usedBy = <String, List<String>>{};
+    final shownFacts = <MapEntry<String, Map>>[];
+    final missing = <String>[];
+    final notApplicable = <String>[];
+    for (final entry in citizenFactLabels.entries) {
+      final field = raw[entry.key];
+      final knowledge = field is Map ? field['knowledge'] : null;
+      if (field is Map && (knowledge == 'known' || knowledge == 'ambiguous')) {
+        shownFacts.add(MapEntry(entry.value, field));
+        for (final id
+            in (field['evidence_ids'] as List? ?? []).whereType<String>())
+          if (quotes.containsKey(id)) {
+            if (!order.contains(id)) order.add(id);
+            final labels = usedBy.putIfAbsent(id, () => []);
+            if (!labels.contains(entry.value)) labels.add(entry.value);
+          }
+      } else if (knowledge == 'not_applicable') {
+        final reason = (field as Map)['reason'];
+        notApplicable.add(
+          reason is String ? '${entry.value}: $reason' : entry.value,
+        );
+      } else {
+        missing.add(entry.value);
+      }
+    }
+    for (final id in quotes.keys) if (!order.contains(id)) order.add(id);
+    final number = {for (var i = 0; i < order.length; i++) order[i]: i + 1};
     final history = raw['citizen_history'];
     final entries = history is Map ? history['entries'] as List? ?? [] : [];
     return [
       _heading('공지에서 확인한 내용'),
-      for (final entry in citizenFactLabels.entries)
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _fact(
-              entry.value,
-              citizenFactText(
-                    raw[entry.key],
-                    notStated: entry.key == 'cost' ? '비용 안내 없음' : '공지에 안내 없음',
-                  ) ??
-                  '미기재',
-            ),
-            if (raw[entry.key] is Map &&
-                (raw[entry.key] as Map)['knowledge'] != 'known' &&
-                (raw[entry.key] as Map)['reason'] != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Text(
-                  (raw[entry.key] as Map)['reason'].toString(),
-                  style: type(11, color: Palette.sub),
-                ),
-              ),
-            if (raw[entry.key] is Map)
-              for (final id
-                  in ((raw[entry.key] as Map)['evidence_ids'] as List? ?? [])
-                      .toSet())
-                if (quotes[id] != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: SelectableText(
-                      '근거: ${quotes[id]}',
-                      style: type(11, color: Palette.sub, height: 1.7),
-                    ),
-                  ),
-          ],
+      if (shownFacts.isEmpty)
+        Text(
+          '공지에서 확인한 항목이 없어요. 원문을 확인해주세요.',
+          style: type(14, color: Palette.sub),
         ),
+      for (final fact in shownFacts) _citizenFact(fact.key, fact.value, number),
+      if (missing.isNotEmpty || notApplicable.isNotEmpty)
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 20),
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: Palette.background,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (missing.isNotEmpty) ...[
+                Text('공지에 나오지 않은 내용', style: type(14, weight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Text(missing.join(' · '), style: type(14, height: 1.7)),
+                const SizedBox(height: 4),
+                Text(
+                  '필요하면 원문이나 담당 기관에서 확인해주세요.',
+                  style: type(12, color: Palette.sub),
+                ),
+              ],
+              if (missing.isNotEmpty && notApplicable.isNotEmpty)
+                const SizedBox(height: 14),
+              if (notApplicable.isNotEmpty) ...[
+                Text('해당 없음', style: type(14, weight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                for (final text in notApplicable)
+                  Text(text, style: type(13, color: Palette.sub, height: 1.7)),
+              ],
+            ],
+          ),
+        ),
+      if (order.isNotEmpty) ...[
+        _heading(
+          '원문 근거',
+          note: '위 내용을 가져온 공지 원문 문장이에요. 사실 옆 번호를 누르면 해당 문장으로 이동해요.',
+        ),
+        for (final id in order)
+          _evidence(id, number[id]!, quotes[id]!, usedBy[id]),
+      ],
       if (history is Map) ...[
         _heading('공개 이력'),
         if (history['status'] != 'available')
@@ -728,12 +875,156 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           Text('표시할 공개 이력이 없어요.', style: type(13, color: Palette.sub))
         else
           for (final e in entries.whereType<Map>())
-            Text(
-              '${kstText(e['published_at'])} · ${_citizenHistoryKinds[e['kind']] ?? '공개 상태 확인'}',
-              style: type(12, color: Palette.sub),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                '${kstText(e['published_at'])} · ${_citizenHistoryKinds[e['kind']] ?? '공개 상태 확인'}',
+                style: type(13, color: Palette.sub),
+              ),
             ),
       ],
     ];
+  }
+
+  // 사실 한 줄: 라벨, 원문 값(목록이면 줄마다), 모호하면 사유, 근거 번호.
+  Widget _citizenFact(String label, Map field, Map<String, int> number) {
+    final value = field['value'];
+    final ambiguous = field['knowledge'] == 'ambiguous';
+    // 모호한 항목에 값이 없으면 아래 '원문 확인 필요' 안내만 둔다(같은 말을 두 번 쓰지 않게).
+    final lines = value is List
+        ? value.map((e) => e.toString()).toList()
+        : value == null
+        ? (ambiguous ? <String>[] : ['원문 확인 필요'])
+        : [value.toString()];
+    final ids = [
+      for (final id
+          in (field['evidence_ids'] as List? ?? []).whereType<String>().toSet())
+        if (number.containsKey(id)) id,
+    ]..sort((a, b) => number[a]!.compareTo(number[b]!));
+    final small = mobile(context);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final line in lines)
+          SelectableText(line, style: type(15, height: 1.7)),
+        if (ambiguous)
+          Padding(
+            padding: EdgeInsets.only(top: lines.isEmpty ? 0 : 4),
+            child: Text(
+              '원문 확인 필요${field['reason'] is String ? ' · ${field['reason']}' : ''}',
+              style: type(
+                lines.isEmpty ? 14 : 12,
+                color: Palette.red,
+                height: 1.6,
+              ),
+            ),
+          ),
+        if (ids.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final id in ids)
+                  _EvidenceChip(number[id]!, onTap: () => _showEvidence(id)),
+              ],
+            ),
+          ),
+      ],
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Palette.line)),
+      ),
+      child: small
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: type(12, color: Palette.sub)),
+                const SizedBox(height: 4),
+                content,
+              ],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 96,
+                  child: Text(
+                    label,
+                    style: type(13, color: Palette.sub, height: 1.95),
+                  ),
+                ),
+                Expanded(child: content),
+              ],
+            ),
+    );
+  }
+
+  // 원문 근거 한 문장. 앞의 목록 기호(❍·○·- 등)만 떼고 글자는 원문 그대로 둔다.
+  Widget _evidence(String id, int no, String quote, List<String>? usedBy) {
+    final text = quote.replaceFirst(RegExp(r'^[\s❍○●◦•·∙\-–※□■▶▷◆◇]+'), '');
+    final active = _highlight == id;
+    return AnimatedContainer(
+      key: _evidenceKeys.putIfAbsent(id, GlobalKey.new),
+      duration: const Duration(milliseconds: 250),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(16, 16, 18, 16),
+      decoration: BoxDecoration(
+        color: active ? Palette.soft : Palette.background,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: active ? Palette.focus : Colors.transparent),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              color: Palette.soft,
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              '$no',
+              style: type(
+                12,
+                color: _evidenceInk,
+                weight: FontWeight.w600,
+                height: 1,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  label: '근거 $no',
+                  child: SelectableText(
+                    text.isEmpty ? quote : text,
+                    style: type(14, height: 1.85),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  usedBy == null || usedBy.isEmpty
+                      ? '함께 기록된 원문 문장'
+                      : '${usedBy.join(' · ')}의 근거',
+                  style: type(12, color: Palette.sub),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _history(String before, String after, String label) => Container(
@@ -805,4 +1096,39 @@ class DetailActions extends StatelessWidget {
       },
     );
   }
+}
+
+// 연주황 바탕에서 글자 대비 4.5:1 이상인 진한 주황.
+const _evidenceInk = Color(0xffa8461f);
+
+/// 사실 옆 '근거 n' 단추. 누르면 원문 근거의 해당 문장으로 이동한다(포커스·누름 표시는 Pressable).
+class _EvidenceChip extends StatelessWidget {
+  final int number;
+  final VoidCallback onTap;
+  const _EvidenceChip(this.number, {required this.onTap});
+  @override
+  Widget build(BuildContext context) => Pressable(
+    label: '근거 $number 보기',
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(14),
+    child: ExcludeSemantics(
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 28),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: Palette.soft,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(
+          '근거 $number',
+          style: type(
+            12,
+            color: _evidenceInk,
+            weight: FontWeight.w600,
+            height: 1.5,
+          ),
+        ),
+      ),
+    ),
+  );
 }

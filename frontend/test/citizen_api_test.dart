@@ -167,11 +167,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('공지에서 확인한 내용'), findsOneWidget);
     expect(find.text('비용 안내 없음'), findsWidgets);
-    expect(find.textContaining('근거: '), findsWidgets);
+    // 공지에 없는 항목은 한 상자에 묶고 항목마다 사유를 되풀이하지 않는다.
+    expect(find.text('공지에 나오지 않은 내용'), findsOneWidget);
+    expect(find.textContaining('거주 요건'), findsOneWidget);
+    expect(find.text('합성 원문에 해당 정보가 명시되지 않음'), findsNothing);
+    // 근거는 번호를 붙여 한 번씩만 보이고, 어느 사실의 근거인지 함께 적는다.
+    expect(find.text('원문 근거'), findsOneWidget);
+    expect(find.text('근거 1'), findsNWidgets(4));
+    expect(find.text('신청 기간 · 진행 일정 · 장소 · 대상의 근거'), findsOneWidget);
+    // 사실 옆 번호를 누르면 그 문장으로 옮겨 잠깐 강조한다.
+    bool highlighted() => find
+        .byWidgetPredicate(
+          (w) =>
+              w is AnimatedContainer &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).color == Palette.soft,
+        )
+        .evaluate()
+        .isNotEmpty;
+    expect(highlighted(), isFalse);
+    await tester.ensureVisible(find.text('근거 1').first);
+    await tester.tap(find.text('근거 1').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(highlighted(), isTrue);
+    await tester.pump(const Duration(seconds: 2));
+    expect(highlighted(), isFalse);
     expect(find.text('공개 이력'), findsOneWidget);
     expect(find.text('거리'), findsNothing);
     expect(find.text('시간 중첩'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('모호한 항목은 값 없이 원문 확인 안내와 사유를 한 번만 보인다', (tester) async {
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        final result = await fallback.request(url, method: method, body: body);
+        if (!url.contains('/citizen/notices/') ||
+            url.contains('/places') ||
+            url.contains('/changes'))
+          return result;
+        final json = jsonDecode(result.body) as Map<String, dynamic>;
+        ((json['data'] as Map)['notice'] as Map)['target'] = {
+          'knowledge': 'ambiguous',
+          'value': null,
+          'reason': '대상 항목에 인원수만 있다.',
+          'evidence_ids': ['body-quote'],
+        };
+        return HttpResult(200, jsonEncode(json));
+      };
+    final list = fixture('citizen-list-response.json');
+    await mount(
+      tester,
+      '/detail?id=${listNotice()['event_id']}&snapshot_id=${list['snapshot_id']}',
+      1200,
+      browser: browser,
+      mode: 'api',
+    );
+    expect(find.text('원문 확인 필요 · 대상 항목에 인원수만 있다.'), findsOneWidget);
+    expect(find.text('원문 확인 필요'), findsNothing);
   });
 
   testWidgets('홈은 시민 공개 목록으로 안내하고 마감 바로가기를 두지 않는다', (tester) async {
