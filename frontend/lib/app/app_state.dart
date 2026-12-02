@@ -191,23 +191,27 @@ class AppState extends ChangeNotifier {
       await reload();
     } else {
       // 목록은 있는데 장소(좌표)를 못 받았으면 지도를 열거나 새로고침할 때 장소만 다시 받는다.
-      // 그 사이 공개본이 교체됐으면 목록과 장소를 함께 새로 받는다.
-      try {
-        await retryPlaces();
-      } on ApiFailure catch (e) {
-        if (e.code != 'SNAPSHOT_RETIRED') rethrow;
-        await reload();
-      }
+      await retryPlaces();
     }
     if (error != null) throw error!;
     return items;
   }
 
   /// 못 받은 장소를 다시 받아 붙인다. 붙으면 목록·지도·동네 필터가 맞춰지고 상세도 다시 부른다.
-  /// 동시에 여러 번 불러도 요청은 하나만 보내고 한 번만 반영한다.
+  /// 그 사이 공개본이 교체됐으면(409) 목록과 장소를 함께 새로 받는다. 동시에 여러 번 불러도
+  /// 요청·반영·교체 복구를 한 번만 하고, 모두 같은 결과를 기다린다.
   Future<void> retryPlaces() =>
-      _placesRetry ??= _retryPlaces().whenComplete(() => _placesRetry = null);
+      _placesRetry ??= _retryOrReload().whenComplete(() => _placesRetry = null);
   Future<void>? _placesRetry;
+
+  Future<void> _retryOrReload() async {
+    try {
+      await _retryPlaces();
+    } on ApiFailure catch (e) {
+      if (e.code != 'SNAPSHOT_RETIRED') rethrow;
+      await reload();
+    }
+  }
 
   Future<void> _retryPlaces() async {
     final repo = repository;

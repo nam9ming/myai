@@ -653,8 +653,13 @@ void main() {
         .where((r) => r.url.endsWith('/citizen/notices'))
         .length;
     final listsBefore = lists();
-    await again.citizenNotices();
+    // 겹쳐 불러도 교체 복구(목록 다시 받기)는 한 번이고 둘 다 새 목록을 받는다.
+    final results = await Future.wait([
+      again.citizenNotices(),
+      again.citizenNotices(),
+    ]);
     expect(lists(), listsBefore + 1);
+    expect(results.every((r) => r.isNotEmpty), isTrue);
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {
