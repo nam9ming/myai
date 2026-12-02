@@ -615,6 +615,7 @@ void main() {
   test('장소 재시도는 겹쳐 불러도 한 번만 요청하고, 공개본이 교체됐으면 목록을 새로 받는다', () async {
     var placesDown = true;
     var retired = false;
+    var listDown = false;
     final fallback = FakeBrowser();
     final browser = FakeBrowser()
       ..responder = (url, method, body) async {
@@ -631,6 +632,11 @@ void main() {
             }),
           );
         if (url.contains('/places') && placesDown)
+          return const HttpResult(503, '{}');
+        // 교체 복구 중의 목록 요청은 조금 늦게 와서, 그 사이 들어온 호출이 복구를 기다리는지 볼 수 있다.
+        if (retired && url.endsWith('/citizen/notices'))
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (listDown && url.endsWith('/citizen/notices'))
           return const HttpResult(503, '{}');
         return fallback.request(url, method: method, body: body);
       };
@@ -675,6 +681,22 @@ void main() {
     final both = await Future.wait([first, during]);
     expect(lists(), before3 + 1);
     expect(both.every((r) => r.isNotEmpty), isTrue);
+    // 복구 중 목록 요청이 실패하면 기다리던 호출도 같은 오류를 받고, 목록을 따로 또 받지 않는다.
+    final fourth = AppState(prototype(), browser, mode: 'api');
+    retired = false;
+    placesDown = true;
+    await fourth.reload();
+    placesDown = false;
+    retired = true;
+    listDown = true;
+    final before4 = lists();
+    final a = fourth.citizenNotices();
+    await Future<void>.delayed(Duration.zero);
+    final b = fourth.citizenNotices();
+    for (final call in [a, b]) {
+      await expectLater(call, throwsA(isA<ApiFailure>()));
+    }
+    expect(lists(), before4 + 1);
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {

@@ -187,9 +187,13 @@ class AppState extends ChangeNotifier {
 
   /// 지도용 시민 공지. 아직 없거나 불러오는 중이면 다시 불러온 뒤 돌려준다.
   Future<List<Notice>> citizenNotices() async {
-    // 장소 재시도·교체 복구가 진행 중이면 그 결과를 먼저 기다린다(복구 중 reload를 겹쳐 시작하지 않게).
+    // 장소 재시도·교체 복구가 진행 중이면 그 결과(성공·실패)를 그대로 쓴다. 기다린 뒤 다시 reload를 시작하지 않는다.
     final pending = _placesRetry;
-    if (pending != null) await pending;
+    if (pending != null) {
+      await pending;
+      if (error != null) throw error!;
+      return items;
+    }
     if (items.isEmpty || loading) {
       await reload();
     } else {
