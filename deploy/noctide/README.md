@@ -82,7 +82,7 @@ root는 배포 계정의 스크립트를 실행하지 않는다. 배포 계정(s
 
 1. 배포 계정에서 `shared/Caddyfile.noctide`를 새로 만들고(`setup.sh`의 `sed` 한 줄), `/etc/caddy/Caddyfile`의 `noctide.dev {` … 맨 앞 칸 `}` 블록만 바꾼 후보를 `shared/Caddyfile.candidate`로 만든다.
 2. 후보가 `caddy adapt`를 통과하고 noctide.dev 블록 밖은 운영 파일과 한 줄도 다르지 않은지 확인한다.
-3. 사람이 아래를 **한 단계씩** 실행한다. 먼저 root 전용 사본(`Caddyfile.next`)을 만들고, 그 뒤로는 이 사본만 보고·검증하고·설치한다(배포 계정 파일이 중간에 바뀌어도 반영되지 않는다).
+3. 사람이 아래를 같은 셸에서 **한 단계씩** 실행한다(`$next`·`$backup`은 그 셸에만 남으므로, 창을 새로 열었으면 실제 경로를 다시 지정한다). 먼저 root 전용 사본(`Caddyfile.next`)을 만들고, 그 뒤로는 이 사본만 보고·검증하고·설치한다(배포 계정 파일이 중간에 바뀌어도 반영되지 않는다).
 
 ```bash
 # ① 이번 적용만 쓰는 root 전용 사본을 만들고 바뀌는 내용을 확인한다(동시에 적용해도 서로 덮어쓰지 않는다).
@@ -90,7 +90,7 @@ next=$(sudo mktemp /etc/caddy/Caddyfile.next.XXXXXX)
 sudo install -m 644 -o root -g wheel ~/myai-deploy/shared/Caddyfile.candidate "$next"
 diff -u /etc/caddy/Caddyfile "$next"
 # ② 확인했으면: 검증 → 백업 → rename 교체 → reload. 앞 단계가 실패하면 뒤 단계는 실행되지 않는다.
-backup=/etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)
+backup=$(sudo mktemp /etc/caddy/Caddyfile.bak.XXXXXX)   # 적용마다 고유한 백업
 sudo /opt/homebrew/opt/caddy/bin/caddy validate --config "$next" \
   && sudo cp -p /etc/caddy/Caddyfile "$backup" \
   && sudo mv "$next" /etc/caddy/Caddyfile \
