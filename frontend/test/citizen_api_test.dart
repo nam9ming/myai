@@ -1103,6 +1103,13 @@ void main() {
     MaintenancePanel.reset('detail:a');
     await tester.pumpWidget(panel('detail:a'));
     expect(seconds(), inInclusiveRange(9, 11));
+    // 공지를 많이 열어도 횟수 항목은 최근 것만 남는다(최대 20개 + 지금 것).
+    MaintenancePanel.reset();
+    for (var i = 0; i < 25; i++) {
+      await tester.pumpWidget(panel('detail:n$i'));
+      await tester.pump(const Duration(seconds: 12));
+    }
+    expect(MaintenancePanel.trackedFlows, lessThanOrEqualTo(21));
     await tester.pumpWidget(const SizedBox());
     MaintenancePanel.reset();
   });

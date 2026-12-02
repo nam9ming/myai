@@ -18,6 +18,9 @@ class MaintenancePanel extends StatefulWidget {
   static final _streaks = <String, int>{};
   static final _lasts = <String, DateTime>{};
 
+  @visibleForTesting
+  static int get trackedFlows => _streaks.length;
+
   /// [flow]의 조회가 성공했을 때 부른다. 흐름을 주지 않으면 모두 지운다(시험용).
   static void reset([String? flow]) {
     if (flow == null) {
@@ -46,10 +49,18 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
   void initState() {
     super.initState();
     final flow = widget.flow;
-    final last = MaintenancePanel._lasts[flow];
-    if (last != null &&
-        DateTime.now().difference(last) > const Duration(minutes: 2))
-      MaintenancePanel.reset(flow);
+    // 2분 넘게 자동 확인이 없던 흐름은 모두 지우고, 남는 흐름은 최근 20개까지만 둔다(공지를 많이 열어도 쌓이지 않게).
+    final now = DateTime.now();
+    final lasts = MaintenancePanel._lasts;
+    for (final key in [...lasts.keys])
+      if (now.difference(lasts[key]!) > const Duration(minutes: 2))
+        MaintenancePanel.reset(key);
+    if (lasts.length > 20) {
+      final oldest = lasts.keys.toList()
+        ..sort((a, b) => lasts[a]!.compareTo(lasts[b]!));
+      for (final key in oldest.take(lasts.length - 20))
+        MaintenancePanel.reset(key);
+    }
     final streak = MaintenancePanel._streaks[flow] ?? 0;
     auto = widget.onRetry != null && streak < MaintenancePanel.maxAuto;
     final base = math.min(
