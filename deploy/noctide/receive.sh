@@ -166,7 +166,7 @@ fi
 
 old_pid=$(service_pid 2>/dev/null || true)
 # 표시는 안내용이라 만들지 못해도 배포는 계속한다.
-: > "$MAINTENANCE" 2>/dev/null || echo "경고: 업데이트 중 표시($MAINTENANCE)를 만들지 못했습니다." >&2
+{ : > "$MAINTENANCE"; } 2>/dev/null || echo "경고: 업데이트 중 표시($MAINTENANCE)를 만들지 못했습니다." >&2
 if restart; then
   for ((second = 0; second < HEALTH_SECONDS; second++)); do
     if healthy; then
