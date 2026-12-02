@@ -231,7 +231,8 @@ class CitizenNoticeRepository implements NoticeRepository {
   final String baseUrl;
   Map<String, dynamic>? envelope;
   int _feedGeneration = 0;
-  // 마지막으로 받은 공개본의 장소 정보. 상세가 목록과 같은 지역을 보이도록 재사용한다.
+  // 화면에 반영된 목록과 함께 받은 장소 정보(실패면 null). 상세가 목록과 같은 지역을 보이도록 재사용한다.
+  // 목록 세대(_feedGeneration)가 맞을 때만 바꾸므로 늦게 온 옛 응답이 덮어쓰지 못한다.
   String? _placesSnapshot;
   Map<String, Map<String, dynamic>>? _placesData;
   CitizenNoticeRepository(this.browser, {required String baseUrl})
@@ -247,10 +248,8 @@ class CitizenNoticeRepository implements NoticeRepository {
     );
     final data = result['data'] as Map<String, dynamic>;
     // 목록을 새로 받을 때는 좌표 반입이 바뀌었을 수 있어 장소도 새로 받는다.
-    final places = await _places(
-      result['snapshot_id'] as String,
-      refresh: true,
-    );
+    final snapshot = result['snapshot_id'] as String;
+    final places = await _places(snapshot);
     final items = (data['notices'] as List? ?? [])
         .whereType<Map>()
         .map(
@@ -263,7 +262,11 @@ class CitizenNoticeRepository implements NoticeRepository {
           ),
         )
         .toList();
-    if (generation == _feedGeneration) envelope = result;
+    if (generation == _feedGeneration) {
+      envelope = result;
+      _placesSnapshot = snapshot;
+      _placesData = places;
+    }
     return items;
   }
 
@@ -293,8 +296,11 @@ class CitizenNoticeRepository implements NoticeRepository {
     if (result['snapshot_id'] != selected)
       throw const ApiFailure('SNAPSHOT_MISMATCH', '선택한 공개본과 상세의 버전이 달라요.');
     final data = result['data'] as Map<String, dynamic>;
-    // 목록과 같은 공개본의 장소 정보를 쓴다(상세로 바로 들어오면 이때 받는다).
-    final places = await _places(selected);
+    // 목록과 같은 공개본이면 목록이 받은 장소 정보를 그대로 쓴다(실패였으면 지역 미확인으로 같게 둔다).
+    // 다른 공개본이거나 상세로 바로 들어오면 그 공개본의 장소를 따로 받는다(캐시는 바꾸지 않는다).
+    final places = _placesSnapshot == selected
+        ? _placesData
+        : await _places(selected);
     return Notice.fromCitizen(
       Map<String, dynamic>.from(data['notice'] as Map),
       sources: data['sources'] as List? ?? const [],
@@ -308,13 +314,7 @@ class CitizenNoticeRepository implements NoticeRepository {
   }
 
   /// 공지별 장소·지역 범위. 받지 못하면 null을 돌려 동네 필터를 기존 방식(시 전체)으로 둔다.
-  Future<Map<String, Map<String, dynamic>>?> _places(
-    String snapshot, {
-    bool refresh = false,
-  }) async {
-    if (!refresh && _placesSnapshot == snapshot && _placesData != null) {
-      return _placesData;
-    }
+  Future<Map<String, Map<String, dynamic>>?> _places(String snapshot) async {
     try {
       final result = await requestEnvelope(
         browser,
@@ -322,16 +322,15 @@ class CitizenNoticeRepository implements NoticeRepository {
         schema,
       );
       if (result['snapshot_id'] != snapshot) return null;
-      final places = {
-        for (final n
-            in ((result['data'] as Map)['notices'] as List? ?? [])
-                .whereType<Map>())
+      // 장소는 부가 정보다. 형식이 틀리면 지역만 미확인으로 두고 공지는 그대로 보인다.
+      final data = result['data'];
+      final notices = data is Map ? data['notices'] : null;
+      if (notices is! List) return null;
+      return {
+        for (final n in notices.whereType<Map>())
           if (n['event_id'] is String)
             n['event_id'] as String: Map<String, dynamic>.from(n),
       };
-      _placesSnapshot = snapshot;
-      _placesData = places;
-      return places;
     } on ApiFailure {
       return null;
     }

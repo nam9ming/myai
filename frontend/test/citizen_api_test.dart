@@ -403,6 +403,44 @@ void main() {
     expect(direct!.districtLabel, '공도읍');
   });
 
+  test('장소 응답이 실패하거나 형식이 틀려도 상세는 열리고 지역만 미확인이다', () async {
+    const id = '20000000-0000-4000-8000-000000000004';
+    const snapshot = '30000000-0000-4000-8000-000000000001';
+    for (final places in [
+      HttpResult(500, '{}'),
+      HttpResult(
+        200,
+        jsonEncode({
+          ...fixture('citizen-places-response.json'),
+          'data': {'notices': '목록 아님'},
+        }),
+      ),
+      HttpResult(
+        200,
+        jsonEncode({
+          ...fixture('citizen-places-response.json'),
+          'data': {
+            'notices': [
+              {'event_id': id, 'scope': 3, 'districts': '공도읍', 'places': {}},
+            ],
+          },
+        }),
+      ),
+    ]) {
+      final fallback = FakeBrowser();
+      final browser = FakeBrowser()
+        ..responder = (url, method, body) async => url.contains('/places')
+            ? places
+            : fallback.request(url, method: method, body: body);
+      final repo = CitizenNoticeRepository(browser, baseUrl: '/api/v1');
+      // 목록도 상세도 열리고, 지역은 같은 '지역 확인 필요'다.
+      final feed = await repo.loadFeed();
+      final detail = await repo.detail(id, snapshot: snapshot);
+      expect(feed.single.districtLabel, '지역 확인 필요');
+      expect(detail!.districtLabel, '지역 확인 필요');
+    }
+  });
+
   group('분류 그림', () {
     test('첫 분야 안에서 제목 키워드로 세부 분류를 고르고 없으면 분야 기본 그림이다', () {
       String id(List<String> c, String t) => citizenIllustration(

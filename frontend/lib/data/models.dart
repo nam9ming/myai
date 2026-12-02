@@ -282,11 +282,13 @@ class Notice {
       snapshotId: snapshot,
       revisionId: j['revision_id'] as String?,
       api: raw,
-      scope: place?['scope'] as String?,
-      districts: (place?['districts'] as List? ?? [])
-          .whereType<String>()
-          .toList(),
-      places: (place?['places'] as List? ?? [])
+      // 장소 정보는 부가 정보라 형식이 틀리면 없는 것으로 본다(공지 변환을 멈추지 않는다).
+      scope: place?['scope'] is String ? place!['scope'] as String : null,
+      districts:
+          (place?['districts'] is List ? place!['districts'] as List : [])
+              .whereType<String>()
+              .toList(),
+      places: (place?['places'] is List ? place!['places'] as List : [])
           .whereType<Map>()
           .map((p) => NoticePlace.fromJson(Map<String, dynamic>.from(p)))
           .whereType<NoticePlace>()
