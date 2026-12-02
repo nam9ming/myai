@@ -59,11 +59,17 @@ class FakeBrowser extends MemoryBrowserServices {
         200,
         jsonEncode(fixture('citizen-places-response.json')),
       );
-    if (url.contains('/citizen/notices/changes'))
-      return HttpResult(
-        200,
-        jsonEncode(fixture('citizen-changes-response.json')),
-      );
+    if (url.contains('/citizen/notices/changes')) {
+      // 서버처럼 kinds가 있으면 그 종류만 돌려준다.
+      final response = fixture('citizen-changes-response.json');
+      final kinds = Uri.parse(url).queryParameters['kinds']?.split(',');
+      if (kinds != null)
+        (response['data']
+            as Map)['changes'] = ((response['data'] as Map)['changes'] as List)
+            .where((c) => kinds.contains((c as Map)['kind']))
+            .toList();
+      return HttpResult(200, jsonEncode(response));
+    }
     if (url.contains('/citizen/notices/'))
       return HttpResult(
         200,

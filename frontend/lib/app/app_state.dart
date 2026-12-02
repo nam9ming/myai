@@ -163,14 +163,19 @@ class AppState extends ChangeNotifier {
       try {
         // 홈 '달라진 소식'은 내용이 바뀌었거나 다시 공개된 공지만 보인다. 공개 목록에서 빠진 공지는
         // 열 수 없고(잘못 넣어 지운 자료 등) 시민이 할 일이 없어 홈에 띄우지 않는다(API에는 그대로 있다).
-        // shortcut: 서버가 최신 100건을 먼저 자르므로 빠진 공지가 100건을 채우면 이전 변경이 안 보인다.
-        //   서버에 종류 거르기(kind)가 생기면 그쪽으로 옮긴다.
-        final found = await repo.changes(limit: 100);
-        if (generation == _generation) {
-          changes = found
+        // 서버가 종류를 먼저 거른 뒤 개수를 자른다(kinds). kinds를 모르는 서버(422)면 100건을 받아 거른다.
+        List<Map<String, dynamic>> found;
+        try {
+          found = await repo.changes(limit: 6, kinds: 'changed,restored');
+        } on ApiFailure catch (e) {
+          if (e.code != 'INVALID_REQUEST') rethrow;
+          found = (await repo.changes(limit: 100))
               .where((c) => c['kind'] != 'withdrawn')
               .take(6)
               .toList();
+        }
+        if (generation == _generation) {
+          changes = found;
           notifyListeners();
         }
       } on ApiFailure {
@@ -181,9 +186,27 @@ class AppState extends ChangeNotifier {
 
   /// 지도용 시민 공지. 아직 없거나 불러오는 중이면 다시 불러온 뒤 돌려준다.
   Future<List<Notice>> citizenNotices() async {
-    if (items.isEmpty || loading) await reload();
+    if (items.isEmpty || loading) {
+      await reload();
+    } else {
+      // 목록은 있는데 장소(좌표)를 못 받았으면 지도를 열거나 새로고침할 때 장소만 다시 받는다.
+      await retryPlaces();
+    }
     if (error != null) throw error!;
     return items;
+  }
+
+  /// 못 받은 장소를 다시 받아 붙인다. 붙으면 목록·지도·동네 필터가 맞춰지고 상세도 다시 부른다.
+  Future<void> retryPlaces() async {
+    final repo = repository;
+    if (repo is! CitizenNoticeRepository || !repo.placesMissing) return;
+    final generation = _generation;
+    final placed = await repo.retryPlaces();
+    if (generation != _generation || placed == null) return;
+    items = placed;
+    _details.clear();
+    feedVersion++;
+    notifyListeners();
   }
 
   void savePreferences(Preferences value) {

@@ -311,7 +311,34 @@ void main() {
     expect(find.text('비용: 5,000원'), findsOneWidget);
     expect(find.text('공개 목록에서 제외'), findsNothing);
     expect(find.text('내려간 합성 공지'), findsNothing);
-    // 빠진 공지가 많아도 바뀐 공지를 찾을 수 있게 넉넉히 받아 거른다.
+    // 서버가 종류를 먼저 거르도록 요청한다.
+    expect(
+      browser.requests.map((r) => r.url),
+      contains(
+        contains('/citizen/notices/changes?limit=6&kinds=changed,restored'),
+      ),
+    );
+  });
+
+  testWidgets('kinds를 모르는 서버면 100건을 받아 빠진 공지를 거른다', (tester) async {
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async => url.contains('kinds=')
+          ? HttpResult(
+              422,
+              jsonEncode({
+                'error': {
+                  'code': 'INVALID_REQUEST',
+                  'message': '지원하는 조회 조건을 확인해 주세요.',
+                  'retryable': false,
+                },
+              }),
+            )
+          : fallback.request(url, method: method, body: body);
+    await mount(tester, '/home', 1200, browser: browser, mode: 'api');
+    await tester.pumpAndSettle();
+    expect(find.text('내용 변경'), findsOneWidget);
+    expect(find.text('내려간 합성 공지'), findsNothing);
     expect(
       browser.requests.map((r) => r.url),
       contains(contains('/citizen/notices/changes?limit=100')),
@@ -507,6 +534,35 @@ void main() {
     });
     expect(failure.code, 'HTTP_ERROR');
     expect(failure.retryable, isFalse);
+  });
+
+  test('장소를 못 받았으면 지도용 목록을 열 때 장소만 다시 받아 붙인다', () async {
+    var placesDown = true;
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async =>
+          placesDown && url.contains('/places')
+          ? const HttpResult(503, '{}')
+          : fallback.request(url, method: method, body: body);
+    final state = AppState(prototype(), browser, mode: 'api');
+    await state.reload();
+    expect(state.items.single.districtLabel, '지역 확인 필요');
+    expect((state.repository as CitizenNoticeRepository).placesMissing, isTrue);
+    placesDown = false;
+    final version = state.feedVersion;
+    final notices = await state.citizenNotices();
+    expect(notices.single.districtLabel, '공도읍');
+    expect(notices.single.places, isNotEmpty);
+    expect(state.feedVersion, greaterThan(version));
+    // 이미 붙었으면 다시 요청하지 않는다.
+    final calls = browser.requests
+        .where((r) => r.url.contains('/places'))
+        .length;
+    await state.citizenNotices();
+    expect(
+      browser.requests.where((r) => r.url.contains('/places')).length,
+      calls,
+    );
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {

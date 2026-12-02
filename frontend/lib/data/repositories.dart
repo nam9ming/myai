@@ -235,6 +235,23 @@ class CitizenNoticeRepository implements NoticeRepository {
   // 목록 세대(_feedGeneration)가 맞을 때만 바꾸므로 늦게 온 옛 응답이 덮어쓰지 못한다.
   String? _placesSnapshot;
   Map<String, Map<String, dynamic>>? _placesData;
+  // 채택된 목록 자료. 장소를 늦게 다시 받았을 때 같은 목록에 붙여 다시 만든다.
+  Map<String, dynamic>? _feedData;
+
+  /// 채택된 목록이 있는데 그 공개본의 장소를 아직 못 받았는지(시간 초과·실패).
+  bool get placesMissing => _feedData != null && _placesData == null;
+
+  /// 못 받은 장소를 다시 받아 같은 목록에 붙인다. 그 사이 목록이 바뀌었거나 또 실패하면 null.
+  Future<List<Notice>?> retryPlaces() async {
+    final data = _feedData, snapshot = _placesSnapshot;
+    if (data == null || snapshot == null || _placesData != null) return null;
+    final generation = _feedGeneration;
+    final fetched = await _places(snapshot);
+    if (generation != _feedGeneration || fetched == null) return null;
+    _placesData = fetched.$2;
+    return _build(data, snapshot, fetched.$2);
+  }
+
   CitizenNoticeRepository(this.browser, {required String baseUrl})
     : baseUrl = baseUrl.replaceFirst(RegExp(r'/$'), '');
 
@@ -262,6 +279,7 @@ class CitizenNoticeRepository implements NoticeRepository {
       envelope = result;
       _placesSnapshot = snapshot;
       _placesData = places;
+      _feedData = data;
     }
     return _build(data, snapshot, places);
   }
@@ -358,11 +376,14 @@ class CitizenNoticeRepository implements NoticeRepository {
   }
 
   /// 최근 공개본끼리 비교한 변경(바뀜·제외·다시 공개). 홈의 '달라진 소식'에 쓴다.
-  Future<List<Map<String, dynamic>>> changes({int limit = 6}) async {
+  Future<List<Map<String, dynamic>>> changes({
+    int limit = 6,
+    String? kinds,
+  }) async {
     final selected = snapshot;
     final result = await requestEnvelope(
       browser,
-      '$baseUrl/citizen/notices/changes?limit=$limit${selected == null ? '' : '&snapshot_id=${Uri.encodeQueryComponent(selected)}'}',
+      '$baseUrl/citizen/notices/changes?limit=$limit${kinds == null ? '' : '&kinds=$kinds'}${selected == null ? '' : '&snapshot_id=${Uri.encodeQueryComponent(selected)}'}',
       schema,
     );
     return ((result['data'] as Map)['changes'] as List? ?? [])
