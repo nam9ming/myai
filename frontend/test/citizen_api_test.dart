@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/core/ui.dart';
+import 'package:yeogi_it/data/illustrations.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/data/repositories.dart';
 import 'package:yeogi_it/features/nearby/data.dart';
@@ -336,5 +339,73 @@ void main() {
     // 시제품 모드는 기존 시제품 설정을 그대로 쓴다.
     final local = AppState(prototype(), FakeBrowser());
     expect(local.districts, local.prototype.districts);
+  });
+
+  group('분류 그림', () {
+    test('첫 분야 안에서 제목 키워드로 세부 분류를 고르고 없으면 분야 기본 그림이다', () {
+      String id(List<String> c, String t) => citizenIllustration(
+        c,
+        t,
+        '00000000-0000-4000-8000-000000000000',
+      )!.asset;
+      expect(
+        id(['construction_traffic'], '양성면 시도19호선 보도신설공사'),
+        'kinds/ct-road-1.svg',
+      );
+      expect(
+        id(['construction_traffic'], '1310-2026-000385'),
+        'kinds/ct-traffic-1.svg',
+      );
+      expect(
+        id(['education', 'culture'], '바리스타 1급 자격증 과정'),
+        'kinds/edu-cooking-1.svg',
+      );
+      expect(
+        id(['culture'], '제1회 안성시 파크골프협회장배 파크골프대회'),
+        'kinds/cul-sports-1.svg',
+      );
+      expect(id(['living'], '분실물 신고 및 습득물 확인 안내'), 'kinds/living-1.svg');
+      expect(citizenIllustration(['unknown'], '제목', 'a'), isNull);
+      expect(citizenIllustration([], '제목', 'a'), isNull);
+    });
+
+    test('색 조합은 event_id 마지막 16진수의 홀짝으로 고정된다', () {
+      expect(
+        citizenIllustration(['support'], '청년월세', 'x-0')!.asset,
+        'kinds/sup-youth-1.svg',
+      );
+      expect(
+        citizenIllustration(['support'], '청년월세', 'x-f')!.asset,
+        'kinds/sup-youth-2.svg',
+      );
+      expect(citizenIllustration(['support'], '청년월세', 'x-a')!.label, '청년');
+    });
+
+    test('모든 분류 그림 파일이 있고 그림 속 분류 이름이 규칙과 같다', () {
+      for (final entry in illustrationCategories.entries) {
+        final kinds = [
+          (entry.key, entry.value),
+          for (final k in illustrationKinds[entry.key]!) (k.$1, k.$2),
+        ];
+        for (final (id, label) in kinds) {
+          for (final variant in [1, 2]) {
+            final file = File('assets/posters/kinds/$id-$variant.svg');
+            expect(file.existsSync(), isTrue, reason: file.path);
+            expect(
+              file.readAsStringSync(),
+              contains('${entry.value} · $label'),
+              reason: file.path,
+            );
+          }
+        }
+      }
+    });
+
+    testWidgets('분류 그림 카드는 신청 대상을 그대로 보이고 분류 그림임을 밝힌다', (tester) async {
+      await mount(tester, '/list', 1200, browser: FakeBrowser(), mode: 'api');
+      await tester.pumpAndSettle();
+      expect(find.byType(IllustrationTag), findsWidgets);
+      expect(find.textContaining('분류 그림 · '), findsWidgets);
+    });
   });
 }

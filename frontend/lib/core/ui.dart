@@ -574,7 +574,10 @@ class _NoticeCardState extends State<NoticeCard> {
     final n = widget.notice,
         env = AppContext.of(context),
         small = mobile(context),
-        hasPoster = n.poster != null;
+            // 시제품 포스터가 없으면 시민 공지의 분류 그림을 쓴다. 분류 그림은 공지 원본 이미지가 아니라 밖에 표시한다.
+            image =
+            n.poster ?? n.illustration?.asset,
+        hasPoster = image != null;
     final open = () => env.go('/detail', {
       'id': n.id,
       if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
@@ -612,7 +615,8 @@ class _NoticeCardState extends State<NoticeCard> {
           ],
         ),
         const SizedBox(height: 8),
-        if (!hasPoster) ...[
+        // 분류 그림은 장식이라 신청 대상은 그대로 보여 준다(시제품 포스터 카드만 생략).
+        if (n.poster == null) ...[
           Text(n.target, style: type(12, color: Palette.sub)),
           const SizedBox(height: 8),
         ],
@@ -652,8 +656,9 @@ class _NoticeCardState extends State<NoticeCard> {
                             ),
                             curve: const Cubic(.2, .8, .2, 1),
                             child: SvgPicture.asset(
-                              'assets/posters/${n.poster}',
+                              'assets/posters/$image',
                               fit: BoxFit.cover,
+                              excludeFromSemantics: n.poster == null,
                               errorBuilder: (_, __, ___) => const ColoredBox(
                                 color: Palette.background,
                                 child: Center(child: Text('포스터를 불러오지 못했어요.')),
@@ -663,6 +668,12 @@ class _NoticeCardState extends State<NoticeCard> {
                         ),
                       ),
                       Positioned(top: 6, right: 6, child: SaveButton(n)),
+                      if (n.poster == null && n.illustration != null)
+                        Positioned(
+                          left: 8,
+                          bottom: 8,
+                          child: IllustrationTag(n.illustration!.label),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 13),
@@ -701,33 +712,76 @@ class _NoticeCardState extends State<NoticeCard> {
   }
 }
 
-class NoticeGrid extends StatelessWidget {
+/// 분류 그림 표시. 실제 행사 사진·포스터로 오해하지 않도록 그림 밖에 읽을 수 있는 크기로 둔다.
+class IllustrationTag extends StatelessWidget {
+  final String label;
+  const IllustrationTag(this.label, {super.key});
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: .92),
+      borderRadius: BorderRadius.circular(99),
+    ),
+    child: Text(
+      '분류 그림 · $label',
+      semanticsLabel: '분류 그림, $label. 공지 원본 이미지가 아니에요.',
+      style: type(11, weight: FontWeight.w600),
+    ),
+  );
+}
+
+class NoticeGrid extends StatefulWidget {
   final List<Notice> notices;
   final bool home;
-  const NoticeGrid(this.notices, {super.key, this.home = false});
+  // step이 있으면 처음 step개만 만들고 '더 보기'로 늘린다(수백 건을 한 번에 그리지 않게).
+  // 조건이 바뀌면 부르는 쪽이 key를 바꿔 처음부터 다시 보인다.
+  final int? step;
+  const NoticeGrid(this.notices, {super.key, this.home = false, this.step});
+  @override
+  State<NoticeGrid> createState() => _NoticeGridState();
+}
+
+class _NoticeGridState extends State<NoticeGrid> {
+  late int shown = widget.step ?? widget.notices.length;
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       final count = mobile(context)
           ? 2
-          : home
+          : widget.home
           ? 4
           : 3;
       final gap = mobile(context)
           ? (MediaQuery.sizeOf(context).width <= 370 ? 12.0 : 15.0)
-          : home
+          : widget.home
           ? 20.0
           : 24.0;
       final width = (c.maxWidth - gap * (count - 1)) / count;
-      return Wrap(
-        spacing: gap,
-        runSpacing: home ? 25 : 30,
+      final visible = widget.step == null
+          ? widget.notices
+          : widget.notices.take(shown).toList();
+      final left = widget.notices.length - visible.length;
+      return Column(
         children: [
-          for (final n in notices)
-            SizedBox(
-              width: width,
-              child: NoticeCard(n, key: ValueKey(n.id)),
+          Wrap(
+            spacing: gap,
+            runSpacing: widget.home ? 25 : 30,
+            children: [
+              for (final n in visible)
+                SizedBox(
+                  width: width,
+                  child: NoticeCard(n, key: ValueKey(n.id)),
+                ),
+            ],
+          ),
+          if (left > 0) ...[
+            const SizedBox(height: 28),
+            UiButton(
+              '더 보기 (남은 $left건)',
+              onTap: () => setState(() => shown += widget.step!),
             ),
+          ],
         ],
       );
     },

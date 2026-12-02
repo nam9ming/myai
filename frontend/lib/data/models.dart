@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'illustrations.dart';
+
 const categories = <String, String>{
   'all': '전체',
   'education': '교육·배움',
@@ -96,6 +98,8 @@ class Notice {
   final String id, category, title, agency, district, target, description;
   final num? cost;
   final String? applyStart, deadline, start, end, hours, place, poster;
+  // 시민 공지의 분야·세부 분류 그림(장식). 시제품 poster와 달리 공지 원본 이미지가 아니다.
+  final Illustration? illustration;
   // 시민 API의 신청 기간·진행 일정·비용은 원문 표현이다. 날짜·금액으로 해석하지 않고 글자 그대로 보여 준다.
   final String? applicationText, scheduleText, costText;
   final List<String> tags, age, conditions;
@@ -124,6 +128,7 @@ class Notice {
     this.hours,
     this.place,
     this.poster,
+    this.illustration,
     this.applicationText,
     this.scheduleText,
     this.costText,
@@ -252,6 +257,11 @@ class Notice {
               .firstOrNull ??
           'unknown',
       title: j['title'] is String ? j['title'] as String : '제목 확인 필요',
+      illustration: citizenIllustration(
+        categoryValues,
+        j['title'] is String ? j['title'] as String : '',
+        j['event_id'] as String,
+      ),
       agency: refs.isEmpty
           ? '출처 확인 필요'
           : refs.first['publisher'] as String? ?? '공개 자료',

@@ -70,6 +70,13 @@ class HomePage extends StatelessWidget {
         .where((n) => n.poster != null && !n.cancelled && !n.uncertain)
         .take(4)
         .toList();
+    // api 홈 상단 그림 카드: 교육·행사 공지 4건(분류 그림).
+    final learn = app.mode == 'api'
+        ? local
+              .where((n) => n.category == 'education' || n.category == 'event')
+              .take(4)
+              .toList()
+        : const <Notice>[];
     final support = filterNotices(
       local,
       const NoticeQuery(category: 'support', open: true, sort: 'deadline'),
@@ -298,16 +305,33 @@ class HomePage extends StatelessWidget {
               _CitizenChanges(app.changes),
               const SizedBox(height: 32),
             ],
+            if (app.mode == 'api' && learn.isNotEmpty) ...[
+              SectionHeading(
+                '가까운 곳에서 배우고, 즐겨요',
+                description: '교육과 행사에서 새로운 일상을 발견해보세요.',
+                action: '전체 보기',
+                onTap: () => env.go('/list'),
+              ),
+              NoticeGrid(learn, home: true),
+              const SizedBox(height: 42),
+            ],
             app.mode == 'api'
-                ? const SectionHeading(
+                ? SectionHeading(
                     '공개된 소식',
                     description: '공지 원문을 AI로 정리한 내용이에요. 신청 전 원문을 확인해주세요.',
+                    action: '전체 보기',
+                    onTap: () => env.go('/list'),
                   )
                 : const SectionHeading(
                     '공개 조회 결과',
                     description: '고정 예시 조건의 후보 결과입니다. 시민 전체 목록과 구분해주세요.',
                   ),
-            NoticeGrid(local),
+            // api 홈은 일부만 보이고 나머지는 목록에서 본다(수백 건을 홈에서 한 번에 그리지 않게).
+            NoticeGrid(
+              app.mode == 'api'
+                  ? local.where((n) => !learn.contains(n)).take(12).toList()
+                  : local,
+            ),
           ],
         ],
       ),

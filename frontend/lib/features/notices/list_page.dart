@@ -224,7 +224,12 @@ class _NoticeListPageState extends State<NoticeListPage> {
                       onTap: () => _apply(f.resetConditions().copyWith(q: '')),
                     )
                   else
-                    NoticeGrid(items),
+                    // 조건이 바뀌면 처음 24건부터 다시 보인다.
+                    NoticeGrid(
+                      items,
+                      key: ValueKey(f.params.toString()),
+                      step: 24,
+                    ),
                 ],
               ),
             ),

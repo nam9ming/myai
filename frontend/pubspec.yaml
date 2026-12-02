@@ -24,6 +24,7 @@ flutter:
     - assets/prototype/
     - assets/markers/
     - assets/posters/
+    - assets/posters/kinds/
     - assets/fonts/NotoSansKR.woff2
   fonts:
     - family: serif
