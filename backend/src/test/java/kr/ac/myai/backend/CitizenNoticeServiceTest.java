@@ -308,6 +308,9 @@ class CitizenNoticeServiceTest {
         var all = service.changes(null, CitizenNoticeService.MAX_CHANGES).path("data").path("changes");
         assertThat(all).hasSize(CitizenNoticeService.MAX_CHANGES);
         for (var change : all) assertThat(change.path("kind").asText()).isEqualTo("withdrawn");
+        // kinds를 생략한 응답은 모든 종류를 고른 것과 같다(기존 응답 그대로).
+        assertThat(service.changes(null, 37, CitizenNoticeService.CHANGE_KINDS).path("data").path("changes"))
+                .isEqualTo(service.changes(null, 37).path("data").path("changes"));
         // 종류를 먼저 거르면 이전 공개본의 변경도 보인다.
         var changes = service.changes(null, 6, java.util.Set.of("changed", "restored")).path("data").path("changes");
         assertThat(changes).hasSize(1);
