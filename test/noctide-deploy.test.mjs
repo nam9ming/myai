@@ -254,6 +254,13 @@ test("백엔드를 다시 띄우는 동안만 업데이트 중 표시를 두고,
   result = receive(root, web, SHA2, { DEPLOY_WEB_ONLY: "1", DEPLOY_RESTART: "exit 9" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(flag), false);
+  // 표시를 만들거나 지우지 못해도(같은 이름의 폴더) 배포는 끝나고 잠금은 풀린다.
+  mkdirSync(flag);
+  result = receive(root, first, SHA);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /경고: 업데이트 중 표시/);
+  assert.equal(existsSync(join(root, ".lock")), false);
+  rmSync(flag, { recursive: true });
   // 새 릴리스가 뜨지 않아 되돌려도 표시는 지운다.
   const bad = bundle(work, "bad", { REVISION: `${SHA2}\n`, "backend.jar": "jar2" });
   result = receive(root, bad, SHA2, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" });
