@@ -409,9 +409,24 @@ void main() {
       expect(find.text('분류 그림 · 공지 원본 아님'), findsWidgets);
     });
 
-    testWidgets('320px 카드에서도 원본 아님 고지가 잘리지 않는다', (tester) async {
-      await mount(tester, '/list', 320, browser: FakeBrowser(), mode: 'api');
+    testWidgets('320px·200% 글자에서도 원본 아님 고지가 그림 밖에 잘리지 않고 보인다', (tester) async {
+      await mount(
+        tester,
+        '/list',
+        320,
+        scale: 2,
+        browser: FakeBrowser(),
+        mode: 'api',
+      );
       await tester.pumpAndSettle();
+      // 그림(SvgPicture)과 같은 Stack 안에 있지 않다 = 그림·저장 버튼을 덮지 않는다.
+      expect(
+        find.ancestor(
+          of: find.byType(IllustrationTag).first,
+          matching: find.byType(Stack),
+        ),
+        findsNothing,
+      );
       final text = tester.widget<Text>(find.text('분류 그림 · 공지 원본 아님').first);
       expect(text.maxLines, isNull);
       expect(text.overflow, isNot(TextOverflow.ellipsis));

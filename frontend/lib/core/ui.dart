@@ -668,19 +668,15 @@ class _NoticeCardState extends State<NoticeCard> {
                         ),
                       ),
                       Positioned(top: 6, right: 6, child: SaveButton(n)),
-                      if (n.poster == null && n.illustration != null)
-                        Positioned(
-                          left: 8,
-                          right: 8,
-                          bottom: 8,
-                          child: Align(
-                            alignment: Alignment.bottomLeft,
-                            child: IllustrationTag(n.illustration!.label),
-                          ),
-                        ),
                     ],
                   ),
-                  const SizedBox(height: 13),
+                  // 분류 그림 고지는 그림 밖 별도 줄에 둔다(큰 글자에서도 그림·저장 버튼을 가리지 않게).
+                  if (n.poster == null && n.illustration != null) ...[
+                    const SizedBox(height: 7),
+                    IllustrationTag(n.illustration!.label),
+                    const SizedBox(height: 6),
+                  ] else
+                    const SizedBox(height: 13),
                   copy,
                 ],
               )
@@ -716,24 +712,16 @@ class _NoticeCardState extends State<NoticeCard> {
   }
 }
 
-/// 분류 그림 표시. 실제 행사 사진·포스터로 오해하지 않도록 그림 밖에 읽을 수 있는 크기로 둔다.
+/// 분류 그림 표시. 실제 행사 사진·포스터로 오해하지 않도록 그림 아래 별도 줄에 읽을 수 있는 크기로 둔다.
+/// 모든 카드 경로(홈·목록·검색·저장)에 같이 붙고, 좁은 카드에서는 잘리지 않고 줄을 바꾼다.
 class IllustrationTag extends StatelessWidget {
   final String label;
   const IllustrationTag(this.label, {super.key});
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: .92),
-      borderRadius: BorderRadius.circular(99),
-    ),
-    // 모든 카드 경로(홈·목록·검색·저장)에서 원본 이미지가 아님을 눈으로도 알 수 있게 쓴다.
-    child: Text(
-      '분류 그림 · 공지 원본 아님',
-      semanticsLabel: '분류 그림, $label. 공지 원본 이미지가 아니에요.',
-      // 좁은 카드에서도 고지가 잘리지 않게 줄을 바꾼다(말줄임 금지).
-      style: type(11, weight: FontWeight.w600, height: 1.3),
-    ),
+  Widget build(BuildContext context) => Text(
+    '분류 그림 · 공지 원본 아님',
+    semanticsLabel: '분류 그림, $label. 공지 원본 이미지가 아니에요.',
+    style: type(11, color: Palette.sub, height: 1.4),
   );
 }
 
