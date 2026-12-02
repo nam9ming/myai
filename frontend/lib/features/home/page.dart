@@ -318,7 +318,7 @@ class HomePage extends StatelessWidget {
             app.mode == 'api'
                 ? SectionHeading(
                     '공개된 소식',
-                    description: '공지 원문을 AI로 정리한 내용이에요. 신청 전 원문을 확인해주세요.',
+                    description: '공지 원문을 AI로 정리한 내용이에요. 그림은 분류를 나타내는 그림이며 공지 원본 이미지가 아니에요.',
                     action: '전체 보기',
                     onTap: () => env.go('/list'),
                   )

@@ -10,6 +10,10 @@ import hashlib
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "build/web").resolve()
 paths = ["index.html", "flutter_bootstrap.js", "main.dart.js", "canvaskit/canvaskit.wasm", "assets/assets/fonts/NotoSansKR.woff2", "assets/assets/fonts/NotoSerifKR.ttf", "assets/assets/posters/books.svg"]
+# 시민 공지 분류 그림(소스의 모든 SVG)이 번들에 들어갔는지 확인한다.
+kinds = sorted(p.name for p in (Path(__file__).resolve().parent.parent / "assets/posters/kinds").glob("*.svg"))
+assert len(kinds) == 74, len(kinds)
+paths += [f"assets/assets/posters/kinds/{name}" for name in kinds]
 for path in paths:
     assert (root / path).is_file(), path
 assert "A new Flutter project" not in (root / "index.html").read_text(encoding="utf-8")
@@ -39,4 +43,4 @@ finally:
     server.shutdown()
     server.server_close()
     thread.join()
-print("PASS: 7 static routes, local CanvasKit/fonts/SVG; no browser or screen control")
+print(f"PASS: {len(paths)} static routes incl. {len(kinds)} category illustrations, local CanvasKit/fonts/SVG; no browser or screen control")

@@ -79,6 +79,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
               : categories[f.category]!,
           description: widget.search
               ? '지역과 관심사에 맞는 소식을 검색해보세요.'
+              : app.mode == 'api'
+              ? '그림은 분류를 나타내는 그림이며 공지 원본 이미지가 아니에요. 신청 전 원문을 확인해요.'
               : '관심 있는 소식을 찾아 신청 조건과 일정을 확인해요.',
         ),
         if (widget.search || f.q.isNotEmpty) ...[
@@ -229,6 +231,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
                       items,
                       key: ValueKey(f.params.toString()),
                       step: 24,
+                      // 상세에서 돌아와도 펼쳐 둔 건수를 그대로 둔다(같은 조건일 때).
+                      memory: '${widget.search}|${f.params}',
                     ),
                 ],
               ),

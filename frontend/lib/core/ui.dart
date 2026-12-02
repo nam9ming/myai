@@ -737,13 +737,23 @@ class NoticeGrid extends StatefulWidget {
   // step이 있으면 처음 step개만 만들고 '더 보기'로 늘린다(수백 건을 한 번에 그리지 않게).
   // 조건이 바뀌면 부르는 쪽이 key를 바꿔 처음부터 다시 보인다.
   final int? step;
-  const NoticeGrid(this.notices, {super.key, this.home = false, this.step});
+  // 같은 memory 값이면 '더 보기'로 펼친 건수를 앱 실행 동안 기억한다.
+  final String? memory;
+  const NoticeGrid(
+    this.notices, {
+    super.key,
+    this.home = false,
+    this.step,
+    this.memory,
+  });
   @override
   State<NoticeGrid> createState() => _NoticeGridState();
 }
 
 class _NoticeGridState extends State<NoticeGrid> {
-  late int shown = widget.step ?? widget.notices.length;
+  static final _shown = <String, int>{};
+  late int shown =
+      _shown[widget.memory] ?? widget.step ?? widget.notices.length;
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
@@ -779,7 +789,10 @@ class _NoticeGridState extends State<NoticeGrid> {
             const SizedBox(height: 28),
             UiButton(
               '더 보기 (남은 $left건)',
-              onTap: () => setState(() => shown += widget.step!),
+              onTap: () => setState(() {
+                shown += widget.step!;
+                if (widget.memory != null) _shown[widget.memory!] = shown;
+              }),
             ),
           ],
         ],

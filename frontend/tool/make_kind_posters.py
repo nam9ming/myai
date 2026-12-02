@@ -366,7 +366,7 @@ KINDS = [
     ("liv-library", "living", "도서관 운영", "LIBRARY NOTICE", ("도서관", "이용 안내."), library, ("forest", "sand")),
     ("liv-clean", "living", "쓰레기·환경", "CLEAN TOWN", ("깨끗한 동네,", "함께 지켜요."), recycle, ("sage", "sky")),
     ("liv-voice", "living", "주민 의견", "YOUR VOICE", ("주민 의견을", "묻는 소식."), bubbles, ("navy", "blush")),
-    ("liv-recruit", "living", "모집·채용", "NOW RECRUITING", ("함께할 사람", "모집 소식."), megaphone, ("coral", "charcoal")),
+    ("liv-recruit", "living", "모집·채용", "RECRUITMENT NOTICE", ("함께할 사람", "모집 소식."), megaphone, ("coral", "charcoal")),
     ("living", "living", "생활정보", "DAILY LIFE", ("알아 두면", "좋은 생활 소식."), calendar, ("sky", "mustard")),
 ]
 
