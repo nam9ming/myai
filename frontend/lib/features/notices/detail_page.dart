@@ -185,6 +185,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   int? pendingFeed;
   // 마지막으로 보인 본문. 목록 갱신으로 다시 부르는 동안·실패해도 같은 공지면 그대로 보인다.
   Notice? shown;
+  // 업데이트 안내의 자동 확인 횟수는 공지·공개본마다 따로 센다.
+  String get _flow => 'detail:${widget.id}:${widget.snapshot ?? ''}';
   // 사실 행의 '근거 n'을 누르면 해당 원문 문장으로 옮겨 잠깐 강조한다.
   final _evidenceKeys = <String, GlobalKey>{};
   String? _highlight;
@@ -274,7 +276,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                   : const ApiFailure('PROTOCOL_ERROR', '상세 응답을 읽지 못했어요.');
               return ApiErrorPanel(
                 error,
-                flow: 'detail',
+                flow: _flow,
                 onRetry: () {
                   app.retryDetail(widget.id, snapshot: widget.snapshot);
                   setState(() => pending = null);
@@ -300,7 +302,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               );
             shown = n;
             // 상세를 받았으면 상세 흐름의 업데이트 안내 자동 확인 횟수를 새로 센다.
-            MaintenancePanel.reset('detail');
+            MaintenancePanel.reset(_flow);
             return _content(context, n);
           },
         ),

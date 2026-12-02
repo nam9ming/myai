@@ -1086,19 +1086,22 @@ void main() {
     );
     // 상세에서 자동 확인을 두 번 하면 상세 간격만 늘어난다.
     for (var i = 0; i < 2; i++) {
-      await tester.pumpWidget(panel('detail'));
+      await tester.pumpWidget(panel('detail:a'));
       await tester.pump(const Duration(seconds: 17));
     }
-    await tester.pumpWidget(panel('detail'));
+    await tester.pumpWidget(panel('detail:a'));
     expect(seconds(), inInclusiveRange(20, 25));
     await tester.pumpWidget(panel('feed'));
     expect(seconds(), inInclusiveRange(9, 11));
+    // 다른 공지의 상세는 따로 센다.
+    await tester.pumpWidget(panel('detail:b'));
+    expect(seconds(), inInclusiveRange(9, 11));
     // 목록이 성공해도 상세 횟수는 그대로, 상세가 성공하면 상세만 새로 센다.
     MaintenancePanel.reset('feed');
-    await tester.pumpWidget(panel('detail'));
+    await tester.pumpWidget(panel('detail:a'));
     expect(seconds(), inInclusiveRange(20, 25));
-    MaintenancePanel.reset('detail');
-    await tester.pumpWidget(panel('detail'));
+    MaintenancePanel.reset('detail:a');
+    await tester.pumpWidget(panel('detail:a'));
     expect(seconds(), inInclusiveRange(9, 11));
     await tester.pumpWidget(const SizedBox());
     MaintenancePanel.reset();
