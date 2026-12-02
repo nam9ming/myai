@@ -317,13 +317,17 @@ class Notice {
   bool get citizen => api?['citizen'] == true;
 
   /// 화면에 보이는 지역. 시민 공지는 장소 API 범위로 쓴다(district는 필터 호환용 기본값이라 늘 '안성시 전체'다).
-  String get districtLabel {
+  String get districtLabel => districtLabelFor(null);
+
+  /// [focus]는 지금 고른·검색한 읍면동이다. 공지 지역에 들어 있으면 그 읍면동을 먼저 보인다.
+  String districtLabelFor(String? focus) {
     if (scope == null && !citizen) return district;
     if (scope == 'citywide') return citywide;
     if (districts.isEmpty) return '지역 확인 필요';
-    return districts.length == 1
-        ? districts.first
-        : '${districts.first} 외 ${districts.length - 1}곳';
+    final first = focus != null && districts.contains(focus)
+        ? focus
+        : districts.first;
+    return districts.length == 1 ? first : '$first 외 ${districts.length - 1}곳';
   }
 
   String get costLabel => cost == null

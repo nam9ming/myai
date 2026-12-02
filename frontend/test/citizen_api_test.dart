@@ -356,6 +356,15 @@ void main() {
     expect(citizen('places', const ['공도읍']).districtLabel, '공도읍');
     expect(citizen('places', const ['공도읍', '대덕면']).districtLabel, '공도읍 외 1곳');
     expect(citizen('unknown', const []).districtLabel, '지역 확인 필요');
+    // 고른·검색한 읍면동이 공지 지역에 있으면 그 읍면동을 먼저 보인다.
+    expect(
+      citizen('places', const ['공도읍', '대덕면']).districtLabelFor('대덕면'),
+      '대덕면 외 1곳',
+    );
+    expect(
+      citizen('places', const ['공도읍', '대덕면']).districtLabelFor('보개면'),
+      '공도읍 외 1곳',
+    );
     // 장소 API를 못 받은 시민 공지도 '안성시 전체'로 단정하지 않는다.
     expect(citizen(null, const []).districtLabel, '지역 확인 필요');
     // 시제품 공지는 기존 district를 그대로 쓴다.
@@ -368,6 +377,30 @@ void main() {
       ).districtLabel,
       '보개면',
     );
+  });
+
+  test('상세는 목록과 같은 공개본의 장소 정보로 지역을 보인다', () async {
+    const id = '20000000-0000-4000-8000-000000000004';
+    const snapshot = '30000000-0000-4000-8000-000000000001';
+    // 목록을 먼저 받은 경우: 장소 정보를 재사용한다(다시 요청하지 않음).
+    final browser = FakeBrowser();
+    final repo = CitizenNoticeRepository(browser, baseUrl: '/api/v1');
+    await repo.loadFeed();
+    final placeCalls = browser.requests
+        .where((r) => r.url.contains('/places'))
+        .length;
+    final viaList = await repo.detail(id, snapshot: snapshot);
+    expect(viaList!.districtLabel, '공도읍');
+    expect(
+      browser.requests.where((r) => r.url.contains('/places')).length,
+      placeCalls,
+    );
+    // 상세로 바로 들어온 경우: 그 공개본의 장소 정보를 받아 같은 지역을 보인다.
+    final direct = await CitizenNoticeRepository(
+      FakeBrowser(),
+      baseUrl: '/api/v1',
+    ).detail(id, snapshot: snapshot);
+    expect(direct!.districtLabel, '공도읍');
   });
 
   group('분류 그림', () {

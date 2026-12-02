@@ -312,7 +312,7 @@ class HomePage extends StatelessWidget {
                 action: '전체 보기',
                 onTap: () => env.go('/list'),
               ),
-              NoticeGrid(learn, home: true),
+              NoticeGrid(learn, home: true, focus: app.settings.district),
               const SizedBox(height: 42),
             ],
             app.mode == 'api'
@@ -328,6 +328,7 @@ class HomePage extends StatelessWidget {
                   ),
             // api 홈은 일부만 보이고 나머지는 목록에서 본다(수백 건을 홈에서 한 번에 그리지 않게).
             NoticeGrid(
+              focus: app.settings.district,
               app.mode == 'api'
                   ? local.where((n) => !learn.contains(n)).take(12).toList()
                   : local,

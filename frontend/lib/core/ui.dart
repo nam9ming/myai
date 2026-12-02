@@ -562,7 +562,9 @@ class _SaveButtonState extends State<SaveButton>
 
 class NoticeCard extends StatefulWidget {
   final Notice notice;
-  const NoticeCard(this.notice, {super.key});
+  // 지금 고른·검색한 읍면동(여러 지역 공지에서 그 읍면동을 먼저 보인다).
+  final String? focus;
+  const NoticeCard(this.notice, {super.key, this.focus});
   @override
   State<NoticeCard> createState() => _NoticeCardState();
 }
@@ -587,7 +589,7 @@ class _NoticeCardState extends State<NoticeCard> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${n.agency} · ${n.districtLabel}',
+          '${n.agency} · ${n.districtLabelFor(widget.focus)}',
           style: type(small ? 10 : 11, color: Palette.sub),
         ),
         const SizedBox(height: 6),
@@ -734,12 +736,15 @@ class NoticeGrid extends StatefulWidget {
   final int? step;
   // 같은 memory 값이면 '더 보기'로 펼친 건수를 앱 실행 동안 기억한다.
   final String? memory;
+  // 지금 고른·검색한 읍면동. 카드가 여러 지역 공지에서 이 읍면동을 먼저 보인다.
+  final String? focus;
   const NoticeGrid(
     this.notices, {
     super.key,
     this.home = false,
     this.step,
     this.memory,
+    this.focus,
   });
   @override
   State<NoticeGrid> createState() => _NoticeGridState();
@@ -776,7 +781,11 @@ class _NoticeGridState extends State<NoticeGrid> {
               for (final n in visible)
                 SizedBox(
                   width: width,
-                  child: NoticeCard(n, key: ValueKey(n.id)),
+                  child: NoticeCard(
+                    n,
+                    key: ValueKey(n.id),
+                    focus: widget.focus,
+                  ),
                 ),
             ],
           ),
