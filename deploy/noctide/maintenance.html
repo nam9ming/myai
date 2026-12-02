@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>업데이트 중 — 여기:it</title>
+  <!--
+    배포 중 웹 파일을 잠깐 찾지 못할 때 Caddy(handle_errors)가 503과 함께 보여 주는 화면.
+    배포 폴더 밖(shared/)에 두어 릴리스가 없어도 열리며, 외부 파일 없이 이 파일 하나로 그린다.
+    색은 앱 토큰(잉크·보조·선·연주황·주황·초록)을 그대로 쓴다.
+  -->
+  <style>
+    :root { --ink:#242724; --sub:#747970; --line:#e9eae5; --paper:#fff; --bg:#fafaf7; --orange:#ee663b; --soft:#fff1e9; --green:#2d6950; --deep:#24543f; }
+    * { box-sizing:border-box; }
+    html, body { margin:0; background:var(--paper); color:var(--ink); }
+    body { font:15px/1.7 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif; word-break:keep-all; -webkit-font-smoothing:antialiased; }
+    a { color:inherit; }
+    .top { height:80px; border-bottom:1px solid var(--line); }
+    .wrap { max-width:1160px; margin:0 auto; padding-inline:32px; }
+    .top .wrap { height:100%; display:flex; align-items:center; }
+    .logo { font-weight:800; font-size:31px; line-height:1; letter-spacing:-1px; text-decoration:none; }
+    .logo b { color:var(--orange); }
+    main { max-width:560px; margin:0 auto; padding:56px 22px 72px; }
+    .scene { aspect-ratio:3/2; border-radius:16px; background:var(--soft); overflow:hidden; }
+    .scene svg { display:block; width:100%; height:100%; }
+    /* 새로 붙이는 소식지 하나만 핀을 축으로 살짝 흔들린다(이 화면의 유일한 움직임). */
+    .fresh { transform-box:view-box; transform-origin:226px 76px; animation:sway 3.2s ease-in-out infinite; }
+    @keyframes sway { 0%,100% { transform:rotate(-5deg); } 50% { transform:rotate(3deg); } }
+    h1 { margin:36px 0 0; font-size:27px; line-height:1.45; font-weight:600; letter-spacing:-1px; }
+    .lead { margin:12px 0 0; color:var(--sub); }
+    .check { margin-top:28px; display:flex; align-items:center; gap:16px; padding:14px 14px 14px 18px; border-radius:12px; background:var(--bg); }
+    .state { flex:1; margin:0; display:flex; align-items:flex-start; gap:10px; font-size:14px; line-height:1.5; }
+    .dot { width:8px; height:8px; flex:none; margin-top:6px; border-radius:50%; background:var(--orange); }
+    .count { display:block; color:var(--sub); font-size:13px; }
+    button { min-height:44px; padding:10px 18px; border:0; border-radius:9px; background:var(--orange); color:#fff; font:inherit; font-size:14px; font-weight:600; cursor:pointer; white-space:nowrap; }
+    button:disabled { opacity:.6; cursor:default; }
+    button:focus-visible, a:focus-visible { outline:3px solid #efab81; outline-offset:3px; border-radius:6px; }
+    .note { margin:40px 0 0; padding-top:20px; border-top:1px solid var(--line); font-size:13px; color:var(--sub); }
+    @media (max-width:760px) {
+      .top { height:65px; }
+      .wrap { padding-inline:22px; }
+      .logo { font-size:26px; }
+      main { padding-top:32px; }
+      h1 { margin-top:28px; font-size:23px; }
+      .check { flex-direction:column; align-items:stretch; gap:12px; }
+      button { width:100%; }
+    }
+    @media (prefers-reduced-motion:reduce) { .fresh { animation:none; transform:rotate(-2deg); } }
+  </style>
+</head>
+<body>
+  <header class="top"><div class="wrap"><a class="logo" href="/" aria-label="여기:it 홈">여기<b>:</b>it</a></div></header>
+  <main>
+    <div class="scene" aria-hidden="true">
+      <svg viewBox="0 0 360 240" focusable="false">
+        <ellipse cx="180" cy="214" rx="122" ry="9" fill="#f6dccb"/>
+        <rect x="112" y="150" width="11" height="64" rx="3" fill="var(--deep)"/>
+        <rect x="237" y="150" width="11" height="64" rx="3" fill="var(--deep)"/>
+        <path d="M78 52 180 20l102 32z" fill="var(--orange)"/>
+        <rect x="88" y="50" width="184" height="112" rx="8" fill="var(--green)"/>
+        <rect x="97" y="59" width="166" height="94" rx="5" fill="#357a5d"/>
+        <g transform="rotate(-4 140 104)">
+          <rect x="112" y="70" width="58" height="70" rx="3" fill="#fff"/>
+          <rect x="121" y="84" width="40" height="5" rx="2.5" fill="var(--line)"/>
+          <rect x="121" y="96" width="32" height="5" rx="2.5" fill="var(--line)"/>
+          <rect x="121" y="108" width="38" height="5" rx="2.5" fill="var(--line)"/>
+          <rect x="121" y="120" width="24" height="5" rx="2.5" fill="var(--line)"/>
+          <circle cx="141" cy="74" r="4" fill="var(--deep)"/>
+        </g>
+        <g class="fresh">
+          <rect x="196" y="72" width="60" height="74" rx="3" fill="#fff"/>
+          <rect x="196" y="72" width="60" height="14" rx="3" fill="var(--orange)"/>
+          <rect x="196" y="80" width="60" height="6" fill="var(--orange)"/>
+          <rect x="205" y="96" width="42" height="5" rx="2.5" fill="var(--line)"/>
+          <rect x="205" y="108" width="34" height="5" rx="2.5" fill="var(--line)"/>
+          <rect x="205" y="120" width="40" height="5" rx="2.5" fill="var(--line)"/>
+          <rect x="205" y="132" width="22" height="5" rx="2.5" fill="var(--line)"/>
+          <circle cx="226" cy="76" r="4.5" fill="var(--ink)"/>
+        </g>
+      </svg>
+    </div>
+    <h1>여기:it을 업데이트하고 있어요</h1>
+    <p class="lead">동네 소식판을 새로 단장하는 중이에요. 보통 1분 안에 끝나고, 끝나면 이 화면이 저절로 새로 고쳐져요.</p>
+    <div class="check">
+      <p class="state"><span class="dot" aria-hidden="true"></span><span><span id="state" role="status">업데이트 중이에요.</span><span id="count" class="count" aria-hidden="true"></span></span></p>
+      <button id="now" type="button">지금 다시 확인</button>
+    </div>
+    <p class="note">업데이트하는 동안에는 소식을 볼 수 없어요. 급한 공지는 <a href="https://www.anseong.go.kr" rel="noopener">안성시청 누리집</a>에서 확인할 수 있어요.</p>
+  </main>
+  <script>
+    (() => {
+      // 사이트가 다시 열렸는지(200) 확인하고, 열리면 새로 고친다. 아직이면 10초부터 5초씩 늘려 최대 30초마다 다시 본다.
+      const state = document.getElementById('state'), count = document.getElementById('count'), now = document.getElementById('now');
+      let wait = 10, timer = 0;
+      const tick = (left) => {
+        count.textContent = `${left}초 뒤 다시 확인해요`;
+        timer = setTimeout(() => (left > 1 ? tick(left - 1) : check()), 1000);
+      };
+      const check = async () => {
+        clearTimeout(timer);
+        now.disabled = true;
+        count.textContent = '확인하고 있어요…';
+        try {
+          const response = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
+          if (response.ok) { state.textContent = '업데이트가 끝났어요. 새로 불러올게요.'; location.reload(); return; }
+        } catch (error) { /* 연결이 끊겨도 아래처럼 다시 기다린다. */ }
+        state.textContent = '아직 업데이트 중이에요.';
+        now.disabled = false;
+        tick(wait);
+        wait = Math.min(wait + 5, 30);
+      };
+      now.addEventListener('click', check);
+      tick(wait);
+    })();
+  </script>
+</body>
+</html>

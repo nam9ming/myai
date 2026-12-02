@@ -18,6 +18,8 @@ MAX_UNPACKED=${DEPLOY_MAX_UNPACKED:-1073741824}  # 풀린 뒤 총크기 1GiB
 KEEP=${DEPLOY_KEEP:-5}
 HEALTH_SECONDS=${DEPLOY_HEALTH_SECONDS:-120}
 WEB_ONLY=0
+# 백엔드를 다시 띄우는 동안만 두는 표시 파일. Caddy가 이 동안의 API 오류를 '업데이트 중'(503 MAINTENANCE)으로 알린다.
+MAINTENANCE="$ROOT/.maintenance"
 [[ ${DEPLOY_WEB_ONLY:-} == 1 ]] && WEB_ONLY=1
 
 fail() { echo "배포 거부: $1" >&2; exit "${2:-2}"; }
@@ -81,6 +83,8 @@ cleanup() {
       stop_service
     fi
   fi
+  # 배포가 끝나면(성공·실패·중단 모두) 업데이트 중 표시를 내린다.
+  rm -f "$MAINTENANCE"
   rmdir "$ROOT/.lock" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -159,6 +163,7 @@ if (( WEB_ONLY )); then
 fi
 
 old_pid=$(service_pid 2>/dev/null || true)
+: > "$MAINTENANCE"
 if restart; then
   for ((second = 0; second < HEALTH_SECONDS; second++)); do
     if healthy; then

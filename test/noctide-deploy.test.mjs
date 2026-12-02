@@ -35,7 +35,7 @@ function receive(root, file, sha, env = {}) {
 }
 
 test("배포 스크립트는 셸 문법이 맞다", () => {
-  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh", "install-daemons.sh"]) {
+  for (const name of ["receive.sh", "run-backend.sh", "setup.sh", "authorize-key.sh", "install-daemons.sh", "apply-caddy.sh"]) {
     const result = spawnSync("bash", ["-n", `${dir}/${name}`], { encoding: "utf8" });
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
@@ -231,6 +231,87 @@ test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔�
   assert.match(caddy, /reverse_proxy 127\.0\.0\.1:8080/);
   assert.match(caddy, /handle \/api\/\* \{\s*respond 404/);
   assert.match(readFileSync(`${dir}/run-backend.sh`, "utf8"), /--server\.address=127\.0\.0\.1 --server\.port=8080/);
+});
+
+test("백엔드를 다시 띄우는 동안만 업데이트 중 표시를 두고, 끝나면(성공·실패 모두) 지운다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  const flag = join(root, ".maintenance");
+  const seen = join(work, "seen-during-web-deploy");
+  const first = bundle(work, "first", { REVISION: `${SHA}\n`, "backend.jar": "jar1", "web/index.html": "<p>1</p>" });
+  // 재시작 명령은 표시 파일이 있을 때만 성공한다.
+  let result = receive(root, first, SHA, { DEPLOY_RESTART: `test -f "${flag}"` });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(flag), false);
+  // 웹 전용 배포는 백엔드를 재시작하지 않으므로 표시를 만들지 않는다.
+  const web = bundle(work, "web", { REVISION: `${SHA2}\n`, "web/index.html": "<p>2</p>" });
+  result = receive(root, web, SHA2, { DEPLOY_WEB_ONLY: "1", DEPLOY_RESTART: "exit 9",
+    DEPLOY_HEALTH: `if test -e "${flag}"; then touch "${seen}"; fi; true` });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(seen), false);
+  // 새 릴리스가 뜨지 않아 되돌려도 표시는 지운다.
+  const bad = bundle(work, "bad", { REVISION: `${SHA2}\n`, "backend.jar": "jar2" });
+  result = receive(root, bad, SHA2, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" });
+  assert.equal(result.status, 4, result.stderr);
+  assert.equal(existsSync(flag), false);
+});
+
+test("Caddy는 백엔드·웹을 처리하지 못할 때만 업데이트 중(표시가 있을 때)·일시 장애를 알린다", () => {
+  const caddy = readFileSync(`${dir}/Caddyfile.noctide`, "utf8");
+  const errors = caddy.slice(caddy.indexOf("handle_errors {"));
+  assert.ok(caddy.indexOf("handle_errors {") > caddy.indexOf("route {"), "오류 안내는 정상 경로 뒤에 둔다");
+  assert.match(errors, /@updating file \{\s*root __ROOT__\s*try_files \/\.maintenance\s*\}/);
+  assert.match(errors, /respond @updating `\{"error":\{"code":"MAINTENANCE",[^`]*"retryable":true\}\}` 503/);
+  assert.match(errors, /respond `\{"error":\{"code":"SERVICE_UNAVAILABLE",[^`]*"retryable":true\}\}` 503/);
+  assert.match(errors, /header Retry-After "10"/);
+  assert.match(errors, /root \* __ROOT__\/shared\s*rewrite \* \/maintenance\.html[\s\S]*file_server \{\s*status 503\s*\}/);
+  // 오류 안내가 백엔드로 새 경로를 열지 않는다.
+  assert.equal((caddy.match(/reverse_proxy/g) || []).length, 1);
+  for (const body of errors.match(/`[^`]*`/g)) JSON.parse(body.slice(1, -1));
+});
+
+test("apply-caddy.sh는 noctide.dev 블록만 바꾸고, 검증 실패면 그대로 두고 적용 실패면 백업으로 되돌린다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  mkdirSync(join(root, "shared"), { recursive: true });
+  writeFileSync(join(root, "shared", "Caddyfile.noctide"), "# 머리 주석\n# 둘째 줄\nnoctide.dev {\n\tnew\n}\n");
+  const target = join(work, "Caddyfile");
+  const oldBlock = "noctide.dev {\n\told\n\thandle {\n\t\tx\n\t}\n}\n";
+  const original = `{\n\temail ops@example.test\n}\nmon.noctide.dev {\n\tmon\n}\n\n${oldBlock}\ncomfy.noctide.dev {\n\tcomfy\n}\n`;
+  writeFileSync(target, original);
+  const fake = join(work, "caddy");
+  const run = (failing) => {
+    writeFileSync(fake, `#!/bin/bash\n[[ $1 == ${failing} ]] && exit 1\nexit 0\n`);
+    chmodSync(fake, 0o755);
+    return spawnSync("bash", [`${dir}/apply-caddy.sh`], { encoding: "utf8",
+      env: { ...process.env, DEPLOY_ROOT: root, CADDY_FILE: target, CADDY_BIN: fake } });
+  };
+  let result = run("validate");
+  assert.notEqual(result.status, 0);
+  assert.equal(readFileSync(target, "utf8"), original);
+  result = run("reload");
+  assert.notEqual(result.status, 0);
+  assert.equal(readFileSync(target, "utf8"), original);
+  result = run("none");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(target, "utf8"), original.replace(oldBlock, "noctide.dev {\n\tnew\n}\n"));
+  assert.ok(readdirSync(work).some((name) => name.startsWith("Caddyfile.bak-")));
+  assert.match(run("none").stdout, /바뀐 내용이 없습니다/);
+  // 블록이 없으면 대상 파일을 건드리지 않고 멈춘다.
+  writeFileSync(target, "mon.noctide.dev {\n}\n");
+  assert.notEqual(run("none").status, 0);
+  assert.equal(readFileSync(target, "utf8"), "mon.noctide.dev {\n}\n");
+});
+
+test("업데이트 중 화면은 외부 파일 없이 열리고 사이트가 열리면 스스로 새로 고친다", () => {
+  const page = readFileSync(`${dir}/maintenance.html`, "utf8");
+  assert.doesNotMatch(page, /<(script|link|img)[^>]+(src|href)=/);
+  assert.match(page, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store' \}\)/);
+  assert.match(page, /location\.reload\(\)/);
+  assert.match(page, /prefers-reduced-motion:reduce/);
+  const setup = readFileSync(`${dir}/setup.sh`, "utf8");
+  assert.match(setup, /install -m 700 [^\n]*"\$HERE\/apply-caddy\.sh" "\$ROOT\/bin\/"/);
+  assert.match(setup, /install -m 600 "\$HERE\/maintenance\.html" "\$ROOT\/shared\/maintenance\.html"/);
 });
 
 test("CI는 python·backend를 동시에 돌리고 check가 둘 다 성공했을 때만 통과한다", () => {
