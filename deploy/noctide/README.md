@@ -8,7 +8,8 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 브라우저 ─(HTTPS)→ Cloudflare ─→ 맥미니 Caddy(root, /etc/caddy/Caddyfile의 noctide.dev 블록)
                                     ├─ /api/v1/citizen/notices(…)  GET·HEAD → 127.0.0.1:8080 백엔드
                                     ├─ 그 밖의 /api/*                → 404
-                                    └─ 나머지                         → ~/myai-deploy/current/web (Flutter 빌드)
+                                    ├─ 나머지                         → ~/myai-deploy/current/web (Flutter 빌드)
+                                    └─ 처리하지 못한 요청(handle_errors) → 503 업데이트 중·일시 장애 안내
 백엔드(시스템 서비스 dev.noctide.myai-backend, 127.0.0.1:8080) ─→ MySQL 8.4(시스템 서비스 dev.noctide.myai-mysql, 127.0.0.1:3307)
 ```
 
@@ -16,6 +17,7 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 - **백엔드:** `127.0.0.1`에만 열어 외부에서 직접 접속할 수 없다. Caddy는 Cloudflare 주소대역에서 온 요청만 받고, 시민 공개 조회만 넘긴다.
 - **프런트:** 같은 출처의 `/api/v1`을 부른다. 앱 기본값이 그대로 맞는다.
 - **공개 자료(API):** 시민 API에는 실제 공지만 나온다. 수집 → AI 추출 → 사람 검토·승인 → 공개를 거친 것뿐이다. 공개 전에는 `503 PUBLIC_DATA_NOT_READY`다.
+- **배포 중 안내:** `receive.sh`는 백엔드를 다시 띄우는 동안만 `~/myai-deploy/.maintenance`를 두고, 끝나면(성공·실패·중단 모두) 지운다. Caddy는 백엔드에 연결하지 못한 시민 API 요청(502·504)을 표시가 있으면 `503 MAINTENANCE`, 없으면 `503 SERVICE_UNAVAILABLE`(둘 다 `retryable: true`, `Retry-After: 10`)로 바꿔 준다. 앱은 `MAINTENANCE`를 받으면 업데이트 중 패널을 보이고 스스로 다시 확인한다. 백엔드가 응답하면 이 안내를 거치지 않으므로 표시가 남아도 서비스를 막지 않는다. 웹 폴더를 잠깐 찾지 못하면 릴리스 밖의 `shared/maintenance.html`(외부 파일 없는 업데이트 중 화면, 다시 열리면 스스로 새로 고침)을 503으로 보인다. 웹 전용 배포는 `current` 링크를 원자적으로 바꿔 끊김이 없어 표시를 만들지 않는다.
 - **화면:** 웹은 `DATA_MODE=api` 빌드라 같은 출처의 시민 API를 부른다. 웹을 보내는 곳은 한 곳뿐이다(아래 [웹 전용 배포](#웹-전용-배포프런트-api-브랜치)). 지도 키(`map-config.js`)는 배포 때 저장소 비밀값 `KAKAO_MAP_JS_KEY`에서 넣는다.
 
 ## 자동 배포 흐름
@@ -65,13 +67,41 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
    - 자체 서명 원본 인증서(`certs/origin.*`, noctide.dev와 `*.noctide.dev`)를 만든다.
    - `authorize-key.sh`로 배포 키를 강제 명령으로 등록한다. 같은 공개키가 다른 옵션으로 이미 있으면 덮어쓰지 않고 중단한다.
    - `shared/Caddyfile.noctide`와 시스템 서비스 plist 두 개(`shared/launchd/`)를 만든다.
+   - `bin/`에 `receive.sh`·`run-backend.sh`를, `shared/`에 배포 중 화면 `maintenance.html`을 둔다.
 2. 같은 계정에서 `sudo deploy/noctide/install-daemons.sh`를 실행한다. 배포 폴더를 바꿨으면 그 경로를 인자로 준다.
    - plist의 `UserName`이 sudo를 실행한 계정인지 확인한 뒤 `/Library/LaunchDaemons`에 설치하고 띄운다.
    - 예전 로그인용 백엔드 서비스(`gui/<uid>/dev.noctide.myai-backend`)가 있으면 내린다.
    - 백엔드 헬스체크가 응답하면 끝난다. 아직 배포된 JAR이 없으면 설치만 하고, 첫 배포 뒤에 뜬다.
    - MySQL 초기화가 끝까지 되면 `mysql/.bootstrapped`를 남긴다. 이 표시 없이 데이터 폴더만 있으면 `setup.sh`는 멈춘다.
 
-다시 실행해도 이미 만든 비밀값, DB, 인증서는 그대로 둔다. root 권한이 필요한 Caddy 적용은 아래처럼 직접 한다.
+다시 실행해도 이미 만든 비밀값, DB, 인증서는 그대로 둔다. root 권한이 필요한 Caddy 적용은 직접 한다.
+
+### Caddy 블록 적용·갱신
+
+root는 배포 계정의 스크립트를 실행하지 않는다. 배포 계정(sudo 없이)이 후보 파일을 만들고, 사람이 root 전용 사본을 확인한 뒤 적용한다.
+
+1. 배포 계정에서 `shared/Caddyfile.noctide`를 새로 만들고(`setup.sh`의 `sed` 한 줄), `/etc/caddy/Caddyfile`의 `noctide.dev {` … 맨 앞 칸 `}` 블록만 바꾼 후보를 `shared/Caddyfile.candidate`로 만든다.
+2. 후보가 `caddy adapt`를 통과하고 noctide.dev 블록 밖은 운영 파일과 한 줄도 다르지 않은지 확인한다.
+3. 사람이 아래를 같은 셸에서 **한 단계씩** 실행한다(`$next`·`$backup`은 그 셸에만 남으므로, 창을 새로 열었으면 실제 경로를 다시 지정한다). 먼저 root 전용 사본(`Caddyfile.next`)을 만들고, 그 뒤로는 이 사본만 보고·검증하고·설치한다(배포 계정 파일이 중간에 바뀌어도 반영되지 않는다).
+
+```bash
+# ① 이번 적용만 쓰는 root 전용 사본을 만들고 바뀌는 내용을 확인한다(동시에 적용해도 서로 덮어쓰지 않는다).
+next=$(sudo mktemp /etc/caddy/Caddyfile.next.XXXXXX)
+sudo install -m 644 -o root -g wheel ~/myai-deploy/shared/Caddyfile.candidate "$next"
+diff -u /etc/caddy/Caddyfile "$next"
+# ② 확인했으면: 검증 → 백업 → rename 교체 → reload. 앞 단계가 실패하면 뒤 단계는 실행되지 않는다.
+backup=$(sudo mktemp /etc/caddy/Caddyfile.bak.XXXXXX)   # 적용마다 고유한 백업
+sudo /opt/homebrew/opt/caddy/bin/caddy validate --config "$next" \
+  && sudo cp -p /etc/caddy/Caddyfile "$backup" \
+  && sudo mv "$next" /etc/caddy/Caddyfile \
+  && sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
+```
+
+reload가 실패하면 미리 만든 백업을 rename으로 되돌린다(복사가 없어 디스크가 차도 된다): `sudo mv "$backup" /etc/caddy/Caddyfile && sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile`. 검증에 실패해 남은 `$next`는 `sudo rm "$next"`로 지운다.
+
+- 배포가 강제 종료(SIGKILL)되면 `.lock`과 `.maintenance`가 남을 수 있다(잠금 잔존은 이 기능 전부터의 동작이다). 진행 중인 배포가 없는지 확인한 뒤 `rm -f ~/myai-deploy/.maintenance; rmdir ~/myai-deploy/.lock`으로 지운다. 표시만 남은 경우는 다음 배포가 시작할 때 지운다. 표시가 남아도 백엔드가 응답하면 서비스에는 영향이 없다.
+
+최초 적용(2026-12-02)은 아래처럼 손으로 했다.
 
 맥미니와 noctide.dev의 기존 사이트(presentation, mon, comfy)는 연구실 서비스가 아니라 맥미니 소유자의 개인 서비스다. presentation 블록은 소유자 요청(2026-12-02)으로 내린다. mon·comfy가 가리키던 인증서 파일은 이미 지워져 있다. 그대로 두면 Caddy를 다시 적용할 때 두 사이트가 함께 내려가므로 새 인증서로 경로만 바꾼다.
 

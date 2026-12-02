@@ -233,6 +233,71 @@ test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔�
   assert.match(readFileSync(`${dir}/run-backend.sh`, "utf8"), /--server\.address=127\.0\.0\.1 --server\.port=8080/);
 });
 
+test("백엔드를 다시 띄우는 동안만 업데이트 중 표시를 두고, 끝나면(성공·실패 모두) 지운다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const root = join(work, "root");
+  const flag = join(root, ".maintenance");
+  const seen = join(work, "seen-during-web-deploy");
+  const first = bundle(work, "first", { REVISION: `${SHA}\n`, "backend.jar": "jar1", "web/index.html": "<p>1</p>" });
+  // 재시작 명령은 표시 파일이 있을 때만 성공한다.
+  let result = receive(root, first, SHA, { DEPLOY_RESTART: `test -f "${flag}"` });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(flag), false);
+  // 웹 전용 배포는 백엔드를 재시작하지 않으므로 표시를 만들지 않는다.
+  const web = bundle(work, "web", { REVISION: `${SHA2}\n`, "web/index.html": "<p>2</p>" });
+  result = receive(root, web, SHA2, { DEPLOY_WEB_ONLY: "1", DEPLOY_RESTART: "exit 9",
+    DEPLOY_HEALTH: `if test -e "${flag}"; then touch "${seen}"; fi; true` });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(seen), false);
+  // 강제 종료된 배포가 남긴 표시는 다음 배포(웹 전용 포함)가 시작할 때 지운다.
+  writeFileSync(flag, "");
+  result = receive(root, web, SHA2, { DEPLOY_WEB_ONLY: "1", DEPLOY_RESTART: "exit 9" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(flag), false);
+  // 표시를 만들거나 지우지 못해도(같은 이름의 폴더) 배포는 끝나고 잠금은 풀린다.
+  mkdirSync(flag);
+  result = receive(root, first, SHA);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /경고: 업데이트 중 표시/);
+  assert.equal(existsSync(join(root, ".lock")), false);
+  rmSync(flag, { recursive: true });
+  // 새 릴리스가 뜨지 않아 되돌려도 표시는 지운다.
+  const bad = bundle(work, "bad", { REVISION: `${SHA2}\n`, "backend.jar": "jar2" });
+  result = receive(root, bad, SHA2, { DEPLOY_HEALTH: "false", DEPLOY_HEALTH_SECONDS: "1" });
+  assert.equal(result.status, 4, result.stderr);
+  assert.equal(existsSync(flag), false);
+});
+
+test("Caddy는 백엔드·웹을 처리하지 못할 때만 업데이트 중(표시가 있을 때)·일시 장애를 알린다", () => {
+  const caddy = readFileSync(`${dir}/Caddyfile.noctide`, "utf8");
+  const errors = caddy.slice(caddy.indexOf("handle_errors {"));
+  assert.ok(caddy.indexOf("handle_errors {") > caddy.indexOf("route {"), "오류 안내는 정상 경로 뒤에 둔다");
+  assert.match(errors, /@updating file \{\s*root __ROOT__\s*try_files \/\.maintenance\s*\}/);
+  assert.match(errors, /respond @updating `\{"error":\{"code":"MAINTENANCE",[^`]*"retryable":true\}\}` 503/);
+  assert.match(errors, /respond `\{"error":\{"code":"SERVICE_UNAVAILABLE",[^`]*"retryable":true\}\}` 503/);
+  assert.match(errors, /header Retry-After "10"/);
+  assert.match(errors, /root \* __ROOT__\/shared\s*rewrite \* \/maintenance\.html[\s\S]*file_server \{\s*status 503\s*\}/);
+  // 안내는 연결 실패(502~504)인 API와 404·5xx인 화면에만 쓰고, 그 밖의 오류는 그대로 둔다.
+  assert.match(errors, /@api \{\s*path \/api\/\*\s*expression `\{err\.status_code\} >= 502 && \{err\.status_code\} <= 504`\s*\}/);
+  assert.match(errors, /@web \{\s*not path \/api\/\*\s*expression `\{err\.status_code\} == 404 \|\| \{err\.status_code\} >= 500`\s*\}/);
+  assert.match(errors, /handle @web \{/);
+  assert.match(errors, /\n\t\thandle \{\s*respond "\{err\.status_code\} \{err\.status_text\}" \{err\.status_code\}\s*\}/);
+  // 오류 안내가 백엔드로 새 경로를 열지 않는다.
+  assert.equal((caddy.match(/reverse_proxy/g) || []).length, 1);
+  for (const body of errors.match(/`\{"[^`]*`/g)) JSON.parse(body.slice(1, -1));
+});
+
+test("업데이트 중 화면은 외부 파일 없이 열리고 사이트가 열리면 스스로 새로 고친다", () => {
+  const page = readFileSync(`${dir}/maintenance.html`, "utf8");
+  assert.doesNotMatch(page, /<(script|link|img)[^>]+(src|href)=/);
+  assert.match(page, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store', signal: abort\.signal \}\)/);
+  assert.match(page, /location\.reload\(\)/);
+  assert.match(page, /new AbortController\(\)[\s\S]*abort\.abort\(\), 8000\)[\s\S]*signal: abort\.signal/);
+  assert.match(page, /prefers-reduced-motion:reduce/);
+  const setup = readFileSync(`${dir}/setup.sh`, "utf8");
+  assert.match(setup, /install -m 600 "\$HERE\/maintenance\.html" "\$ROOT\/shared\/maintenance\.html"/);
+});
+
 test("CI는 python·backend를 동시에 돌리고 check가 둘 다 성공했을 때만 통과한다", () => {
   const ci = readFileSync(".github/workflows/ci.yml", "utf8");
   for (const job of ["python", "backend", "check"]) assert.match(ci, new RegExp(`\\n  ${job}:\\n    name: ${job}\\n`), job);

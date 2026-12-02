@@ -19,6 +19,8 @@ MYSQL=/opt/homebrew/opt/mysql@8.4/bin
 [[ -x $MYSQL/mysqld ]] || brew install mysql@8.4
 mkdir -p "$ROOT"/{bin,shared/launchd,releases,logs,certs,mysql}
 install -m 700 "$HERE/receive.sh" "$HERE/run-backend.sh" "$ROOT/bin/"
+# 배포 중 웹 파일을 찾지 못할 때 Caddy가 보여 주는 화면. 릴리스와 따로 두어 릴리스가 없어도 열린다.
+install -m 600 "$HERE/maintenance.html" "$ROOT/shared/maintenance.html"
 
 if [[ ! -f $ROOT/shared/env ]]; then
   password=$(openssl rand -hex 24)
@@ -98,4 +100,4 @@ done
 "$HERE/authorize-key.sh" "$ROOT" "$PUBKEY"
 
 echo "준비 완료: $ROOT (MySQL 127.0.0.1:3307, 백엔드 127.0.0.1:8080)"
-echo "다음: sudo $HERE/install-daemons.sh 로 시스템 서비스를 설치하고, Caddy 블록 $ROOT/shared/Caddyfile.noctide 를 적용한다."
+echo "다음: sudo $HERE/install-daemons.sh 로 시스템 서비스를 설치하고, Caddy 블록 $ROOT/shared/Caddyfile.noctide 를 적용한다(README)."

@@ -32,4 +32,44 @@ noctide.dev {
 			file_server
 		}
 	}
+
+	# 처리하지 못한 요청의 안내. 배포 중 백엔드를 다시 띄우거나(연결 실패 502·504) 웹 폴더를 잠깐 찾지 못할 때만 쓰인다.
+	# 백엔드가 응답하면 이 블록을 거치지 않으므로 표시 파일이 남아 있어도 서비스를 막지 않는다.
+	handle_errors {
+		# 백엔드에 연결하지 못한 API 요청(502·504)과, 웹 폴더를 찾지 못했거나(404) 서버 오류(5xx)인 화면 요청만 안내한다.
+		# 그 밖의 오류(403 등)는 원래 상태 그대로 둔다.
+		@api {
+			path /api/*
+			expression `{err.status_code} >= 502 && {err.status_code} <= 504`
+		}
+		@web {
+			not path /api/*
+			expression `{err.status_code} == 404 || {err.status_code} >= 500`
+		}
+		# receive.sh가 백엔드를 다시 띄우는 동안만 만드는 표시 파일. 있으면 '업데이트 중'으로 알린다.
+		@updating file {
+			root __ROOT__
+			try_files /.maintenance
+		}
+		handle @api {
+			header Content-Type "application/json; charset=utf-8"
+			header Cache-Control "no-store"
+			header Retry-After "10"
+			respond @updating `{"error":{"code":"MAINTENANCE","message":"여기:it을 업데이트하고 있어요. 잠시 후 자동으로 다시 불러와요.","retryable":true}}` 503
+			respond `{"error":{"code":"SERVICE_UNAVAILABLE","message":"잠시 서버에 연결할 수 없어요. 잠시 후 다시 시도해주세요.","retryable":true}}` 503
+		}
+		# 웹 화면: 릴리스 밖(shared/)의 업데이트 중 화면. 다시 열리면 화면이 스스로 새로 고친다.
+		handle @web {
+			root * __ROOT__/shared
+			rewrite * /maintenance.html
+			header Cache-Control "no-store"
+			file_server {
+				status 503
+			}
+		}
+		# 그 밖의 오류는 상태를 그대로 돌려준다(빈 200으로 끝나지 않게).
+		handle {
+			respond "{err.status_code} {err.status_text}" {err.status_code}
+		}
+	}
 }
