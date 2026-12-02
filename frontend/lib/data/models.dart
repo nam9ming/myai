@@ -580,8 +580,15 @@ class ApiFailure implements Exception {
       currentSnapshotId: j['current_snapshot_id'] is String
           ? j['current_snapshot_id'] as String
           : null,
+      // 서버는 field_errors를 [{field, message}] 목록으로 준다. 예전 Map 모양도 받는다.
       fieldErrors: e['field_errors'] is Map
           ? Map<String, dynamic>.from(e['field_errors'])
+          : e['field_errors'] is List
+          ? {
+              for (final item in (e['field_errors'] as List).whereType<Map>())
+                if (item['field'] is String)
+                  item['field'] as String: item['message'],
+            }
           : {},
     );
   }

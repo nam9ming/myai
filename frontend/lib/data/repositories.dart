@@ -246,7 +246,8 @@ class CitizenNoticeRepository implements NoticeRepository {
     final data = _feedData, snapshot = _placesSnapshot;
     if (data == null || snapshot == null || _placesData != null) return null;
     final generation = _feedGeneration;
-    final fetched = await _places(snapshot);
+    // 공개본이 교체됐으면(SNAPSHOT_RETIRED) 알려서 앱이 새 목록과 장소를 함께 다시 받게 한다.
+    final fetched = await _places(snapshot, reportRetired: true);
     if (generation != _feedGeneration || fetched == null) return null;
     _placesData = fetched.$2;
     return _build(data, snapshot, fetched.$2);
@@ -345,8 +346,9 @@ class CitizenNoticeRepository implements NoticeRepository {
   /// 공지별 장소·지역 범위. 받지 못하면 null을 돌려 동네 필터를 기존 방식(시 전체)으로 둔다.
   /// 공개본 ID와 공지별 장소. [snapshot]이 없으면 현재 공개본이다.
   Future<(String, Map<String, Map<String, dynamic>>)?> _places(
-    String? snapshot,
-  ) async {
+    String? snapshot, {
+    bool reportRetired = false,
+  }) async {
     try {
       final result = await requestEnvelope(
         browser,
@@ -369,7 +371,9 @@ class CitizenNoticeRepository implements NoticeRepository {
               n['event_id'] as String: Map<String, dynamic>.from(n),
         },
       );
-    } catch (_) {
+    } catch (e) {
+      if (reportRetired && e is ApiFailure && e.code == 'SNAPSHOT_RETIRED')
+        rethrow;
       // 장소 조회의 어떤 실패(응답 오류·형식 오류)도 공지 목록을 막지 않는다. 지역만 미확인이다.
       return null;
     }

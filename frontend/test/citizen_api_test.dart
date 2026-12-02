@@ -315,7 +315,7 @@ void main() {
     expect(
       browser.requests.map((r) => r.url),
       contains(
-        contains('/citizen/notices/changes?limit=6&kinds=changed,restored'),
+        contains('/citizen/notices/changes?limit=100&kinds=changed,restored'),
       ),
     );
   });
@@ -330,6 +330,9 @@ void main() {
                 'error': {
                   'code': 'INVALID_REQUEST',
                   'message': '지원하는 조회 조건을 확인해 주세요.',
+                  'field_errors': [
+                    {'field': 'query', 'message': '지원하는 조회 조건을 확인해 주세요.'},
+                  ],
                   'retryable': false,
                 },
               }),
@@ -563,6 +566,95 @@ void main() {
       browser.requests.where((r) => r.url.contains('/places')).length,
       calls,
     );
+  });
+
+  testWidgets('나중에 공개 목록에서 빠진 공지는 바뀜 이력이어도 홈에 띄우지 않는다', (tester) async {
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        final result = await fallback.request(url, method: method, body: body);
+        if (!url.contains('/changes')) return result;
+        final json = jsonDecode(result.body) as Map<String, dynamic>;
+        for (final c in (json['data'] as Map)['changes'] as List)
+          (c as Map)['in_current_snapshot'] = false;
+        return HttpResult(200, jsonEncode(json));
+      };
+    await mount(tester, '/home', 1200, browser: browser, mode: 'api');
+    await tester.pumpAndSettle();
+    expect(find.text('달라진 소식'), findsNothing);
+    expect(find.text('내용 변경'), findsNothing);
+  });
+
+  test('다른 조회 오류에는 종류 없이 다시 받지 않는다', () async {
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async => url.contains('/changes')
+          ? HttpResult(
+              422,
+              jsonEncode({
+                'error': {
+                  'code': 'INVALID_REQUEST',
+                  'message': '변경 개수',
+                  'field_errors': [
+                    {'field': 'limit', 'message': '변경 개수'},
+                  ],
+                  'retryable': false,
+                },
+              }),
+            )
+          : fallback.request(url, method: method, body: body);
+    final state = AppState(prototype(), browser, mode: 'api');
+    await state.reload();
+    expect(
+      browser.requests.where((r) => r.url.contains('/changes')),
+      hasLength(1),
+    );
+    expect(state.changes, isEmpty);
+  });
+
+  test('장소 재시도는 겹쳐 불러도 한 번만 요청하고, 공개본이 교체됐으면 목록을 새로 받는다', () async {
+    var placesDown = true;
+    var retired = false;
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (url.contains('/places') && retired)
+          return HttpResult(
+            409,
+            jsonEncode({
+              'error': {
+                'code': 'SNAPSHOT_RETIRED',
+                'message': '교체',
+                'retryable': false,
+              },
+            }),
+          );
+        if (url.contains('/places') && placesDown)
+          return const HttpResult(503, '{}');
+        return fallback.request(url, method: method, body: body);
+      };
+    final state = AppState(prototype(), browser, mode: 'api');
+    await state.reload();
+    placesDown = false;
+    int places() =>
+        browser.requests.where((r) => r.url.contains('/places')).length;
+    final before = places();
+    final version = state.feedVersion;
+    await Future.wait([state.citizenNotices(), state.citizenNotices()]);
+    expect(places() - before, 1);
+    expect(state.feedVersion, version + 1);
+    // 교체된 공개본: 장소 재시도가 409를 받으면 목록을 새로 받는다.
+    final again = AppState(prototype(), browser, mode: 'api');
+    placesDown = true;
+    await again.reload();
+    placesDown = false;
+    retired = true;
+    int lists() => browser.requests
+        .where((r) => r.url.endsWith('/citizen/notices'))
+        .length;
+    final listsBefore = lists();
+    await again.citizenNotices();
+    expect(lists(), listsBefore + 1);
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {
