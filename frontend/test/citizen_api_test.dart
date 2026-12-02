@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/skeleton.dart';
+import 'package:yeogi_it/main.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/illustrations.dart';
 import 'package:yeogi_it/data/models.dart';
@@ -822,6 +823,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(FeedSkeleton), findsNothing);
     expect(find.byType(NoticeCard), findsWidgets);
+  });
+
+  testWidgets('상세에 바로 들어가면 목록·상세를 기다리는 동안 같은 스켈레톤을 이어 보인다', (tester) async {
+    const id = '20000000-0000-4000-8000-000000000004';
+    final list = Completer<void>(), detail = Completer<void>();
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (url.endsWith('/citizen/notices')) await list.future;
+        if (url.contains('/citizen/notices/$id')) await detail.future;
+        return fallback.request(url, method: method, body: body);
+      };
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    tester.binding.platformDispatcher.defaultRouteNameTestValue =
+        '/detail?id=$id';
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.binding.platformDispatcher.clearDefaultRouteNameTestValue();
+    });
+    final state = AppState(prototype(), browser, mode: 'api');
+    unawaited(state.reload());
+    await tester.pumpWidget(YeogiApp(state: state));
+    await tester.pump(); // 첫 경로 해석
+    await tester.pump(Skeleton.delay);
+    double opacity() => tester
+        .widget<Opacity>(
+          find
+              .ancestor(
+                of: find.byType(DetailSkeleton),
+                matching: find.byType(Opacity),
+              )
+              .first,
+        )
+        .opacity;
+    expect(opacity(), 1);
+    list.complete();
+    await tester.pump();
+    await tester.pump();
+    // 목록이 와도 상세를 기다리는 동안 같은 스켈레톤이 그대로 보인다(다시 숨지 않고 알림도 하나).
+    expect(find.byType(DetailSkeleton), findsOneWidget);
+    expect(opacity(), 1);
+    expect(find.bySemanticsLabel('상세를 불러오는 중'), findsOneWidget);
+    detail.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(DetailSkeleton), findsNothing);
   });
 
   group('분류 그림', () {

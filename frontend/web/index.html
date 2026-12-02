@@ -185,6 +185,9 @@
           location.replace(target.href);
         } else location.reload();
       });
+      // 스켈레톤은 0.3초 뒤 나타난다(sk-show). 그 전에 첫 프레임이 오면 페이드 중에 뒤늦게 비치지 않게 바로 없앤다.
+      let skeletonShown = false;
+      document.getElementById('loading').addEventListener('animationstart', (e) => { if (e.animationName === 'sk-show') skeletonShown = true; });
       window.yeogiStartup = {
         phase(text) { message.textContent = text; },
         fail,
@@ -193,7 +196,7 @@
           performance.mark('yeogi-first-frame');
           const panel = document.getElementById('loading');
           if (!panel) return;
-          if (matchMedia('(prefers-reduced-motion: reduce)').matches) panel.remove();
+          if (!skeletonShown || matchMedia('(prefers-reduced-motion: reduce)').matches) panel.remove();
           else { panel.classList.add('is-exiting'); setTimeout(() => panel.remove(), 220); }
         },
       };

@@ -176,6 +176,8 @@ class NoticeCardSkeleton extends StatelessWidget {
 
 /// 소식 목록·홈 로딩. 실제 화면과 같은 순서·간격으로 자리를 잡는다.
 /// 홈: 작은 제목·큰 제목·설명·일정 안내 줄·구역 제목과 4열 격자. 목록: 결과 건수 줄과 3열 격자. 좁은 화면은 2열.
+/// shortcut: 홈은 운영 자료에서 늘 먼저 나오는 교육·행사 4열 구역을 따른다. 바뀐 소식 구역이 붙거나 교육·행사 공지가 없으면
+/// 실제 배치가 달라진다(자료를 받기 전에는 알 수 없다). 그런 경우가 잦아지면 직전 홈 구성을 기억해 따르게 바꾼다.
 class FeedSkeleton extends StatelessWidget {
   final bool home;
   const FeedSkeleton({super.key, this.home = false});

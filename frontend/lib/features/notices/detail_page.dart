@@ -166,6 +166,8 @@ class NoticeDetailPage extends StatefulWidget {
 }
 
 class _NoticeDetailPageState extends State<NoticeDetailPage> {
+  // 목록을 기다리다 상세를 기다리는 단계로 넘어가도 같은 스켈레톤을 이어 써서 다시 숨거나 알림이 겹치지 않게 한다.
+  final _skeleton = GlobalKey();
   Future<Notice?>? pending;
   final contentKey = GlobalKey(), summaryKey = GlobalKey();
   RenderBox? contentBox, summaryBox;
@@ -185,7 +187,11 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
     if (!app.isPrototype && app.loading && widget.snapshot == null)
-      return const Skeleton(label: '상세를 불러오는 중', child: DetailSkeleton());
+      return Skeleton(
+        key: _skeleton,
+        label: '상세를 불러오는 중',
+        child: const DetailSkeleton(),
+      );
     // 목록이 새로 반영되면(장소 정보 포함) 상세를 다시 불러 지역 표시를 목록과 맞춘다.
     if (pendingFeed != app.feedVersion) {
       pending = null;
@@ -215,9 +221,10 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             if (keep) return _content(context, shown!);
             if (!waiting) shown = null;
             if (result.connectionState != ConnectionState.done)
-              return const Skeleton(
+              return Skeleton(
+                key: _skeleton,
                 label: '상세를 불러오는 중',
-                child: DetailSkeleton(),
+                child: const DetailSkeleton(),
               );
             if (result.hasError) {
               final error = result.error is ApiFailure
