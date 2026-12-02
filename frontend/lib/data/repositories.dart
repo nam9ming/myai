@@ -241,15 +241,22 @@ class CitizenNoticeRepository implements NoticeRepository {
   @override
   Future<List<Notice>> loadFeed() async {
     final generation = ++_feedGeneration;
-    final result = await requestEnvelope(
+    // 장소(부가 정보)는 목록과 동시에 요청하고, 목록이 온 뒤 최대 3초만 기다린다.
+    // 늦거나 실패하거나 다른 공개본이면 지역만 미확인으로 두고 목록을 그대로 쓴다.
+    final listNow = requestEnvelope(
       browser,
       '$baseUrl/citizen/notices',
       schema,
     );
+    final placesNow = _places(null);
+    final result = await listNow;
     final data = result['data'] as Map<String, dynamic>;
-    // 목록을 새로 받을 때는 좌표 반입이 바뀌었을 수 있어 장소도 새로 받는다.
     final snapshot = result['snapshot_id'] as String;
-    final places = await _places(snapshot);
+    final fetched = await placesNow.timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => null,
+    );
+    final places = fetched?.$1 == snapshot ? fetched!.$2 : null;
     final items = (data['notices'] as List? ?? [])
         .whereType<Map>()
         .map(
@@ -312,23 +319,32 @@ class CitizenNoticeRepository implements NoticeRepository {
   }
 
   /// 공지별 장소·지역 범위. 받지 못하면 null을 돌려 동네 필터를 기존 방식(시 전체)으로 둔다.
-  Future<Map<String, Map<String, dynamic>>?> _places(String snapshot) async {
+  /// 공개본 ID와 공지별 장소. [snapshot]이 없으면 현재 공개본이다.
+  Future<(String, Map<String, Map<String, dynamic>>)?> _places(
+    String? snapshot,
+  ) async {
     try {
       final result = await requestEnvelope(
         browser,
-        '$baseUrl/citizen/notices/places?snapshot_id=${Uri.encodeQueryComponent(snapshot)}',
+        snapshot == null
+            ? '$baseUrl/citizen/notices/places'
+            : '$baseUrl/citizen/notices/places?snapshot_id=${Uri.encodeQueryComponent(snapshot)}',
         schema,
       );
-      if (result['snapshot_id'] != snapshot) return null;
+      final id = result['snapshot_id'];
+      if (id is! String || (snapshot != null && id != snapshot)) return null;
       // 장소는 부가 정보다. 형식이 틀리면 지역만 미확인으로 두고 공지는 그대로 보인다.
       final data = result['data'];
       final notices = data is Map ? data['notices'] : null;
       if (notices is! List) return null;
-      return {
-        for (final n in notices.whereType<Map>())
-          if (n['event_id'] is String)
-            n['event_id'] as String: Map<String, dynamic>.from(n),
-      };
+      return (
+        id,
+        {
+          for (final n in notices.whereType<Map>())
+            if (n['event_id'] is String)
+              n['event_id'] as String: Map<String, dynamic>.from(n),
+        },
+      );
     } catch (_) {
       // 장소 조회의 어떤 실패(응답 오류·형식 오류)도 공지 목록을 막지 않는다. 지역만 미확인이다.
       return null;

@@ -87,11 +87,8 @@ void main() {
     final items = await repo.loadFeed();
     expect(items, hasLength(1));
     expect(browser.requests.first.url, '$base/citizen/notices');
-    // 같은 공개본의 장소를 함께 받아 공지에 붙인다.
-    expect(
-      browser.requests[1].url,
-      startsWith('$base/citizen/notices/places?snapshot_id='),
-    );
+    // 장소는 목록과 동시에 현재 공개본으로 받고, 응답의 snapshot_id가 목록과 같을 때만 붙인다.
+    expect(browser.requests[1].url, '$base/citizen/notices/places');
     expect(items.first.scope, 'places');
     expect(items.first.places.single.label, '가상시민센터');
     expect(repo.snapshot, fixture('citizen-list-response.json')['snapshot_id']);
@@ -413,6 +410,50 @@ void main() {
       (await directRepo.detail(id, snapshot: snapshot))!.districtLabel,
       '공도읍',
     );
+  });
+
+  test('장소 응답이 늦어도 목록은 3초 안에 반영되고 지역만 미확인이다', () async {
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (url.contains('/places'))
+          await Future<void>.delayed(const Duration(seconds: 20));
+        return fallback.request(url, method: method, body: body);
+      };
+    final watch = Stopwatch()..start();
+    final feed = await CitizenNoticeRepository(
+      browser,
+      baseUrl: '/api/v1',
+    ).loadFeed();
+    expect(watch.elapsed, lessThan(const Duration(seconds: 6)));
+    expect(feed.single.districtLabel, '지역 확인 필요');
+  });
+
+  testWidgets('목록이 갱신되며 상세를 다시 부르다 실패해도 보던 본문은 그대로다', (tester) async {
+    var failDetail = false;
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async =>
+          failDetail && url.contains('/citizen/notices/2')
+          ? const HttpResult(500, '{}')
+          : fallback.request(url, method: method, body: body);
+    final state = await mount(
+      tester,
+      '/detail?id=20000000-0000-4000-8000-000000000004&snapshot_id=30000000-0000-4000-8000-000000000001',
+      1200,
+      browser: browser,
+      mode: 'api',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('합성 시민 공지 😀'), findsWidgets);
+    failDetail = true;
+    await state.reload();
+    await tester.pump();
+    // 다시 부르는 동안에도 로딩 화면으로 바뀌지 않는다.
+    expect(find.text('합성 시민 공지 😀'), findsWidgets);
+    await tester.pumpAndSettle();
+    expect(find.text('합성 시민 공지 😀'), findsWidgets);
+    expect(find.byType(ApiErrorPanel), findsNothing);
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {

@@ -169,11 +169,15 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   final contentKey = GlobalKey(), summaryKey = GlobalKey();
   RenderBox? contentBox, summaryBox;
   int? pendingFeed;
+  // 마지막으로 보인 본문. 목록 갱신으로 다시 부르는 동안·실패해도 같은 공지면 그대로 보인다.
+  Notice? shown;
   @override
   void didUpdateWidget(NoticeDetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.id != oldWidget.id || widget.snapshot != oldWidget.snapshot)
+    if (widget.id != oldWidget.id || widget.snapshot != oldWidget.snapshot) {
       pending = null;
+      shown = null;
+    }
   }
 
   @override
@@ -195,6 +199,11 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         FutureBuilder<Notice?>(
           future: pending,
           builder: (context, result) {
+            final keep =
+                shown != null &&
+                (result.connectionState != ConnectionState.done ||
+                    result.hasError);
+            if (keep) return _content(context, shown!);
             if (result.connectionState != ConnectionState.done)
               return const Padding(
                 padding: EdgeInsets.all(60),
@@ -233,68 +242,62 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                 action: '목록으로',
                 onTap: () => env.go('/list'),
               );
-            final summary = KeyedSubtree(
-              key: summaryKey,
-              child: _summary(context, n),
-            );
-            final body = KeyedSubtree(
-              key: contentKey,
-              child: _body(context, n),
-            );
-            if (mobile(context))
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [summary, const SizedBox(height: 20), body],
-              );
-            // 재배치 중 비활성화된 요소를 읽지 않도록 레이아웃 이후 참조한다.
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              final left = contentKey.currentContext?.findRenderObject();
-              final right = summaryKey.currentContext?.findRenderObject();
-              contentBox = left is RenderBox ? left : null;
-              summaryBox = right is RenderBox ? right : null;
-            });
-            final position = Scrollable.of(context).position;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: body),
-                SizedBox(
-                  width: MediaQuery.sizeOf(context).width <= 1020 ? 28 : 48,
-                ),
-                SizedBox(
-                  width: MediaQuery.sizeOf(context).width <= 1020 ? 300 : 360,
-                  child: ListenableBuilder(
-                    listenable: position,
-                    builder: (_, child) {
-                      final leftBox = contentBox, rightBox = summaryBox;
-                      final left =
-                              leftBox != null &&
-                                  leftBox.attached &&
-                                  leftBox.hasSize
-                              ? leftBox.size.height
-                              : 0.0,
-                          right =
-                              rightBox != null &&
-                                  rightBox.attached &&
-                                  rightBox.hasSize
-                              ? rightBox.size.height
-                              : 0.0;
-                      final offset = (position.pixels - 60).clamp(
-                        0.0,
-                        math.max(0, left - right),
-                      );
-                      return Transform.translate(
-                        offset: Offset(0, offset.toDouble()),
-                        child: child,
-                      );
-                    },
-                    child: summary,
-                  ),
-                ),
-              ],
-            );
+            shown = n;
+            return _content(context, n);
           },
+        ),
+      ],
+    );
+  }
+
+  /// 상세 본문(요약·본문). 목록 갱신으로 다시 부르는 동안에도 같은 모양으로 그린다.
+  Widget _content(BuildContext context, Notice n) {
+    final summary = KeyedSubtree(key: summaryKey, child: _summary(context, n));
+    final body = KeyedSubtree(key: contentKey, child: _body(context, n));
+    if (mobile(context))
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [summary, const SizedBox(height: 20), body],
+      );
+    // 재배치 중 비활성화된 요소를 읽지 않도록 레이아웃 이후 참조한다.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final left = contentKey.currentContext?.findRenderObject();
+      final right = summaryKey.currentContext?.findRenderObject();
+      contentBox = left is RenderBox ? left : null;
+      summaryBox = right is RenderBox ? right : null;
+    });
+    final position = Scrollable.of(context).position;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: body),
+        SizedBox(width: MediaQuery.sizeOf(context).width <= 1020 ? 28 : 48),
+        SizedBox(
+          width: MediaQuery.sizeOf(context).width <= 1020 ? 300 : 360,
+          child: ListenableBuilder(
+            listenable: position,
+            builder: (_, child) {
+              final leftBox = contentBox, rightBox = summaryBox;
+              final left =
+                      leftBox != null && leftBox.attached && leftBox.hasSize
+                      ? leftBox.size.height
+                      : 0.0,
+                  right =
+                      rightBox != null && rightBox.attached && rightBox.hasSize
+                      ? rightBox.size.height
+                      : 0.0;
+              final offset = (position.pixels - 60).clamp(
+                0.0,
+                math.max(0, left - right),
+              );
+              return Transform.translate(
+                offset: Offset(0, offset.toDouble()),
+                child: child,
+              );
+            },
+            child: summary,
+          ),
         ),
       ],
     );
