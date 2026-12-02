@@ -6,6 +6,7 @@ import '../../core/ui.dart';
 import '../../data/models.dart';
 import '../../platform/nearby_map.dart';
 import 'data.dart';
+import '../../core/skeleton.dart';
 
 class NearbyPage extends StatefulWidget {
   final String? selectedId;
@@ -277,7 +278,10 @@ class _NearbyPageState extends State<NearbyPage> {
                         ],
                       ),
                       if (busy)
-                        const LinearProgressIndicator(color: Palette.orange),
+                        const Skeleton(
+                          label: '주변 소식을 불러오는 중',
+                          child: ListRowsSkeleton(),
+                        ),
                       if (error != null)
                         EmptyPanel(
                           '소식을 불러오지 못했어요',

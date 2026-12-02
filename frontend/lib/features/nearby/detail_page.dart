@@ -4,6 +4,7 @@ import '../../app/app_context.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
 import 'data.dart';
+import '../../core/skeleton.dart';
 
 class NearbyDetailPage extends StatefulWidget {
   final String id;
@@ -40,7 +41,7 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
           ),
           const SizedBox(height: 24),
           if (snapshot.connectionState != ConnectionState.done)
-            const LinearProgressIndicator(color: Palette.orange)
+            const Skeleton(label: '소식을 불러오는 중', child: DetailSkeleton())
           else if (snapshot.hasError)
             EmptyPanel(
               '소식을 불러오지 못했어요',

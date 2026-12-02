@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../app/app_context.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
+import '../../core/skeleton.dart';
 
 String kstText(dynamic value) {
   if (value is! String) return '미기재';
@@ -184,7 +185,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
     if (!app.isPrototype && app.loading && widget.snapshot == null)
-      return const Center(child: CircularProgressIndicator());
+      return const Skeleton(label: '상세를 불러오는 중', child: DetailSkeleton());
     // 목록이 새로 반영되면(장소 정보 포함) 상세를 다시 불러 지역 표시를 목록과 맞춘다.
     if (pendingFeed != app.feedVersion) {
       pending = null;
@@ -214,13 +215,9 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             if (keep) return _content(context, shown!);
             if (!waiting) shown = null;
             if (result.connectionState != ConnectionState.done)
-              return const Padding(
-                padding: EdgeInsets.all(60),
-                child: Center(
-                  child: CircularProgressIndicator(
-                    semanticsLabel: '상세를 불러오는 중',
-                  ),
-                ),
+              return const Skeleton(
+                label: '상세를 불러오는 중',
+                child: DetailSkeleton(),
               );
             if (result.hasError) {
               final error = result.error is ApiFailure

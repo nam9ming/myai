@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_context.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
+import '../../core/skeleton.dart';
 
 class UnsupportedRegion extends StatelessWidget {
   const UnsupportedRegion({super.key});
@@ -36,13 +37,9 @@ class FeedGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppContext.of(context).state;
     if (app.settings.city != '안성시') return const UnsupportedRegion();
+    // 로딩 중에는 실제 목록 모양의 자리 표시를 보인다(첫 화면 스켈레톤과 이어지게).
     if (app.loading)
-      return const Padding(
-        padding: EdgeInsets.all(50),
-        child: Center(
-          child: CircularProgressIndicator(semanticsLabel: '소식을 불러오는 중'),
-        ),
-      );
+      return const Skeleton(label: '소식을 불러오는 중', child: FeedSkeleton());
     if (app.error != null)
       return ApiErrorPanel(
         app.error!,

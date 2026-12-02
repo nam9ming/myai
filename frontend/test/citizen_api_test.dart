@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/core/skeleton.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/illustrations.dart';
 import 'package:yeogi_it/data/models.dart';
@@ -779,6 +781,33 @@ void main() {
       expect(feed.single.districtLabel, '지역 확인 필요');
       expect(detail!.districtLabel, '지역 확인 필요');
     }
+  });
+
+  testWidgets('목록을 불러오는 동안 실제 모양의 스켈레톤을 보인다', (tester) async {
+    Completer<void>? gate;
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (gate != null && url.endsWith('/citizen/notices')) await gate.future;
+        return fallback.request(url, method: method, body: body);
+      };
+    final state = await mount(
+      tester,
+      '/home',
+      1200,
+      browser: browser,
+      mode: 'api',
+    );
+    gate = Completer<void>();
+    unawaited(state.reload());
+    await tester.pump();
+    expect(find.byType(FeedSkeleton), findsOneWidget);
+    expect(find.bySemanticsLabel('소식을 불러오는 중'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(FeedSkeleton), findsNothing);
+    expect(find.byType(NoticeCard), findsWidgets);
   });
 
   group('분류 그림', () {
