@@ -671,8 +671,12 @@ class _NoticeCardState extends State<NoticeCard> {
                       if (n.poster == null && n.illustration != null)
                         Positioned(
                           left: 8,
+                          right: 8,
                           bottom: 8,
-                          child: IllustrationTag(n.illustration!.label),
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: IllustrationTag(n.illustration!.label),
+                          ),
                         ),
                     ],
                   ),
@@ -723,9 +727,12 @@ class IllustrationTag extends StatelessWidget {
       color: Colors.white.withValues(alpha: .92),
       borderRadius: BorderRadius.circular(99),
     ),
+    // 모든 카드 경로(홈·목록·검색·저장)에서 원본 이미지가 아님을 눈으로도 알 수 있게 쓴다.
     child: Text(
-      '분류 그림 · $label',
+      '분류 그림 · 공지 원본 아님',
       semanticsLabel: '분류 그림, $label. 공지 원본 이미지가 아니에요.',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: type(11, weight: FontWeight.w600),
     ),
   );

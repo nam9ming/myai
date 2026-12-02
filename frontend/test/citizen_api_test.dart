@@ -405,7 +405,38 @@ void main() {
       await mount(tester, '/list', 1200, browser: FakeBrowser(), mode: 'api');
       await tester.pumpAndSettle();
       expect(find.byType(IllustrationTag), findsWidgets);
-      expect(find.textContaining('분류 그림 · '), findsWidgets);
+      expect(find.text('분류 그림 · 공지 원본 아님'), findsWidgets);
+    });
+
+    testWidgets('목록은 24건씩 보이고 다시 열어도 펼친 건수를 유지한다', (tester) async {
+      final list = fixture('citizen-list-response.json');
+      final base = Map<String, dynamic>.from(list['data']['notices'][0]);
+      list['data']['notices'] = [
+        for (var i = 0; i < 30; i++)
+          {
+            ...base,
+            'event_id':
+                '30000000-0000-4000-8000-${(900 + i).toString().padLeft(12, '0')}',
+          },
+      ];
+      final browser = FakeBrowser();
+      final fallback = FakeBrowser();
+      browser.responder = (url, method, body) async =>
+          url.endsWith('/citizen/notices')
+          ? HttpResult(200, jsonEncode(list))
+          : fallback.request(url, method: method, body: body);
+      await mount(tester, '/list', 1200, browser: browser, mode: 'api');
+      await tester.pumpAndSettle();
+      expect(find.text('더 보기 (남은 6건)'), findsOneWidget);
+      await tester.ensureVisible(find.text('더 보기 (남은 6건)'));
+      await tester.tap(find.text('더 보기 (남은 6건)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('더 보기'), findsNothing);
+      // 상세에서 돌아오는 경우처럼 목록을 새로 만들어도 30건이 그대로 보인다.
+      await mount(tester, '/list', 1200, browser: browser, mode: 'api');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('더 보기'), findsNothing);
+      expect(find.byType(NoticeCard), findsNWidgets(30));
     });
   });
 }
