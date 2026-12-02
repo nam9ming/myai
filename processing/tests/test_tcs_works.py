@@ -252,6 +252,10 @@ class ReviewTextTest(unittest.TestCase):
         self.assertIsNone(tcs.review_text({"constName": "합성 공사", "constRoad": "안성\x07"}))
         # 앞뒤에 붙은 탭·줄바꿈도 떼어 내기 전에 걸러 사람 검토로 보낸다.
         self.assertIsNone(tcs.review_text({"constName": "\t합성 공사"}))
+        # 한글 채움 문자·폭 없는 문자만 있는 공사명은 빈 공사명이고, 그런 다른 칸은 줄을 쓰지 않는다.
+        self.assertIsNone(tcs.review_text({"constName": "\u3164"}))
+        self.assertIsNone(tcs.review_text({"constName": "\u200b \u3164"}))
+        self.assertNotIn("공사 위치", tcs.review_text({"constName": "합성 공사", "constRoad": "\u3164"})[1])
         self.assertIsNone(tcs.review_text({"constName": "합성 공사", "seq": "1310-2026-000004\n"}))
 
     def test_inputs_keep_rows_that_cannot_be_built_with_line_and_reason(self):

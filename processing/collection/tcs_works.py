@@ -192,7 +192,9 @@ def _review_parts(fields: dict) -> tuple[str, str] | str:
         # 앞뒤 탭·줄바꿈도 원문 그대로 검사한다(공백을 떼기 전에 본다).
         if _REVIEW_CONTROL.search(value or ""):
             return "control_character"
-        values[name] = (value or "").strip()
+        value = (value or "").strip()
+        # 한글 채움 문자·폭 없는 문자만 있으면 빈 값이다(겉보기에 빈 제목이 되지 않게).
+        values[name] = value if _INVISIBLE.sub("", value).strip() else ""
     if not values["constName"]:
         return "no_work_name"
     lines = [f"공사명: {values['constName']}"]
