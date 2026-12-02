@@ -7,16 +7,16 @@ import 'package:material_ui/material_ui.dart';
 import 'ui.dart';
 
 /// 배포 중 백엔드를 다시 띄우는 동안 시민 API가 주는 `503 MAINTENANCE`의 안내.
-/// 스스로 다시 불러오되, 안내가 연달아 다시 뜨면(점검이 길어지면) 간격을 10초부터 1.5배씩 최대 60초로 늘리고
-/// ±10% 흔들어 열린 탭들이 한꺼번에 요청하지 않게 한다. 12번 넘게 이어지면 자동 확인을 멈추고 단추만 남긴다.
+/// 스스로 다시 불러오되, 자동 확인이 실패로 이어질수록(점검이 길어지면) 간격을 10초부터 1.5배씩 최대 60초로 늘리고
+/// ±10% 흔들어 열린 탭들이 한꺼번에 요청하지 않게 한다. 자동 확인 12번 뒤에는 멈추고 단추만 남긴다.
+/// 횟수는 실제 자동 확인만 세며, 소식을 받으면([reset]) 또는 마지막 자동 확인 뒤 2분이 지나면 새로 센다.
 /// 그림·문구는 웹 파일을 못 찾을 때 보이는 정적 화면(deploy/noctide/maintenance.html)과 같다.
 class MaintenancePanel extends StatefulWidget {
   static const interval = 10, maxAuto = 12;
-  // 연달아 뜬 횟수. 마지막 안내 뒤 2분이 지나면 새로 센다.
+  // 이어진 자동 확인 횟수와 마지막 자동 확인 시각.
   static int _streak = 0;
   static DateTime? _last;
-  @visibleForTesting
-  static void resetStreak() {
+  static void reset() {
     _streak = 0;
     _last = null;
   }
@@ -36,16 +36,14 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
     final last = MaintenancePanel._last;
-    if (last == null || now.difference(last) > const Duration(minutes: 2))
-      MaintenancePanel._streak = 0;
-    MaintenancePanel._streak++;
-    MaintenancePanel._last = now;
+    if (last != null &&
+        DateTime.now().difference(last) > const Duration(minutes: 2))
+      MaintenancePanel.reset();
     final streak = MaintenancePanel._streak;
-    auto = widget.onRetry != null && streak <= MaintenancePanel.maxAuto;
+    auto = widget.onRetry != null && streak < MaintenancePanel.maxAuto;
     final base = math.min(
-      MaintenancePanel.interval * math.pow(1.5, streak - 1),
+      MaintenancePanel.interval * math.pow(1.5, streak),
       60,
     );
     left = math.max(1, (base * (.9 + math.Random().nextDouble() * .2)).round());
@@ -54,6 +52,8 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
       if (left > 1) {
         setState(() => left--);
       } else {
+        MaintenancePanel._streak++;
+        MaintenancePanel._last = DateTime.now();
         _retry();
       }
     });
@@ -117,17 +117,20 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
             ),
             const SizedBox(width: 10),
             Expanded(
-              // 1초마다 바뀌는 남은 시간은 화면 읽기에 알리지 않는다.
-              child: ExcludeSemantics(
-                child: Text(
-                  widget.onRetry == null
-                      ? '잠시 후 다시 시도해주세요.'
-                      : !auto
-                      ? '자동 확인을 멈췄어요. 잠시 뒤 다시 확인해주세요.'
-                      : '$left초 뒤 다시 확인해요',
-                  style: type(12, color: Palette.sub),
-                ),
-              ),
+              // 1초마다 바뀌는 남은 시간만 화면 읽기에서 뺀다(멈춤·안내 문구는 읽는다).
+              child: widget.onRetry == null || !auto
+                  ? Text(
+                      widget.onRetry == null
+                          ? '잠시 후 다시 시도해주세요.'
+                          : '자동 확인을 멈췄어요. 잠시 뒤 다시 확인해주세요.',
+                      style: type(12, color: Palette.sub),
+                    )
+                  : ExcludeSemantics(
+                      child: Text(
+                        '$left초 뒤 다시 확인해요',
+                        style: type(12, color: Palette.sub),
+                      ),
+                    ),
             ),
             if (widget.onRetry != null)
               UiButton('지금 다시 확인', primary: true, onTap: _retry),

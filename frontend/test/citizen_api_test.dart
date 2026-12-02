@@ -956,7 +956,7 @@ void main() {
           );
         return fallback.request(url, method: method, body: body);
       };
-    MaintenancePanel.resetStreak();
+    MaintenancePanel.reset();
     await mount(tester, '/home', 1200, browser: browser, mode: 'api');
     expect(find.byType(MaintenancePanel), findsOneWidget);
     expect(find.text('자료를 불러오지 못했어요.'), findsNothing);
@@ -990,7 +990,7 @@ void main() {
               }),
             )
           : fallback.request(url, method: method, body: body);
-    MaintenancePanel.resetStreak();
+    MaintenancePanel.reset();
     await mount(tester, '/home', 320, browser: browser, mode: 'api');
     expect(find.byType(MaintenancePanel), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -1012,11 +1012,33 @@ void main() {
               }),
             )
           : fallback.request(url, method: method, body: body);
-    MaintenancePanel.resetStreak();
-    await mount(tester, '/home', 1200, browser: browser, mode: 'api');
+    MaintenancePanel.reset();
+    final state = await mount(
+      tester,
+      '/home',
+      1200,
+      browser: browser,
+      mode: 'api',
+    );
     int lists() => browser.requests
         .where((r) => r.url.endsWith('/citizen/notices'))
         .length;
+    // 자동 확인이 아닌 다시 불러오기(화면 이동 등)는 횟수에 넣지 않아 첫 간격이 그대로다.
+    await state.reload();
+    await state.reload();
+    await tester.pumpAndSettle();
+    final seconds = int.parse(
+      RegExp(r'(\d+)초 뒤')
+          .firstMatch(
+            find
+                .textContaining('초 뒤')
+                .evaluate()
+                .map((e) => (e.widget as Text).data!)
+                .first,
+          )!
+          .group(1)!,
+    );
+    expect(seconds, inInclusiveRange(9, 11));
     final start = lists();
     // 첫 간격 약 10초(9~11초).
     await tester.pump(const Duration(seconds: 12));
@@ -1041,7 +1063,7 @@ void main() {
     await tester.tap(find.text('지금 다시 확인'));
     await tester.pumpAndSettle();
     expect(lists(), start + 13);
-    MaintenancePanel.resetStreak();
+    MaintenancePanel.reset();
   });
 
   test('근거 인용은 맨 앞 목록 기호 하나만 떼고 숫자 앞 부호는 그대로 둔다', () {

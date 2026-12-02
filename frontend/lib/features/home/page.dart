@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
+import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
 import '../../core/skeleton.dart';
@@ -50,6 +51,8 @@ class FeedGate extends StatelessWidget {
         onRetry: () => unawaited(app.reload()),
         onRefresh: () => unawaited(app.reload()),
       );
+    // 소식을 받았으면 업데이트 안내의 자동 확인 횟수를 새로 센다.
+    MaintenancePanel.reset();
     return child;
   }
 }
