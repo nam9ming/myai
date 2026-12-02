@@ -381,7 +381,7 @@ class NoticePlace {
       label: j['location_text'],
       lat: lat.toDouble(),
       lng: lng.toDouble(),
-      district: j['region_name'] as String?,
+      district: j['region_name'] is String ? j['region_name'] as String : null,
     );
   }
 }

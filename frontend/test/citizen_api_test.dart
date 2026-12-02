@@ -395,12 +395,36 @@ void main() {
       browser.requests.where((r) => r.url.contains('/places')).length,
       placeCalls,
     );
-    // 상세로 바로 들어온 경우: 그 공개본의 장소 정보를 받아 같은 지역을 보인다.
-    final direct = await CitizenNoticeRepository(
-      FakeBrowser(),
+    // 상세로 바로 들어온 경우: 장소를 따로 기다리지 않고 본문을 먼저 보이며 지역은 미확인이다.
+    final directBrowser = FakeBrowser();
+    final directRepo = CitizenNoticeRepository(
+      directBrowser,
       baseUrl: '/api/v1',
-    ).detail(id, snapshot: snapshot);
-    expect(direct!.districtLabel, '공도읍');
+    );
+    final direct = await directRepo.detail(id, snapshot: snapshot);
+    expect(direct!.districtLabel, '지역 확인 필요');
+    expect(
+      directBrowser.requests.where((r) => r.url.contains('/places')),
+      isEmpty,
+    );
+    // 목록이 반영된 뒤 다시 열면 목록과 같은 지역이다.
+    await directRepo.loadFeed();
+    expect(
+      (await directRepo.detail(id, snapshot: snapshot))!.districtLabel,
+      '공도읍',
+    );
+  });
+
+  test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {
+    const id = '20000000-0000-4000-8000-000000000004';
+    const snapshot = '30000000-0000-4000-8000-000000000001';
+    final state = AppState(prototype(), FakeBrowser(), mode: 'api');
+    final before = await state.detail(id, snapshot: snapshot);
+    expect(before!.districtLabel, '지역 확인 필요');
+    final version = state.feedVersion;
+    await state.reload();
+    expect(state.feedVersion, greaterThan(version));
+    expect((await state.detail(id, snapshot: snapshot))!.districtLabel, '공도읍');
   });
 
   test('장소 응답이 실패하거나 형식이 틀려도 상세는 열리고 지역만 미확인이다', () async {
@@ -422,6 +446,20 @@ void main() {
           'data': {
             'notices': [
               {'event_id': id, 'scope': 3, 'districts': '공도읍', 'places': {}},
+              {
+                'event_id': '20000000-0000-4000-8000-000000000009',
+                'scope': 'places',
+                'districts': ['공도읍'],
+                'places': [
+                  {
+                    'place_id': 'p',
+                    'location_text': '장소',
+                    'latitude': 37,
+                    'longitude': 127.2,
+                    'region_name': 5,
+                  },
+                ],
+              },
             ],
           },
         }),

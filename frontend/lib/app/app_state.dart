@@ -21,6 +21,8 @@ class AppState extends ChangeNotifier {
   ApiFailure? error;
   int _generation = 0;
   final Map<String, Future<Notice?>> _details = {};
+  // 목록이 새로 반영될 때마다 늘어난다. 열려 있는 상세가 이 값을 보고 다시 불러온다.
+  int feedVersion = 0;
   AppState(
     this.prototype,
     this.browser, {
@@ -136,6 +138,9 @@ class AppState extends ChangeNotifier {
       final result = await repository.loadFeed();
       if (generation != _generation) return;
       items = result;
+      // 목록(과 장소 정보)이 바뀌었으니 그 전에 연 상세는 다시 불러 지역 등을 맞춘다.
+      _details.clear();
+      feedVersion++;
     } on ApiFailure catch (e) {
       if (generation == _generation) error = e;
     } catch (_) {

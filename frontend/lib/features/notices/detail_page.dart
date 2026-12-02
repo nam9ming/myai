@@ -168,6 +168,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   Future<Notice?>? pending;
   final contentKey = GlobalKey(), summaryKey = GlobalKey();
   RenderBox? contentBox, summaryBox;
+  int? pendingFeed;
   @override
   void didUpdateWidget(NoticeDetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -180,6 +181,11 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final env = AppContext.of(context), app = env.state;
     if (!app.isPrototype && app.loading && widget.snapshot == null)
       return const Center(child: CircularProgressIndicator());
+    // 목록이 새로 반영되면(장소 정보 포함) 상세를 다시 불러 지역 표시를 목록과 맞춘다.
+    if (pendingFeed != app.feedVersion) {
+      pending = null;
+      pendingFeed = app.feedVersion;
+    }
     pending ??= app.detail(widget.id, snapshot: widget.snapshot);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

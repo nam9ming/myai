@@ -296,11 +296,9 @@ class CitizenNoticeRepository implements NoticeRepository {
     if (result['snapshot_id'] != selected)
       throw const ApiFailure('SNAPSHOT_MISMATCH', '선택한 공개본과 상세의 버전이 달라요.');
     final data = result['data'] as Map<String, dynamic>;
-    // 목록과 같은 공개본이면 목록이 받은 장소 정보를 그대로 쓴다(실패였으면 지역 미확인으로 같게 둔다).
-    // 다른 공개본이거나 상세로 바로 들어오면 그 공개본의 장소를 따로 받는다(캐시는 바꾸지 않는다).
-    final places = _placesSnapshot == selected
-        ? _placesData
-        : await _places(selected);
+    // 장소는 부가 정보라 상세 본문을 기다리게 하지 않는다. 목록이 받은 같은 공개본의 장소만 쓰고,
+    // 없으면 지역 미확인으로 보인다(목록이 반영되면 AppState가 상세를 다시 불러 지역이 맞춰진다).
+    final places = _placesSnapshot == selected ? _placesData : null;
     return Notice.fromCitizen(
       Map<String, dynamic>.from(data['notice'] as Map),
       sources: data['sources'] as List? ?? const [],
@@ -331,7 +329,8 @@ class CitizenNoticeRepository implements NoticeRepository {
           if (n['event_id'] is String)
             n['event_id'] as String: Map<String, dynamic>.from(n),
       };
-    } on ApiFailure {
+    } catch (_) {
+      // 장소 조회의 어떤 실패(응답 오류·형식 오류)도 공지 목록을 막지 않는다. 지역만 미확인이다.
       return null;
     }
   }
