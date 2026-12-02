@@ -48,12 +48,18 @@ const policy="sandbox allow-scripts; base-uri 'none'; object-src 'none'; form-ac
   else assert.ok(urls.some(u=>u.endsWith('/main.dart.js')));
   assert.ok(await p.evaluate(()=>performance.getEntriesByName('yeogi-first-frame').length===1));await p.screenshot({path:path.join(output,mode+'.png')});fs.writeFileSync(path.join(output,mode+'.json'),JSON.stringify({urls,errors,fontWarnings},null,2));console.log('PASS',mode);await context.close();
  }
- // Flutter 초기화를 막아 로딩 화면 자체의 접근성·동작을 확인한다.
+ // Flutter 초기화를 막아 로딩 화면(스켈레톤과 상태 알림) 자체의 접근성·동작을 확인한다.
  for(const reduced of [false,true]){
   const p=await browser.newPage({viewport:{width:390,height:844},reducedMotion:reduced?'reduce':'no-preference'});await p.route('**/*',r=>r.request().url()===base?r.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(web,'index.html'))}):r.fulfill({contentType:'application/javascript',body:''}));
-  await p.clock.install();await p.goto(base);const center=await p.locator('.loading-logo').boundingBox();assert.ok(Math.abs(center.x+center.width/2-195)<1);assert.ok(Math.abs(center.y+center.height/2-422)<1);await p.clock.fastForward(12001);assert.deepEqual(await p.locator('.loading-logo').boundingBox(),center);assert.equal(await p.getByRole('button',{name:'다시 시도'}).isVisible(),true);
-  const animation=await p.locator('.loading-accent').evaluate(e=>getComputedStyle(e).animationName);assert.equal(animation==='none',reduced);await p.screenshot({path:path.join(output,reduced?'loading-reduced.png':'loading-active.png')});
-  await p.evaluate(()=>window.dispatchEvent(new ErrorEvent('error',{message:'startup test'})));assert.equal(await p.locator('#loading').getAttribute('data-state'),'error');assert.equal(await p.locator('.loading-accent').evaluate(e=>getComputedStyle(e).animationName),'none');await p.close();
+  await p.clock.install();await p.goto(base);
+  // 상태 알림은 아래 가운데, 스켈레톤 격자는 좁은 화면에서 홈과 같은 2열이다.
+  const status=await p.locator('.loading-status').boundingBox();assert.ok(Math.abs(status.x+status.width/2-195)<1);assert.ok(status.y+status.height<=844-27);
+  assert.equal(await p.locator('.sk-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),2);
+  await p.clock.fastForward(12001);assert.equal(await p.getByRole('button',{name:'다시 시도'}).isVisible(),true);
+  const animation=await p.locator('.sk').first().evaluate(e=>getComputedStyle(e).animationName);assert.equal(animation.includes('sk-shimmer'),!reduced);await p.screenshot({path:path.join(output,reduced?'loading-reduced.png':'loading-active.png')});
+  await p.evaluate(()=>window.dispatchEvent(new ErrorEvent('error',{message:'startup test'})));assert.equal(await p.locator('#loading').getAttribute('data-state'),'error');assert.equal(await p.locator('.sk').first().evaluate(e=>getComputedStyle(e).animationName),'none');
+  // 짧은 화면에서도 실패 카드 안을 스크롤해 다시 시도 버튼을 누를 수 있다.
+  await p.setViewportSize({width:320,height:260});const retry=p.getByRole('button',{name:'다시 시도'});await retry.scrollIntoViewIfNeeded();const box=await retry.boundingBox();assert.ok(box.y>=0&&box.y+box.height<=260,'다시 시도 버튼이 화면 밖');await p.close();
  }
  console.log('PREFLIGHT COMPLETE');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

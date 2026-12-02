@@ -32,14 +32,18 @@ class UnsupportedRegion extends StatelessWidget {
 
 class FeedGate extends StatelessWidget {
   final Widget child;
-  const FeedGate({super.key, required this.child});
+  final bool home;
+  const FeedGate({super.key, required this.child, this.home = false});
   @override
   Widget build(BuildContext context) {
     final app = AppContext.of(context).state;
     if (app.settings.city != '안성시') return const UnsupportedRegion();
     // 로딩 중에는 실제 목록 모양의 자리 표시를 보인다(첫 화면 스켈레톤과 이어지게).
     if (app.loading)
-      return const Skeleton(label: '소식을 불러오는 중', child: FeedSkeleton());
+      return Skeleton(
+        label: '소식을 불러오는 중',
+        child: FeedSkeleton(home: home),
+      );
     if (app.error != null)
       return ApiErrorPanel(
         app.error!,
@@ -89,6 +93,7 @@ class HomePage extends StatelessWidget {
         .take(2)
         .toList();
     return FeedGate(
+      home: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

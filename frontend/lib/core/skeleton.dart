@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'ui.dart';
 
-/// 로딩 중 실제 화면 모양을 본뜬 자리 표시(스켈레톤).
-/// 상자들이 한 박자로 은은하게 밝아졌다 어두워지며, 모션 줄이기 설정이면 멈춘다.
-/// 화면 읽기에는 [label] 하나만 알리고 상자들은 읽지 않는다.
+/// 로딩 중 실제 화면 모양을 본뜬 자리 표시(스켈레톤). 페이스북식 시머를 쓴다.
+/// - 0.3초 안에 끝나는 로딩은 깜빡임만 되므로 그동안은 자리만 잡고 보이지 않는다.
+/// - 그 뒤에는 연회색 상자 위로 조금 진한 회색 띠가 1초 주기로 왼쪽에서 오른쪽으로 훑는다.
+///   띠는 상자마다 같은 800px 무늬라, 한 카드의 그림·줄들이 함께 훑인다. 모션 줄이기 설정이면 멈춘다.
+/// - 화면 읽기에는 [label] 하나만 알리고 상자들은 읽지 않는다.
 class Skeleton extends StatefulWidget {
+  static const delay = Duration(milliseconds: 300);
   final String label;
   final Widget child;
   const Skeleton({super.key, required this.label, required this.child});
@@ -17,23 +22,37 @@ class _SkeletonState extends State<Skeleton>
     with SingleTickerProviderStateMixin {
   late final controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1100),
+    duration: const Duration(seconds: 1),
   );
+  late final Timer timer;
+  bool shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer(Skeleton.delay, () {
+      setState(() => shown = true);
+      _sync();
+    });
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (reducedMotion(context)) {
-      controller
-        ..stop()
-        ..value = .5;
-    } else if (!controller.isAnimating) {
-      controller.repeat(reverse: true);
+    _sync();
+  }
+
+  void _sync() {
+    if (shown && !reducedMotion(context)) {
+      if (!controller.isAnimating) controller.repeat();
+    } else {
+      controller.stop();
     }
   }
 
   @override
   void dispose() {
+    timer.cancel();
     controller.dispose();
     super.dispose();
   }
@@ -43,44 +62,68 @@ class _SkeletonState extends State<Skeleton>
     label: widget.label,
     liveRegion: true,
     child: ExcludeSemantics(
-      child: _SkeletonPulse(
-        animation: CurvedAnimation(parent: controller, curve: Curves.easeInOut),
-        child: widget.child,
+      child: Opacity(
+        opacity: shown ? 1 : 0,
+        child: _Sweep(
+          animation: reducedMotion(context) ? null : controller,
+          child: widget.child,
+        ),
       ),
     ),
   );
 }
 
-class _SkeletonPulse extends InheritedWidget {
-  final Animation<double> animation;
-  const _SkeletonPulse({required this.animation, required super.child});
-  static Animation<double> of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_SkeletonPulse>()?.animation ??
-      const AlwaysStoppedAnimation(.5);
+class _Sweep extends InheritedWidget {
+  final Animation<double>? animation;
+  const _Sweep({required this.animation, required super.child});
+  static Animation<double>? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Sweep>()?.animation;
   @override
-  bool updateShouldNotify(_SkeletonPulse old) => old.animation != animation;
+  bool updateShouldNotify(_Sweep old) => old.animation != animation;
+}
+
+/// 800px 폭 무늬를 상자 왼쪽 기준 [offset]만큼 옮겨 그린다(상자 폭과 상관없이 같은 띠 두께).
+class _Band extends GradientTransform {
+  final double offset;
+  const _Band(this.offset);
+  @override
+  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) =>
+      Matrix4.translationValues(bounds.left + offset, 0, 0)
+        ..multiply(Matrix4.diagonal3Values(800 / bounds.width, 1, 1))
+        ..multiply(Matrix4.translationValues(-bounds.left, 0, 0));
 }
 
 /// 회색 자리 표시 상자. [width]가 없으면 가능한 폭을 채운다.
 class SkeletonBox extends StatelessWidget {
+  static const color = Color(0xffeeeeee), band = Color(0xffdddddd);
   final double? width;
   final double height;
   final double radius;
-  const SkeletonBox({super.key, this.width, this.height = 12, this.radius = 6});
-  static const _dim = Color(0xffeceee8), _light = Color(0xfff6f6f2);
+  const SkeletonBox({super.key, this.width, this.height = 12, this.radius = 4});
   @override
   Widget build(BuildContext context) {
-    final pulse = _SkeletonPulse.of(context);
-    return AnimatedBuilder(
-      animation: pulse,
-      builder: (context, _) => Container(
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          color: Color.lerp(_dim, _light, pulse.value),
-          borderRadius: BorderRadius.circular(radius),
-        ),
+    final sweep = _Sweep.of(context);
+    Widget box(double? offset) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(radius),
+        gradient: offset == null
+            ? null
+            : LinearGradient(
+                colors: const [color, band, color],
+                stops: const [.08, .18, .33],
+                tileMode: TileMode.repeated,
+                transform: _Band(offset),
+              ),
       ),
+    );
+    if (sweep == null) return box(null);
+    // 한 주기에 무늬 한 칸(800px)만큼 움직여 반복이 끊기지 않는다.
+    return AnimatedBuilder(
+      animation: sweep,
+      builder: (context, _) => box(sweep.value * 800 - 400),
     );
   }
 }
@@ -131,34 +174,63 @@ class NoticeCardSkeleton extends StatelessWidget {
   }
 }
 
-/// 소식 목록·홈 로딩: 제목 두 줄과 카드 격자(실제 격자와 같은 열 수·간격).
+/// 소식 목록·홈 로딩. 실제 화면과 같은 순서·간격으로 자리를 잡는다.
+/// 홈: 작은 제목·큰 제목·설명·일정 안내 줄·구역 제목과 4열 격자. 목록: 결과 건수 줄과 3열 격자. 좁은 화면은 2열.
 class FeedSkeleton extends StatelessWidget {
-  final int cards;
-  const FeedSkeleton({super.key, this.cards = 6});
+  final bool home;
+  const FeedSkeleton({super.key, this.home = false});
   @override
   Widget build(BuildContext context) {
     final small = mobile(context);
+    final count = small
+        ? 2
+        : home
+        ? 4
+        : 3;
+    final gap = small
+        ? (MediaQuery.sizeOf(context).width <= 370 ? 12.0 : 15.0)
+        : home
+        ? 20.0
+        : 24.0;
+    // 글줄 높이(slot) 안에 글자 크기만 한 상자(box)를 둔다.
+    Widget line(double width, double box, double slot) => SizedBox(
+      height: slot,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: SkeletonBox(width: width, height: box),
+      ),
+    );
     return Padding(
-      padding: EdgeInsets.only(top: small ? 24 : 40, bottom: 40),
+      padding: const EdgeInsets.only(bottom: 40),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SkeletonBox(width: small ? 120 : 160, height: 10),
-          const SizedBox(height: 14),
-          SkeletonBox(width: small ? 230 : 320, height: small ? 24 : 30),
-          const SizedBox(height: 12),
-          SkeletonBox(width: small ? 200 : 300, height: 12),
-          SizedBox(height: small ? 28 : 40),
+          // 글줄 높이는 글자 크기의 1.6배(type 기본값)다.
+          if (home) ...[
+            line(small ? 120 : 140, 10, 17.6),
+            const SizedBox(height: 7),
+            line(small ? 220 : 300, small ? 22 : 26, small ? 36.8 : 43.2),
+            const SizedBox(height: 8),
+            line(small ? 230 : 300, 11, 19.2),
+            const SizedBox(height: 25),
+            const SkeletonBox(height: 33.6, radius: 9),
+            const SizedBox(height: 32),
+            line(small ? 190 : 240, small ? 17 : 20, small ? 28.8 : 33.6),
+            const SizedBox(height: 4),
+            line(small ? 200 : 250, 11, 19.2),
+            const SizedBox(height: 18),
+          ] else ...[
+            line(140, 11, 19.2),
+            const SizedBox(height: 16),
+          ],
           LayoutBuilder(
             builder: (context, c) {
-              final count = small ? 2 : 3;
-              final gap = small ? 15.0 : 24.0;
               final width = (c.maxWidth - gap * (count - 1)) / count;
               return Wrap(
                 spacing: gap,
-                runSpacing: 30,
+                runSpacing: home ? 25 : 30,
                 children: [
-                  for (var i = 0; i < cards; i++)
+                  for (var i = 0; i < count * 2; i++)
                     SizedBox(width: width, child: const NoticeCardSkeleton()),
                 ],
               );

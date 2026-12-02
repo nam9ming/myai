@@ -802,6 +802,20 @@ void main() {
     unawaited(state.reload());
     await tester.pump();
     expect(find.byType(FeedSkeleton), findsOneWidget);
+    // 0.3초 전에는 자리만 잡고 보이지 않다가, 그 뒤에 펄스하며 보인다.
+    double shown() => tester
+        .widget<Opacity>(
+          find
+              .ancestor(
+                of: find.byType(FeedSkeleton),
+                matching: find.byType(Opacity),
+              )
+              .first,
+        )
+        .opacity;
+    expect(shown(), 0);
+    await tester.pump(Skeleton.delay);
+    expect(shown(), 1);
     expect(find.bySemanticsLabel('소식을 불러오는 중'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     gate.complete();
