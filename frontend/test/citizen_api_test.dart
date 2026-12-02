@@ -618,7 +618,8 @@ void main() {
     final fallback = FakeBrowser();
     final browser = FakeBrowser()
       ..responder = (url, method, body) async {
-        if (url.contains('/places') && retired)
+        // 교체된 공개본을 지정한 장소 요청만 409다(현재 공개본 요청은 정상).
+        if (url.contains('/places') && retired && url.contains('snapshot_id='))
           return HttpResult(
             409,
             jsonEncode({
@@ -660,6 +661,20 @@ void main() {
     ]);
     expect(lists(), listsBefore + 1);
     expect(results.every((r) => r.isNotEmpty), isTrue);
+    // 복구가 진행되는 도중에 들어온 호출도 같은 복구를 기다리고 목록을 또 받지 않는다.
+    final third = AppState(prototype(), browser, mode: 'api');
+    retired = false;
+    placesDown = true;
+    await third.reload();
+    placesDown = false;
+    retired = true;
+    final before3 = lists();
+    final first = third.citizenNotices();
+    await Future<void>.delayed(Duration.zero);
+    final during = third.citizenNotices();
+    final both = await Future.wait([first, during]);
+    expect(lists(), before3 + 1);
+    expect(both.every((r) => r.isNotEmpty), isTrue);
   });
 
   test('목록이 반영되면 앞서 연 상세를 다시 불러 지역을 맞춘다', () async {
