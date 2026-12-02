@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/ui.dart';
@@ -408,6 +409,15 @@ void main() {
       expect(find.text('분류 그림 · 공지 원본 아님'), findsWidgets);
     });
 
+    testWidgets('320px 카드에서도 원본 아님 고지가 잘리지 않는다', (tester) async {
+      await mount(tester, '/list', 320, browser: FakeBrowser(), mode: 'api');
+      await tester.pumpAndSettle();
+      final text = tester.widget<Text>(find.text('분류 그림 · 공지 원본 아님').first);
+      expect(text.maxLines, isNull);
+      expect(text.overflow, isNot(TextOverflow.ellipsis));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('목록은 24건씩 보이고 다시 열어도 펼친 건수를 유지한다', (tester) async {
       final list = fixture('citizen-list-response.json');
       final base = Map<String, dynamic>.from(list['data']['notices'][0]);
@@ -432,7 +442,9 @@ void main() {
       await tester.tap(find.text('더 보기 (남은 6건)'));
       await tester.pumpAndSettle();
       expect(find.textContaining('더 보기'), findsNothing);
-      // 상세에서 돌아오는 경우처럼 목록을 새로 만들어도 30건이 그대로 보인다.
+      // 상세로 갔다 돌아올 때처럼 목록 화면을 버리고(상태 폐기) 새로 만들어도 30건이 그대로 보인다.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
       await mount(tester, '/list', 1200, browser: browser, mode: 'api');
       await tester.pumpAndSettle();
       expect(find.textContaining('더 보기'), findsNothing);

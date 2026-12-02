@@ -731,9 +731,8 @@ class IllustrationTag extends StatelessWidget {
     child: Text(
       '분류 그림 · 공지 원본 아님',
       semanticsLabel: '분류 그림, $label. 공지 원본 이미지가 아니에요.',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: type(11, weight: FontWeight.w600),
+      // 좁은 카드에서도 고지가 잘리지 않게 줄을 바꾼다(말줄임 금지).
+      style: type(11, weight: FontWeight.w600, height: 1.3),
     ),
   );
 }
