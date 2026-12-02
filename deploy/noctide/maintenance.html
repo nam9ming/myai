@@ -101,10 +101,14 @@
         clearTimeout(timer);
         now.disabled = true;
         count.textContent = '확인하고 있어요…';
+        // 응답이 오지 않고 연결만 걸려 있어도 8초 뒤 끊고 다음 확인을 예약한다.
+        const abort = new AbortController();
+        const limit = setTimeout(() => abort.abort(), 8000);
         try {
-          const response = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
+          const response = await fetch(location.href, { method: 'HEAD', cache: 'no-store', signal: abort.signal });
           if (response.ok) { state.textContent = '업데이트가 끝났어요. 새로 불러올게요.'; location.reload(); return; }
-        } catch (error) { /* 연결이 끊겨도 아래처럼 다시 기다린다. */ }
+        } catch (error) { /* 연결이 끊기거나 시간이 지나도 아래처럼 다시 기다린다. */ }
+        finally { clearTimeout(limit); }
         state.textContent = '아직 업데이트 중이에요.';
         now.disabled = false;
         tick(wait);

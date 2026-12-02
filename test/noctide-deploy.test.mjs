@@ -277,16 +277,22 @@ test("Caddy는 백엔드·웹을 처리하지 못할 때만 업데이트 중(표
   assert.match(errors, /respond `\{"error":\{"code":"SERVICE_UNAVAILABLE",[^`]*"retryable":true\}\}` 503/);
   assert.match(errors, /header Retry-After "10"/);
   assert.match(errors, /root \* __ROOT__\/shared\s*rewrite \* \/maintenance\.html[\s\S]*file_server \{\s*status 503\s*\}/);
+  // 안내는 연결 실패(502~504)인 API와 404·5xx인 화면에만 쓰고, 그 밖의 오류는 그대로 둔다.
+  assert.match(errors, /@api \{\s*path \/api\/\*\s*expression `\{err\.status_code\} >= 502 && \{err\.status_code\} <= 504`\s*\}/);
+  assert.match(errors, /@web \{\s*not path \/api\/\*\s*expression `\{err\.status_code\} == 404 \|\| \{err\.status_code\} >= 500`\s*\}/);
+  assert.match(errors, /handle @web \{/);
+  assert.doesNotMatch(errors, /\n\t\thandle \{/);
   // 오류 안내가 백엔드로 새 경로를 열지 않는다.
   assert.equal((caddy.match(/reverse_proxy/g) || []).length, 1);
-  for (const body of errors.match(/`[^`]*`/g)) JSON.parse(body.slice(1, -1));
+  for (const body of errors.match(/`\{"[^`]*`/g)) JSON.parse(body.slice(1, -1));
 });
 
 test("업데이트 중 화면은 외부 파일 없이 열리고 사이트가 열리면 스스로 새로 고친다", () => {
   const page = readFileSync(`${dir}/maintenance.html`, "utf8");
   assert.doesNotMatch(page, /<(script|link|img)[^>]+(src|href)=/);
-  assert.match(page, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store' \}\)/);
+  assert.match(page, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store', signal: abort\.signal \}\)/);
   assert.match(page, /location\.reload\(\)/);
+  assert.match(page, /new AbortController\(\)[\s\S]*abort\.abort\(\), 8000\)[\s\S]*signal: abort\.signal/);
   assert.match(page, /prefers-reduced-motion:reduce/);
   const setup = readFileSync(`${dir}/setup.sh`, "utf8");
   assert.match(setup, /install -m 600 "\$HERE\/maintenance\.html" "\$ROOT\/shared\/maintenance\.html"/);
