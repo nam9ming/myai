@@ -29,13 +29,14 @@ text, count = re.subn(
     text,
 )
 assert count == 1, "초기 로더의 자산 버전 표시를 찾지 못했습니다."
-bootstrap.write_text(text, encoding="utf-8")
+bootstrap_bytes = text.encode("utf-8")
+bootstrap.write_bytes(bootstrap_bytes)
 
 # 캐시하지 않는 index.html이 초기 로더를 내용 해시 주소로 부르게 한다. 그래야 위 버전 표도 배포 즉시 바뀐다.
 index = root / "index.html"
 page, count = re.subn(
     r'src="flutter_bootstrap\.js(?:\?v=[0-9a-f]+)?"',
-    f'src="flutter_bootstrap.js?v={hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]}"',
+    f'src="flutter_bootstrap.js?v={hashlib.sha256(bootstrap_bytes).hexdigest()[:16]}"',
     index.read_text(encoding="utf-8"),
 )
 assert count == 1, "index.html의 초기 로더 주소를 찾지 못했습니다."
