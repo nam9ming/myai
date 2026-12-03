@@ -129,7 +129,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     small ? '어느 지역 소식을 만나볼까요?' : '어느 지역이 궁금하세요?',
                     compact: small,
                   ),
-                  _intro('자주 머무는 곳이나 관심 있는 지역을 골라주세요.'),
+                  _intro('자주 머무는 곳이나 관심 있는 지역을 골라주세요.', mapIntro: small),
                   RegionMap(
                     regions: app.prototype.provinces,
                     selected: app.onboardingProvinceSelection,
@@ -404,15 +404,22 @@ class _OnboardingPageState extends State<OnboardingPage> {
             : mobile(context)
             ? 29
             : 27,
-        weight: FontWeight.w700,
+        weight: compact ? FontWeight.w600 : FontWeight.w700,
         height: 1.45,
-        spacing: -1.2,
+        spacing: compact ? -.4 : -1.2,
       ),
     ),
   );
-  Widget _intro(String text) => Padding(
+  Widget _intro(String text, {bool mapIntro = false}) => Padding(
     padding: const EdgeInsets.only(top: 8, bottom: 16),
-    child: Text(text, style: type(12, color: Palette.sub, height: 1.9)),
+    child: Text(
+      text,
+      style: type(
+        mapIntro ? 14 : 12,
+        color: Palette.sub,
+        height: mapIntro ? 1.6 : 1.9,
+      ),
+    ),
   );
   Widget _fine(String text) => Padding(
     padding: const EdgeInsets.only(top: 13),

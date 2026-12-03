@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
@@ -391,6 +393,17 @@ class _RegionMapState extends State<RegionMap> {
               region.replaceFirst('특별자치도', '');
     final width = (city ? 25.0 : name.length * 13.0 + 2) * unit;
     final height = 16 * unit;
+    final fontSize = mobile(context)
+        ? (city ? 15.0 : 16.0)
+        : (city ? 12.0 : 13.0);
+    const lineHeight = 1.25;
+    // 한글 지명은 지정된 폭·높이에 맞는 글자 크기로 바로 그린다.
+    final scaler = MediaQuery.textScalerOf(context).clamp(
+      maxScaleFactor: math.min(
+        width / (name.length * fontSize),
+        height / (lineHeight * fontSize),
+      ),
+    );
     return Positioned(
       left: point.dx - width / 2,
       top: point.dy - height / 2,
@@ -404,16 +417,17 @@ class _RegionMapState extends State<RegionMap> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => widget.onSelected(region),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+            child: Center(
               child: Text(
                 name,
                 maxLines: 1,
+                softWrap: false,
+                textScaler: scaler,
                 style: type(
-                  mobile(context) ? (city ? 15 : 16) : (city ? 12 : 13),
+                  fontSize,
                   color: _mapInk,
-                  weight: city ? FontWeight.w600 : FontWeight.w700,
-                  height: 1.2,
+                  weight: city ? FontWeight.w400 : FontWeight.w500,
+                  height: lineHeight,
                 ),
               ),
             ),

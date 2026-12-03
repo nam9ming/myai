@@ -69,6 +69,15 @@ void main() {
     expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
     expect(find.text('가까운 소식'), findsNothing);
     expect(find.text('보행로 공사와 버스 우회'), findsNothing);
+    final cityLabel = tester.widget<Text>(find.text('광주'));
+    expect(
+      cityLabel.textScaler!.scale(cityLabel.style!.fontSize!),
+      greaterThan(15),
+    );
+    expect(
+      find.ancestor(of: find.text('광주'), matching: find.byType(FittedBox)),
+      findsNothing,
+    );
     for (final city in ['세종', '대전', '광주']) {
       await tapText(tester, city);
       expect(state.onboardingProvinceSelection, startsWith(city));
