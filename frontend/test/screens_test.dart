@@ -136,8 +136,9 @@ void main() {
       expect(heading, findsOneWidget);
       final spans =
           (tester.widget<Text>(heading).textSpan! as TextSpan).children!;
+      expect(spans.every((s) => s.style?.backgroundColor == null), isTrue);
       final highlighted = spans.where(
-        (s) => s.style?.backgroundColor == Palette.butter,
+        (s) => s.style?.color == Palette.marigold,
       );
       expect(highlighted.map((s) => s.toPlainText()), ['${total}']);
       final strip = find

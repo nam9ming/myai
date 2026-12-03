@@ -346,33 +346,29 @@ class _HomeNoticeStrip extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Text.rich(
-                    TextSpan(
-                      text: '$title ',
-                      children: [
-                        TextSpan(
-                          text: '${notices.length}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            backgroundColor: showDeadlines
-                                ? Palette.butter
-                                : null,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: showDeadlines
+                        ? _DeadlineLabel(count: notices.length)
+                        : Text.rich(
+                            TextSpan(
+                              text: '$title ',
+                              children: [
+                                TextSpan(
+                                  text: '${notices.length}건',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            style: type(
+                              mobile(context) ? 18 : 21,
+                              height: 1.6,
+                              weight: FontWeight.w600,
+                              spacing: -.7,
+                            ),
                           ),
-                        ),
-                        TextSpan(
-                          text: '건',
-                          style: showDeadlines
-                              ? null
-                              : const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ],
-                    ),
-                    style: type(
-                      mobile(context) ? 18 : 21,
-                      height: 1.6,
-                      weight: FontWeight.w600,
-                      spacing: -.7,
-                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -427,6 +423,44 @@ class _HomeNoticeStrip extends StatelessWidget {
       ],
     );
   }
+}
+
+class _DeadlineLabel extends StatelessWidget {
+  final int count;
+  const _DeadlineLabel({required this.count});
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Palette.navy,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+      child: Text.rich(
+        TextSpan(
+          text: '7일 내 마감 ',
+          children: [
+            TextSpan(
+              text: '$count',
+              style: const TextStyle(
+                color: Palette.marigold,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const TextSpan(text: '건'),
+          ],
+        ),
+        style: type(
+          mobile(context) ? 16 : 18,
+          color: Palette.paper,
+          weight: FontWeight.w600,
+          height: 1.35,
+          spacing: -.5,
+        ),
+      ),
+    ),
+  );
 }
 
 class _StripEntry extends StatelessWidget {
