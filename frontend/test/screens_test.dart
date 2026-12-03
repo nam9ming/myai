@@ -260,7 +260,28 @@ void main() {
             : 'web/nearby-feed.json',
       ).readAsStringSync(),
     );
-    await mount(tester, '/nearby', 390, browser: browser);
+    await mount(tester, '/home', 390, browser: browser);
+    final nearbyTab = find.byWidgetPredicate(
+      (w) => w is Pressable && w.label == '내 주변',
+    );
+    Color? nearbyFill() {
+      final circle = find.descendant(
+        of: nearbyTab,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Container &&
+              w.decoration is BoxDecoration &&
+              (w.decoration! as BoxDecoration).shape == BoxShape.circle,
+        ),
+      );
+      return (tester.widget<Container>(circle).decoration! as BoxDecoration)
+          .color;
+    }
+
+    expect(nearbyFill(), Palette.soft);
+    await tester.tap(nearbyTab);
+    await tester.pumpAndSettle();
+    expect(nearbyFill(), Palette.marigold);
     expect(find.byType(DraggableScrollableSheet), findsOneWidget);
     await tester.drag(
       find.byKey(const ValueKey('nearby-sheet-handle')),

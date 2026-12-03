@@ -393,6 +393,9 @@ class _AppShellState extends State<AppShell> {
 
   Widget _mobileNav(BuildContext context) {
     final env = AppContext.of(context);
+    final activePath = widget.route.path.startsWith('/nearby/')
+        ? '/nearby'
+        : widget.route.path;
     const entries = [
       ('/home', 'home', '홈'),
       ('/nearby', 'pin', '내 주변'),
@@ -411,10 +414,7 @@ class _AppShellState extends State<AppShell> {
               Expanded(
                 child: Pressable(
                   label: e.$3,
-                  selected:
-                      (widget.route.path == e.$1 ||
-                      (e.$1 == '/nearby' &&
-                          widget.route.path.startsWith('/nearby/'))),
+                  selected: activePath == e.$1,
                   onTap: () => env.go(e.$1),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -425,19 +425,17 @@ class _AppShellState extends State<AppShell> {
                           padding: EdgeInsets.all(e.$1 == '/nearby' ? 7 : 0),
                           decoration: BoxDecoration(
                             color: e.$1 == '/nearby'
-                                ? Palette.accent
+                                ? (activePath == e.$1
+                                      ? Palette.marigold
+                                      : Palette.soft)
                                 : Colors.transparent,
                             shape: BoxShape.circle,
                           ),
                           child: UiIcon(
                             e.$2,
                             color: e.$1 == '/nearby'
-                                ? Colors.white
-                                : (widget.route.path == e.$1 ||
-                                      (e.$1 == '/nearby' &&
-                                          widget.route.path.startsWith(
-                                            '/nearby/',
-                                          )))
+                                ? Palette.ink
+                                : activePath == e.$1
                                 ? Palette.accent
                                 : Palette.sub,
                           ),
@@ -447,14 +445,12 @@ class _AppShellState extends State<AppShell> {
                           e.$3,
                           style: type(
                             10,
-                            color:
-                                (widget.route.path == e.$1 ||
-                                    (e.$1 == '/nearby' &&
-                                        widget.route.path.startsWith(
-                                          '/nearby/',
-                                        )))
+                            color: activePath == e.$1
                                 ? Palette.accent
                                 : Palette.sub,
+                            weight: e.$1 == '/nearby' && activePath == e.$1
+                                ? FontWeight.w600
+                                : FontWeight.w400,
                           ),
                         ),
                       ],
