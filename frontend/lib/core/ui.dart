@@ -604,8 +604,7 @@ class NoticeCard extends StatefulWidget {
   final Notice notice;
   // 지금 고른·검색한 읍면동(여러 지역 공지에서 그 읍면동을 먼저 보인다).
   final String? focus;
-  final bool featured;
-  const NoticeCard(this.notice, {super.key, this.focus, this.featured = false});
+  const NoticeCard(this.notice, {super.key, this.focus});
   @override
   State<NoticeCard> createState() => _NoticeCardState();
 }
@@ -626,15 +625,12 @@ class _NoticeCardState extends State<NoticeCard> {
       if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
     });
     final deadline = n.cancelled || n.uncertain ? null : dateOnly(n.deadline);
-    final featured = widget.featured && hasPoster;
-    final ink = featured ? Colors.white : Palette.ink;
-    final secondary = featured ? const Color(0xffd1dad6) : Palette.sub;
     final copy = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           '${n.agency} · ${n.districtLabelFor(widget.focus)}',
-          style: type(small ? 10 : 11, color: secondary),
+          style: type(small ? 10 : 11, color: Palette.sub),
         ),
         const SizedBox(height: 6),
         ConstrainedBox(
@@ -644,18 +640,7 @@ class _NoticeCardState extends State<NoticeCard> {
                 1.55 *
                 2,
           ),
-          child: Text(
-            n.title,
-            style: featured
-                ? type(
-                    small ? 22 : 30,
-                    color: ink,
-                    weight: FontWeight.w700,
-                    height: 1.33,
-                    spacing: -.45,
-                  )
-                : noticeCardTitleStyle(context),
-          ),
+          child: Text(n.title, style: noticeCardTitleStyle(context)),
         ),
         const SizedBox(height: 9),
         Wrap(
@@ -663,27 +648,18 @@ class _NoticeCardState extends State<NoticeCard> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (featured)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: NoticeBadge(n),
-              )
-            else
-              NoticeBadge(n),
+            NoticeBadge(n),
             if (deadline != null)
               Text(
                 '${deadline.month}월 ${deadline.day}일 마감',
-                style: type(11, weight: FontWeight.w600, color: ink),
+                style: type(11, weight: FontWeight.w600, color: Palette.ink),
               ),
           ],
         ),
         const SizedBox(height: 8),
         // 분류 그림은 장식이라 신청 대상은 그대로 보여 준다(시제품 포스터 카드만 생략).
         if (n.poster == null) ...[
-          Text(n.target, style: type(12, color: secondary)),
+          Text(n.target, style: type(12, color: Palette.sub)),
           const SizedBox(height: 8),
         ],
         Wrap(
@@ -692,85 +668,13 @@ class _NoticeCardState extends State<NoticeCard> {
           children: [
             Text(
               n.scheduleText ?? dateRange(n.start, n.end),
-              style: type(small ? 10 : 12, color: secondary),
+              style: type(small ? 10 : 12, color: Palette.sub),
             ),
-            Text(n.costLabel, style: type(11, color: secondary)),
+            Text(n.costLabel, style: type(11, color: Palette.sub)),
           ],
         ),
       ],
     );
-    if (featured) {
-      final art = Container(
-        decoration: BoxDecoration(
-          border: Border.all(color: Palette.lemon, width: 5),
-          color: const Color(0xff242725),
-        ),
-        child: AspectRatio(
-          aspectRatio: 2.15,
-          child: SvgPicture.asset(
-            'assets/posters/$image',
-            fit: BoxFit.contain,
-            excludeFromSemantics: true,
-            errorBuilder: (_, __, ___) => Center(
-              child: Text(
-                '그림을 불러오지 못했어요.',
-                style: type(12, color: Colors.white),
-              ),
-            ),
-          ),
-        ),
-      );
-      final info = Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (n.poster == null && n.illustration != null) ...[
-              Text('분류 그림 · 공지 원본 아님', style: type(12, color: secondary)),
-              const SizedBox(height: 8),
-            ],
-            copy,
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '소식 자세히 보기　→',
-                    style: type(
-                      13,
-                      color: Palette.lemon,
-                      weight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                SaveButton(n),
-              ],
-            ),
-          ],
-        ),
-      );
-      return Pressable(
-        onTap: open,
-        label: '${n.title}, 상세 보기',
-        child: ColoredBox(
-          color: const Color(0xff202322),
-          child: LayoutBuilder(
-            builder: (context, box) => box.maxWidth >= 680
-                ? Row(
-                    children: [
-                      Expanded(child: art),
-                      Expanded(child: info),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [art, info],
-                  ),
-          ),
-        ),
-      );
-    }
     return MouseRegion(
       onEnter: (_) => setState(() => hover = true),
       onExit: (_) => setState(() => hover = false),
@@ -867,7 +771,7 @@ class IllustrationTag extends StatelessWidget {
 
 class NoticeGrid extends StatefulWidget {
   final List<Notice> notices;
-  final bool home, gallery;
+  final bool home;
   // step이 있으면 처음 step개만 만들고 '더 보기'로 늘린다(수백 건을 한 번에 그리지 않게).
   // 조건이 바뀌면 부르는 쪽이 key를 바꿔 처음부터 다시 보인다.
   final int? step;
@@ -879,7 +783,6 @@ class NoticeGrid extends StatefulWidget {
     this.notices, {
     super.key,
     this.home = false,
-    this.gallery = false,
     this.step,
     this.memory,
     this.focus,
@@ -910,22 +813,9 @@ class _NoticeGridState extends State<NoticeGrid> {
           ? widget.notices
           : widget.notices.take(shown).toList();
       final left = widget.notices.length - visible.length;
-      final first = visible.firstOrNull;
-      final hasFeature =
-          widget.gallery &&
-          first != null &&
-          (first.poster != null || first.illustration != null);
-      final offset = hasFeature ? 1 : 0;
       return Column(
         children: [
-          if (hasFeature)
-            NoticeCard(
-              first,
-              key: ValueKey(first.id),
-              focus: widget.focus,
-              featured: true,
-            ),
-          for (var start = offset; start < visible.length; start += count)
+          for (var start = 0; start < visible.length; start += count)
             Padding(
               padding: EdgeInsets.only(
                 top: start == 0

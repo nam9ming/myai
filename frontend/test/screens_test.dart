@@ -180,16 +180,28 @@ void main() {
   });
 
   for (final category in ['education', 'event']) {
-    testWidgets('$category 목록은 첫 결과를 한 번만 갤러리에 표시한다', (tester) async {
-      await mount(tester, '/list?cat=$category', 390);
-      final cards = tester
-          .widgetList<NoticeCard>(find.byType(NoticeCard))
-          .toList();
-      expect(cards.where((c) => c.featured).length, 1);
-      expect(cards.first.featured, isTrue);
-      expect(cards.map((c) => c.notice.id).toSet().length, cards.length);
-      expect(find.text('소식 자세히 보기　→'), findsOneWidget);
-    });
+    for (final width in [390.0, 1440.0]) {
+      testWidgets('$category 목록은 ${width}px에서 첫 결과부터 같은 열 너비로 표시한다', (
+        tester,
+      ) async {
+        await mount(tester, '/list?cat=$category', width);
+        final cards = find.byType(NoticeCard);
+        final ids = tester
+            .widgetList<NoticeCard>(cards)
+            .map((c) => c.notice.id);
+        expect(ids.toSet().length, ids.length);
+        final first = tester.getRect(cards.at(0));
+        final columns = width < 760 ? 2 : 3;
+        for (var i = 1; i < columns; i++) {
+          final other = tester.getRect(cards.at(i));
+          expect(other.top, closeTo(first.top, 1));
+          expect(other.width, closeTo(first.width, 1));
+        }
+        if (columns == 2) {
+          expect(tester.getRect(cards.at(2)).top, greaterThan(first.bottom));
+        }
+      });
+    }
   }
 
   testWidgets('선택 지역의 마감 건수와 배지에서 연 목록이 일치한다', (tester) async {

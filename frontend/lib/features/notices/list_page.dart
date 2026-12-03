@@ -231,9 +231,6 @@ class _NoticeListPageState extends State<NoticeListPage> {
                       items,
                       key: ValueKey(f.params.toString()),
                       step: 24,
-                      gallery:
-                          !widget.search &&
-                          (f.category == 'education' || f.category == 'event'),
                       // 상세에서 돌아와도 펼쳐 둔 건수를 그대로 둔다(같은 조건일 때).
                       memory: '${widget.search}|${f.params}',
                       // 고른 동네, 아니면 검색어가 읍면동 이름일 때 그 읍면동을 카드에 먼저 보인다.
