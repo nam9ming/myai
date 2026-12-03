@@ -137,9 +137,7 @@ void main() {
       final spans =
           (tester.widget<Text>(heading).textSpan! as TextSpan).children!;
       expect(spans.every((s) => s.style?.backgroundColor == null), isTrue);
-      final highlighted = spans.where(
-        (s) => s.style?.color == Palette.marigold,
-      );
+      final highlighted = spans.where((s) => s.style?.color == Palette.accent);
       expect(highlighted.map((s) => s.toPlainText()), ['${total}']);
       final strip = find
           .ancestor(of: heading, matching: find.byType(Pressable))

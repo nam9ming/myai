@@ -421,13 +421,13 @@ class SectionHeading extends StatelessWidget {
                 title,
                 style: type(
                   prominent
-                      ? (mobile(context) ? 27 : 38)
+                      ? (mobile(context) ? 24 : 29)
                       : mobile(context)
                       ? 18
                       : 21,
-                  color: prominent ? Palette.navy : Palette.ink,
+                  color: Palette.ink,
                   height: prominent ? 1.3 : 1.6,
-                  weight: prominent ? FontWeight.w800 : FontWeight.w600,
+                  weight: prominent ? FontWeight.w700 : FontWeight.w600,
                   spacing: -.7,
                 ),
               ),

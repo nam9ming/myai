@@ -432,11 +432,11 @@ class _DeadlineLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: Palette.navy,
-      borderRadius: BorderRadius.circular(8),
+      color: Palette.soft,
+      borderRadius: BorderRadius.circular(6),
     ),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       child: Text.rich(
         TextSpan(
           text: '7일 내 마감 ',
@@ -444,7 +444,7 @@ class _DeadlineLabel extends StatelessWidget {
             TextSpan(
               text: '$count',
               style: const TextStyle(
-                color: Palette.marigold,
+                color: Palette.accent,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -452,8 +452,8 @@ class _DeadlineLabel extends StatelessWidget {
           ],
         ),
         style: type(
-          mobile(context) ? 16 : 18,
-          color: Palette.paper,
+          mobile(context) ? 15 : 16,
+          color: Palette.ink,
           weight: FontWeight.w600,
           height: 1.35,
           spacing: -.5,
