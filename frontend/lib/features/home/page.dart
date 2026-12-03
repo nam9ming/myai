@@ -359,9 +359,26 @@ class _HomeNoticeStrip extends StatelessWidget {
                           spacing: -.7,
                         ),
                       ),
-                      Text(
-                        '${notices.length}건',
-                        style: type(12, color: Palette.sub),
+                      DecoratedBox(
+                        decoration: const ShapeDecoration(
+                          color: Palette.navy,
+                          shape: StadiumBorder(),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            '${notices.length}건',
+                            style: type(
+                              14,
+                              weight: FontWeight.w700,
+                              color: Palette.paper,
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ),

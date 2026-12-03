@@ -135,7 +135,20 @@ void main() {
       final strip = find
           .ancestor(of: find.text('7일 내 마감'), matching: find.byType(Pressable))
           .first;
-      expect(find.text('${total}건'), findsOneWidget);
+      final count = find.descendant(
+        of: strip,
+        matching: find.text('${total}건'),
+      );
+      expect(count, findsOneWidget);
+      final heading = find.text('7일 내 마감');
+      expect(
+        tester.getRect(count).left,
+        greaterThan(tester.getRect(heading).right),
+      );
+      expect(
+        tester.getCenter(count).dy,
+        closeTo(tester.getCenter(heading).dy, 1),
+      );
       for (final days in [1, 2, 3]) {
         expect(find.text('$days일 남음'), findsWidgets);
       }
