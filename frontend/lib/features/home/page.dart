@@ -336,6 +336,8 @@ class _HomeNoticeStrip extends StatelessWidget {
           first: index == 0,
         ),
     ];
+    final remaining = notices.length - tiles.length;
+    final action = remaining > 0 ? '외 $remaining건 · 전체 보기' : '전체 보기';
     return Container(
       decoration: BoxDecoration(
         color: Palette.paper,
@@ -377,7 +379,7 @@ class _HomeNoticeStrip extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text('전체 보기', style: type(12, color: Palette.sub)),
+                  Text(action, style: type(12, color: Palette.sub)),
                   const SizedBox(width: 3),
                   const UiIcon('chevron', size: 13, color: Palette.sub),
                 ],
@@ -415,6 +417,7 @@ class _HomeNoticeStrip extends StatelessWidget {
                 return Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       for (final (i, tile) in tiles.indexed) ...[
                         if (i > 0)
@@ -461,36 +464,61 @@ class _StripEntry extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (date != null) ...[
-              Container(
-                constraints: const BoxConstraints(minWidth: 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              DecoratedBox(
                 decoration: BoxDecoration(
-                  color: first ? Palette.butter : Palette.mist,
-                  borderRadius: BorderRadius.circular(9),
+                  color: Palette.paper,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xffd8d6cf)),
                 ),
-                child: Column(
-                  children: [
-                    Text(
-                      '${date.month}월',
-                      style: type(
-                        11,
-                        weight: FontWeight.w600,
-                        height: 1.2,
-                        color: Palette.sub,
+                child: IntrinsicWidth(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: first
+                              ? Palette.marigold
+                              : const Color(0xffe8e7e2),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(7),
+                          ),
+                        ),
+                        child: Text(
+                          '${date.month}월',
+                          style: type(
+                            12,
+                            weight: FontWeight.w700,
+                            height: 1.25,
+                          ),
+                        ),
                       ),
-                    ),
-                    Text(
-                      '${date.day}',
-                      style: type(
-                        23,
-                        weight: FontWeight.w700,
-                        height: 1.16,
-                        spacing: -.8,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '${date.day}'.padLeft(2, '0'),
+                          textAlign: TextAlign.center,
+                          style: type(
+                            32,
+                            weight: FontWeight.w800,
+                            color: Palette.navy,
+                            height: 1.12,
+                            spacing: -1.3,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -499,6 +527,17 @@ class _StripEntry extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(
+                    notice.title,
+                    style: type(
+                      mobile(context) ? 18 : 20,
+                      weight: FontWeight.w700,
+                      color: Palette.navy,
+                      spacing: -.65,
+                      height: 1.32,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
                   Wrap(
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -506,25 +545,11 @@ class _StripEntry extends StatelessWidget {
                       if (showDeadline && days != null)
                         Text(
                           days == 0 ? '오늘 마감' : 'D-$days',
-                          style: type(
-                            12,
-                            weight: FontWeight.w700,
-                            color: first ? Palette.accent : Palette.ink,
-                          ),
+                          style: type(12, weight: FontWeight.w700),
                         ),
                       if (category != null)
                         Text(category, style: type(12, color: Palette.sub)),
                     ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    notice.title,
-                    style: type(
-                      15,
-                      weight: FontWeight.w600,
-                      spacing: -.3,
-                      height: 1.45,
-                    ),
                   ),
                 ],
               ),

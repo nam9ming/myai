@@ -111,6 +111,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final total in [3, 4, 6]) {
+    testWidgets('마감 공지 $total건 중 홈에는 세 건, 전체 목록에는 모두 표시한다', (tester) async {
+      final state = await mount(tester, '/home', 390);
+      state.items = [
+        for (var i = total; i >= 1; i--)
+          Notice(
+            id: 'close-$i',
+            category: 'education',
+            title: '마감 검증 $i',
+            applyStart: '2026-11-10',
+            deadline: '2026-11-${16 + i}',
+          ),
+      ];
+      state.notifyListeners();
+      await tester.pumpAndSettle();
+      final strip = find
+          .ancestor(of: find.text('7일 내 마감'), matching: find.byType(Pressable))
+          .first;
+      expect(find.text('${total}건'), findsOneWidget);
+      expect(find.text('11월'), findsNWidgets(3));
+      final action = total == 3 ? '전체 보기' : '외 ${total - 3}건 · 전체 보기';
+      final open = find.descendant(of: strip, matching: find.text(action));
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(find.text('총 ${total}개의 소식'), findsOneWidget);
+      expect(find.text('마감 검증 $total'), findsOneWidget);
+    });
+  }
+
   testWidgets('홈 마감 티켓은 가까운 날짜 순이며 공지 상세로 이동한다', (tester) async {
     await mount(tester, '/home', 390);
     final first = find.text('1인 가구 생활안전 물품 지원 안내').first;
