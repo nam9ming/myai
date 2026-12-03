@@ -132,8 +132,14 @@ void main() {
       ];
       state.notifyListeners();
       await tester.pumpAndSettle();
-      final heading = find.text('7일 내 마감되는 소식 ${total}건');
+      final heading = find.text('7일 내 마감 ${total}건');
       expect(heading, findsOneWidget);
+      final spans =
+          (tester.widget<Text>(heading).textSpan! as TextSpan).children!;
+      final highlighted = spans.where(
+        (s) => s.style?.backgroundColor == Palette.butter,
+      );
+      expect(highlighted.map((s) => s.toPlainText()), ['${total}']);
       final strip = find
           .ancestor(of: heading, matching: find.byType(Pressable))
           .first;
@@ -203,7 +209,7 @@ void main() {
       state.settings,
       state.day,
     ).length;
-    final heading = '7일 내 마감되는 소식 ${count}건';
+    final heading = '7일 내 마감 ${count}건';
     expect(find.text(heading), findsOneWidget);
     await tapText(tester, heading);
     expect(

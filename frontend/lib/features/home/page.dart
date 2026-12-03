@@ -327,7 +327,7 @@ class _HomeNoticeStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = showDeadlines ? '7일 내 마감되는 소식' : '우리 동네 공개 공지';
+    final title = showDeadlines ? '7일 내 마감' : '우리 동네 공개 공지';
     final tiles = [
       for (final notice in notices.take(3))
         _StripEntry(notice: notice, showDeadline: showDeadlines),
@@ -351,8 +351,19 @@ class _HomeNoticeStrip extends StatelessWidget {
                       text: '$title ',
                       children: [
                         TextSpan(
-                          text: '${notices.length}건',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          text: '${notices.length}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            backgroundColor: showDeadlines
+                                ? Palette.butter
+                                : null,
+                          ),
+                        ),
+                        TextSpan(
+                          text: '건',
+                          style: showDeadlines
+                              ? null
+                              : const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ],
                     ),
