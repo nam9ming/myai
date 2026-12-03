@@ -12,14 +12,14 @@ const _mapInk = Color(0xff29251f);
 const _mapSurface = Color(0xfff3f4f2);
 // 전국 지도 좌표계(232 × 340)에서 도시명에 여유를 준 위치. 점은 실제 지역에 둔다.
 const _cityLabels = {
-  '서울특별시': Offset(51, 53),
-  '인천광역시': Offset(30, 80),
-  '세종특별자치시': Offset(68, 109),
-  '대전광역시': Offset(27, 151),
+  '서울특별시': Offset(43, 55),
+  '인천광역시': Offset(23, 81),
+  '세종특별자치시': Offset(44, 110),
+  '대전광역시': Offset(36, 155),
   '광주광역시': Offset(35, 210),
-  '대구광역시': Offset(184, 165),
-  '울산광역시': Offset(211, 188),
-  '부산광역시': Offset(205, 231),
+  '대구광역시': Offset(194, 168),
+  '울산광역시': Offset(212, 190),
+  '부산광역시': Offset(210, 229),
 };
 
 // 지도에 표시하는 생활 명칭이다. 선택 값과 접근성 이름은 원래 행정구역명을 쓴다.
@@ -37,6 +37,10 @@ const _mapNames = {
   '제주특별자치도': '제주도',
 };
 const _cityLabelWidth = 38.0;
+
+// 지명 상자에서 도시 내부 점을 향하는 쪽에 글자와 연결선 시작점을 함께 맞춘다.
+double _cityLabelSide(String city) =>
+    (koreaRegions[city]!.$1.dx - _cityLabels[city]!.dx).sign;
 
 class RegionMap extends StatefulWidget {
   final List<String> regions;
@@ -398,9 +402,12 @@ class _RegionMapState extends State<RegionMap> {
     final name = _mapNames[region] ?? region;
     final width = (city ? _cityLabelWidth : name.length * 13.0 + 2) * unit;
     final height = 16 * unit;
-    final fontSize = mobile(context)
-        ? (city ? 16.0 : 17.0)
-        : (city ? 12.0 : 13.0);
+    final small = mobile(context);
+    final fontSize = switch (region) {
+      '제주특별자치도' => small ? 13.0 : 11.0,
+      _ when city => small ? 14.0 : 12.0,
+      _ => small ? 15.0 : 13.0,
+    };
     const lineHeight = 1.25;
     // 한글 지명은 지정된 폭·높이에 맞는 글자 크기로 바로 그린다.
     final scaler = MediaQuery.textScalerOf(context).clamp(
@@ -422,7 +429,10 @@ class _RegionMapState extends State<RegionMap> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => widget.onSelected(region),
-            child: Center(
+            child: Align(
+              alignment: city
+                  ? Alignment(_cityLabelSide(region), 0)
+                  : Alignment.center,
               child: Text(
                 name,
                 maxLines: 1,
@@ -526,15 +536,17 @@ class _CityGuides extends CustomPainter {
       ..color = const Color(0xff9c8862)
       ..strokeWidth = 1;
     final dot = Paint()..color = Palette.accent;
+    final rim = Paint()..color = Colors.white;
     for (final city in cities) {
       final anchor = koreaRegions[city]!.$1;
       final center = _cityLabels[city]!;
-      final side = (anchor.dx - center.dx).sign;
-      final end = center + Offset((_cityLabelWidth / 2 + 1) * side, 0);
-      final elbow = end + Offset(4 * side, 0);
-      canvas.drawLine(anchor * unit, elbow * unit, line);
-      canvas.drawLine(elbow * unit, end * unit, line);
-      canvas.drawCircle(anchor * unit, 1.7, dot);
+      final side = _cityLabelSide(city);
+      final start =
+          center * unit + Offset((_cityLabelWidth * unit / 2 + 2) * side, 0);
+      final target = anchor * unit;
+      canvas.drawLine(start, target, line);
+      canvas.drawCircle(target, 2.8, rim);
+      canvas.drawCircle(target, 2.0, dot);
     }
   }
 

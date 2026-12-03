@@ -14,6 +14,8 @@ import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/features/notices/list_page.dart';
 import 'package:yeogi_it/data/models.dart';
 
+import 'package:yeogi_it/features/onboarding/korea_regions.dart';
+
 import 'support.dart';
 
 Future<AppState> mount(
@@ -64,6 +66,14 @@ Future<void> tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  test('전국 지도에서 도시 연결선의 끝점은 해당 행정구역 안에 있다', () {
+    for (final entry in koreaRegions.entries.where(
+      (e) => e.key.endsWith('시'),
+    )) {
+      final (point, boundary) = entry.value;
+      expect(boundary.contains(point), isTrue, reason: entry.key);
+    }
+  });
   testWidgets('모바일 큰 글씨에서도 카드 없이 지도에서 지역을 고르고 다음으로 간다', (tester) async {
     final state = await mount(tester, '/start', 320, scale: 2);
     expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
