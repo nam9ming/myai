@@ -327,7 +327,7 @@ class _HomeNoticeStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = showDeadlines ? '7일 내 마감' : '우리 동네 공개 공지';
+    final title = showDeadlines ? '7일 내 마감되는 소식' : '우리 동네 공개 공지';
     final tiles = [
       for (final notice in notices.take(3))
         _StripEntry(notice: notice, showDeadline: showDeadlines),
@@ -346,43 +346,25 @@ class _HomeNoticeStrip extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        title,
-                        style: type(
-                          mobile(context) ? 18 : 21,
-                          height: 1.6,
-                          weight: FontWeight.w600,
-                          spacing: -.7,
+                  child: Text.rich(
+                    TextSpan(
+                      text: '$title ',
+                      children: [
+                        TextSpan(
+                          text: '${notices.length}건',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                      ),
-                      DecoratedBox(
-                        decoration: const ShapeDecoration(
-                          color: Palette.navy,
-                          shape: StadiumBorder(),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 4,
-                          ),
-                          child: Text(
-                            '${notices.length}건',
-                            style: type(
-                              14,
-                              weight: FontWeight.w700,
-                              color: Palette.paper,
-                              height: 1.25,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
+                    style: type(
+                      mobile(context) ? 18 : 21,
+                      height: 1.6,
+                      weight: FontWeight.w600,
+                      spacing: -.7,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Text(action, style: type(12, color: Palette.sub)),
                 const SizedBox(width: 4),
                 const UiIcon('chevron', size: 13, color: Palette.sub),

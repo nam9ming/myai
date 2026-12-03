@@ -245,7 +245,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('공개된 소식'), findsOneWidget);
     expect(find.text('공개 조회 결과'), findsNothing);
-    expect(find.text('7일 내 마감'), findsNothing);
+    expect(find.textContaining('7일 내 마감'), findsNothing);
     // 카드와 '달라진 소식' 패널에 같은 제목이 함께 보인다.
     expect(find.text('합성 시민 공지 😀'), findsWidgets);
   });

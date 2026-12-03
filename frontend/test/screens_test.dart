@@ -132,23 +132,11 @@ void main() {
       ];
       state.notifyListeners();
       await tester.pumpAndSettle();
+      final heading = find.text('7일 내 마감되는 소식 ${total}건');
+      expect(heading, findsOneWidget);
       final strip = find
-          .ancestor(of: find.text('7일 내 마감'), matching: find.byType(Pressable))
+          .ancestor(of: heading, matching: find.byType(Pressable))
           .first;
-      final count = find.descendant(
-        of: strip,
-        matching: find.text('${total}건'),
-      );
-      expect(count, findsOneWidget);
-      final heading = find.text('7일 내 마감');
-      expect(
-        tester.getRect(count).left,
-        greaterThan(tester.getRect(heading).right),
-      );
-      expect(
-        tester.getCenter(count).dy,
-        closeTo(tester.getCenter(heading).dy, 1),
-      );
       for (final days in [1, 2, 3]) {
         expect(find.text('$days일 남음'), findsWidgets);
       }
@@ -215,8 +203,9 @@ void main() {
       state.settings,
       state.day,
     ).length;
-    expect(find.text('${count}건'), findsOneWidget);
-    await tapText(tester, '7일 내 마감');
+    final heading = '7일 내 마감되는 소식 ${count}건';
+    expect(find.text(heading), findsOneWidget);
+    await tapText(tester, heading);
     expect(
       tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.params,
       query.params,
