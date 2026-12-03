@@ -30,6 +30,12 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
       final item = snapshot.data?.items
           .where((item) => item.id == widget.id)
           .firstOrNull;
+      final summary = item?.summary.trim() ?? '';
+      final description = item?.description.trim() ?? '';
+      final paragraphs = description.split(RegExp(r'\r?\n\s*\r?\n'));
+      final detail = paragraphs.first.trim() == summary
+          ? paragraphs.skip(1).join('\n\n')
+          : description;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -64,34 +70,36 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
             ),
             const SizedBox(height: 10),
             Text(item.title, style: type(28, weight: FontWeight.w700)),
-            const SizedBox(height: 16),
-            Text(item.summary, style: type(16, color: Palette.sub)),
-            const SizedBox(height: 24),
-            Text('장소', style: type(14, weight: FontWeight.w600)),
-            Text(item.address, style: type(14)),
-            const SizedBox(height: 16),
-            Text('일정', style: type(14, weight: FontWeight.w600)),
-            Text(dateRange(item.start, item.end), style: type(14)),
-            const SizedBox(height: 16),
-            Text('진행 상태', style: type(14, weight: FontWeight.w600)),
-            Text(
-              const {
-                'scheduled': '진행 예정',
-                'ongoing': '진행 중',
-                'cancelled': '취소',
-                'unknown': '확인 필요',
-              }[item.status]!,
-              style: type(
-                14,
-                color: item.status == 'cancelled' ? Palette.red : Palette.ink,
-              ),
+            DetailSection(
+              '소식 안내',
+              children: [
+                if (summary.isNotEmpty)
+                  Text(summary, style: type(16, weight: FontWeight.w500)),
+                if (detail.isNotEmpty) ...[
+                  if (summary.isNotEmpty) const SizedBox(height: 8),
+                  SelectableText(detail, style: type(14, height: 1.8)),
+                ],
+              ],
             ),
-            const SizedBox(height: 24),
-            const Divider(),
-            const SizedBox(height: 16),
-            Text('소식 안내', style: type(18, weight: FontWeight.w600)),
-            const SizedBox(height: 12),
-            SelectableText(item.description, style: type(14, height: 1.9)),
+            DetailSection(
+              '장소와 일정',
+              children: [
+                _detailRow('장소', item.address),
+                const Divider(height: 20, color: Palette.line),
+                _detailRow('일정', dateRange(item.start, item.end)),
+                const Divider(height: 20, color: Palette.line),
+                _detailRow(
+                  '진행 상태',
+                  const {
+                    'scheduled': '진행 예정',
+                    'ongoing': '진행 중',
+                    'cancelled': '취소',
+                    'unknown': '확인 필요',
+                  }[item.status]!,
+                  color: item.status == 'cancelled' ? Palette.red : Palette.ink,
+                ),
+              ],
+            ),
             const SizedBox(height: 24),
             if (item.noticeId != null) ...[
               UiButton(
@@ -125,4 +133,21 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
       );
     },
   );
+
+  Widget _detailRow(String label, String value, {Color color = Palette.ink}) =>
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Flexible(
+            flex: 1,
+            fit: FlexFit.tight,
+            child: Text(label, style: type(13, color: Palette.sub)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 4,
+            child: Text(value, style: type(14, color: color)),
+          ),
+        ],
+      );
 }

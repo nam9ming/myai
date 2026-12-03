@@ -28,6 +28,43 @@ Map<String, dynamic> listNotice() => Map<String, dynamic>.from(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('시민 상세는 변경 이력의 두 공개본에 확인된 값만 비교한다', () {
+    final history =
+        fixture('citizen-detail-response.json')['data']['history'] as Map;
+    expect(citizenDetailChanges(history), isEmpty);
+    final first = (history['entries'] as List).first as Map;
+    final version = first['after'] as Map;
+    final notice = version['notice'] as Map;
+    final entry = {
+      ...first,
+      'kind': 'changed',
+      'before': version,
+      'after': {
+        ...version,
+        'notice': {
+          ...notice,
+          'locations': {
+            'knowledge': 'known',
+            'value': ['주민센터 별관 2층 다목적 강의실'],
+          },
+        },
+      },
+    };
+    history['entries'] = [
+      entry,
+      {...entry, 'before': null},
+      first,
+    ];
+    final change = citizenDetailChanges(history).single;
+    expect(change.before, '가상시민센터');
+    expect(change.after, '주민센터 별관 2층 다목적 강의실');
+    expect(change.label, startsWith('장소 · '));
+    expect(
+      citizenDetailChanges({...history, 'status': 'unavailable'}),
+      isEmpty,
+    );
+  });
+
   test('시민 공지를 해석 없이 화면 모델로 옮기고 출처 주소를 url로 담는다', () {
     final list = fixture('citizen-list-response.json');
     final n = Notice.fromCitizen(

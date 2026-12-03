@@ -557,91 +557,178 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final occurrences = n.citizen ? [] : (raw?['occurrences'] as List?) ?? [];
     final locations = n.citizen ? [] : (raw?['locations'] as List?) ?? [];
     final history = (raw?['history'] as List?) ?? [];
+    final citizenChanges = citizenDetailChanges(raw?['citizen_history']);
     final fields = (raw?['field_values'] as Map?) ?? {};
     final refs = sourceRefs(n);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (n.change != null || history.isNotEmpty || citizenChanges.isNotEmpty)
+          DetailSection(
+            '달라진 내용',
+            highlight: true,
+            children: [
+              for (final c in citizenChanges)
+                _history(c.before, c.after, c.label),
+              if (n.change != null)
+                _history(
+                  n.change!['before'],
+                  n.change!['after'],
+                  [
+                    if (n.change!['kind'] is String) n.change!['kind'],
+                    if (n.change!['date'] != null)
+                      '${dateLabel(n.change!['date'])} 변경',
+                  ].join(' · '),
+                ),
+              for (final h in history) ...[
+                Text(
+                  '${kstText(h['published_at'])} · ${h['action'] == 'rollback' ? '공개본 복구' : '공개 내용 변경'}',
+                  style: type(12, color: Palette.sub),
+                ),
+                for (final c in (h['changes'] as List? ?? []))
+                  _history(
+                    humanFact(c['before']),
+                    humanFact(c['after']),
+                    _fieldLabels[c['field']] ?? '공개 정보',
+                  ),
+                for (final old in (h['before_source_refs'] as List? ?? []))
+                  UiButton(
+                    '이전 근거 출처',
+                    quiet: true,
+                    icon: 'external',
+                    onTap: () => unawaited(
+                      showSource(
+                        context,
+                        n,
+                        source: Map<String, dynamic>.from(old),
+                      ),
+                    ),
+                  ),
+                for (final e in (h['before_evidence'] as List? ?? []))
+                  SelectableText(
+                    '이전 근거: ${e['quote'] ?? '미기재'}',
+                    style: type(12, color: Palette.sub),
+                  ),
+                for (final e in (h['evidence'] as List? ?? []))
+                  SelectableText(
+                    '변경 근거: ${e['quote'] ?? '미기재'}',
+                    style: type(12, color: Palette.sub),
+                  ),
+                for (final s in (h['source_refs'] as List? ?? []))
+                  UiButton(
+                    '변경 근거 출처',
+                    quiet: true,
+                    icon: 'external',
+                    onTap: () => unawaited(
+                      showSource(
+                        context,
+                        n,
+                        source: Map<String, dynamic>.from(s),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
         if (n.poster != null)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(13),
-            child: AspectRatio(
-              aspectRatio: 4 / 3,
-              child: SvgPicture.asset(
-                'assets/posters/${n.poster}',
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) =>
-                    const Center(child: Text('포스터를 불러오지 못했어요.')),
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(13),
+              child: AspectRatio(
+                aspectRatio: 4 / 3,
+                child: SvgPicture.asset(
+                  'assets/posters/${n.poster}',
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) =>
+                      const Center(child: Text('포스터를 불러오지 못했어요.')),
+                ),
               ),
             ),
           ),
         // 시민 공지는 AI 요약이 있을 때만 요약 칸을 둔다(없으면 빈 안내 문구 대신 바로 공지 내용으로).
-        if (!n.citizen || n.description.isNotEmpty) ...[
-          n.citizen
-              ? _heading(
-                  '요약',
-                  note: '공지 원문을 AI로 정리한 내용이에요. 아래 근거와 원문으로 확인할 수 있어요.',
-                )
-              : _heading('소식 안내'),
-          SelectableText(
-            n.description.isEmpty
-                ? '공개된 일정과 대상·예외, 근거를 함께 확인해주세요.'
-                : n.description,
-            style: type(15, color: const Color(0xff3d4339), height: 1.9),
-          ),
-        ],
-        if (n.synthetic)
-          Padding(
-            padding: const EdgeInsets.only(top: 18),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(17),
-              decoration: const BoxDecoration(
-                color: Color(0xfffaf7f0),
-                border: Border(
-                  left: BorderSide(color: Color(0xffe9cba7), width: 3),
+        if (!n.citizen || n.description.isNotEmpty || n.synthetic)
+          DetailSection(
+            n.citizen && n.description.isEmpty
+                ? '예시 자료 안내'
+                : n.citizen
+                ? '요약'
+                : '소식 안내',
+            children: [
+              if (n.citizen && n.description.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    '공지 원문을 AI로 정리한 내용이에요. 아래 근거와 원문으로 확인할 수 있어요.',
+                    style: type(12, color: Palette.sub),
+                  ),
                 ),
-              ),
-              child: Text(
-                '이 화면은 예시 자료입니다. 실제 사업·일정·신청 가능 여부를 보장하지 않습니다.',
-                style: type(12, color: const Color(0xff70644f), height: 1.9),
-              ),
-            ),
+              if (!n.citizen || n.description.isNotEmpty)
+                SelectableText(
+                  n.description.isEmpty
+                      ? '공개된 일정과 대상·예외, 근거를 함께 확인해주세요.'
+                      : n.description,
+                  style: type(15, height: 1.8),
+                ),
+              if (n.synthetic) ...[
+                if (!n.citizen || n.description.isNotEmpty)
+                  const Divider(height: 24, color: Palette.line),
+                Text(
+                  '이 화면은 예시 자료입니다. 실제 사업·일정·신청 가능 여부를 보장하지 않습니다.',
+                  style: type(12, color: Palette.sub),
+                ),
+              ],
+            ],
           ),
         if (n.citizen) ..._citizenBody(raw!),
-        if (!n.citizen) _heading(raw == null ? '신청 전에 확인해주세요' : '적용 대상과 예외'),
-        if (raw == null)
-          for (final text in n.conditions)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                '• $text',
-                style: type(14, color: const Color(0xff50584a)),
-              ),
-            ),
-        if (raw != null && !n.citizen) ...[
-          for (final key in [
-            'applicability',
-            'exceptions',
-            'route_names',
-            'stop_names',
-            'directions',
-          ])
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _fact(_fieldLabels[key]!, humanFact(raw[key])),
-                if (fields[key] is Map &&
-                    (fields[key] as Map)['reason'] != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      (fields[key] as Map)['reason'].toString(),
-                      style: type(11, color: Palette.sub),
+        if (raw == null && n.conditions.isNotEmpty)
+          DetailSection(
+            '신청 전에 확인해주세요',
+            children: [
+              for (final (index, text) in n.conditions.indexed) ...[
+                if (index > 0) const Divider(height: 20, color: Palette.line),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: UiIcon('check', size: 16, color: Palette.accent),
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(text, style: type(14))),
+                  ],
+                ),
               ],
-            ),
+            ],
+          ),
+        if (raw != null && !n.citizen) ...[
+          DetailSection(
+            '적용 대상과 예외',
+            children: [
+              for (final key in [
+                'applicability',
+                'exceptions',
+                'route_names',
+                'stop_names',
+                'directions',
+              ])
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _fact(_fieldLabels[key]!, humanFact(raw[key])),
+                    if (fields[key] is Map &&
+                        (fields[key] as Map)['reason'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          (fields[key] as Map)['reason'].toString(),
+                          style: type(11, color: Palette.sub),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
           _heading('공개된 진행 일정'),
           if (occurrences.isEmpty)
             Text('진행 일정 미기재', style: type(13, color: Palette.sub)),
@@ -724,59 +811,6 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               ),
             ),
         ],
-        if (n.change != null || history.isNotEmpty) ...[
-          _heading('달라진 내용'),
-          if (n.change != null)
-            _history(
-              n.change!['before'],
-              n.change!['after'],
-              dateLabel(n.change!['date']),
-            ),
-          for (final h in history) ...[
-            Text(
-              '${kstText(h['published_at'])} · ${h['action'] == 'rollback' ? '공개본 복구' : '공개 내용 변경'}',
-              style: type(12, color: Palette.sub),
-            ),
-            for (final c in (h['changes'] as List? ?? []))
-              _history(
-                humanFact(c['before']),
-                humanFact(c['after']),
-                _fieldLabels[c['field']] ?? '공개 정보',
-              ),
-            for (final old in (h['before_source_refs'] as List? ?? []))
-              UiButton(
-                '이전 근거 출처',
-                quiet: true,
-                icon: 'external',
-                onTap: () => unawaited(
-                  showSource(
-                    context,
-                    n,
-                    source: Map<String, dynamic>.from(old),
-                  ),
-                ),
-              ),
-            for (final e in (h['before_evidence'] as List? ?? []))
-              SelectableText(
-                '이전 근거: ${e['quote'] ?? '미기재'}',
-                style: type(12, color: Palette.sub),
-              ),
-            for (final e in (h['evidence'] as List? ?? []))
-              SelectableText(
-                '변경 근거: ${e['quote'] ?? '미기재'}',
-                style: type(12, color: Palette.sub),
-              ),
-            for (final s in (h['source_refs'] as List? ?? []))
-              UiButton(
-                '변경 근거 출처',
-                quiet: true,
-                icon: 'external',
-                onTap: () => unawaited(
-                  showSource(context, n, source: Map<String, dynamic>.from(s)),
-                ),
-              ),
-          ],
-        ],
       ],
     );
   }
@@ -834,13 +868,18 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final history = raw['citizen_history'];
     final entries = history is Map ? history['entries'] as List? ?? [] : [];
     return [
-      _heading('공지에서 확인한 내용'),
-      if (shownFacts.isEmpty)
-        Text(
-          '공지에서 확인한 항목이 없어요. 원문을 확인해주세요.',
-          style: type(14, color: Palette.sub),
-        ),
-      for (final fact in shownFacts) _citizenFact(fact.key, fact.value, number),
+      DetailSection(
+        '공지에서 확인한 내용',
+        children: [
+          if (shownFacts.isEmpty)
+            Text(
+              '공지에서 확인한 항목이 없어요. 원문을 확인해주세요.',
+              style: type(14, color: Palette.sub),
+            ),
+          for (final fact in shownFacts)
+            _citizenFact(fact.key, fact.value, number),
+        ],
+      ),
       if (missing.isNotEmpty || notApplicable.isNotEmpty)
         Container(
           width: double.infinity,
@@ -1047,29 +1086,124 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     );
   }
 
-  Widget _history(String before, String after, String label) => Container(
-    width: double.infinity,
-    margin: const EdgeInsets.only(bottom: 12),
-    padding: const EdgeInsets.all(17),
-    decoration: BoxDecoration(
-      color: const Color(0xfff6f7f1),
-      borderRadius: BorderRadius.circular(9),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: type(11, color: Palette.sub)),
-        Text(
-          before,
-          style: type(
-            13,
-            color: Palette.sub,
-          ).copyWith(decoration: TextDecoration.lineThrough),
-        ),
-        Text(after, style: type(13, weight: FontWeight.w500)),
-      ],
-    ),
-  );
+  Widget _history(String before, String after, String label) {
+    Widget value(String text, {required bool updated}) => Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: updated ? Palette.soft : Palette.background,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            updated ? '변경 후' : '변경 전',
+            style: type(
+              12,
+              color: updated ? Palette.accent : Palette.sub,
+              weight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
+          SelectableText(
+            text,
+            style: updated
+                ? type(17, weight: FontWeight.w700, height: 1.45)
+                : type(
+                    14,
+                    color: Palette.sub,
+                  ).copyWith(decoration: TextDecoration.lineThrough),
+          ),
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (label.isNotEmpty) ...[
+            Text(
+              label,
+              style: type(13, color: Palette.accent, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+          ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow =
+                  constraints.maxWidth <
+                  24 * MediaQuery.textScalerOf(context).scale(16);
+              final oldValue = value(before, updated: false),
+                  newValue = value(after, updated: true);
+              const arrow = Padding(
+                padding: EdgeInsets.all(4),
+                child: UiIcon('arrow', size: 18, color: Palette.accent),
+              );
+              return narrow
+                  ? Column(
+                      children: [
+                        oldValue,
+                        const RotatedBox(quarterTurns: 1, child: arrow),
+                        newValue,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: oldValue),
+                        arrow,
+                        Expanded(child: newValue),
+                      ],
+                    );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+List<({String before, String after, String label})> citizenDetailChanges(
+  dynamic history,
+) {
+  if (history is! Map ||
+      history['status'] != 'available' ||
+      history['entries'] is! List)
+    return [];
+  final changes = <({String before, String after, String label})>[];
+  String? display(Map notice, String key) {
+    final value = notice[key];
+    if (key == 'title') return value is String ? value : null;
+    if (key == 'categories')
+      return value is List
+          ? value.map((v) => categories[citizenCategories[v]] ?? v).join(' · ')
+          : null;
+    return citizenFactText(value);
+  }
+
+  for (final entry in (history['entries'] as List).whereType<Map>()) {
+    if (entry['kind'] != 'changed') continue;
+    final oldVersion = entry['before'], newVersion = entry['after'];
+    if (oldVersion is! Map || newVersion is! Map) continue;
+    final oldNotice = oldVersion['notice'], newNotice = newVersion['notice'];
+    if (oldNotice is! Map || newNotice is! Map) continue;
+    for (final field in const {
+      'title': '제목',
+      'categories': '분야',
+      ...citizenFactLabels,
+    }.entries) {
+      final before = display(oldNotice, field.key),
+          after = display(newNotice, field.key);
+      if (before == null || after == null || before == after) continue;
+      changes.add((
+        before: before,
+        after: after,
+        label: '${field.value} · ${kstText(entry['published_at'])}',
+      ));
+    }
+  }
+  return changes;
 }
 
 Widget _actions(BuildContext context, Notice n) => Row(

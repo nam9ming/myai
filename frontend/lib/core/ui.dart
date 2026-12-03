@@ -419,6 +419,54 @@ class PageWidth extends StatelessWidget {
   );
 }
 
+class DetailSection extends StatelessWidget {
+  final String title;
+  final List<Widget> children;
+  final bool highlight;
+  const DetailSection(
+    this.title, {
+    super.key,
+    required this.children,
+    this.highlight = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(top: 16),
+    padding: EdgeInsets.all(mobile(context) ? 16 : 22),
+    decoration: BoxDecoration(
+      color: Palette.paper,
+      border: Border.all(color: highlight ? Palette.marigold : Palette.line),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (highlight) ...[
+              const UiIcon('bell', size: 19, color: Palette.accent),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: type(18, weight: FontWeight.w700, spacing: -.4),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        ...children,
+      ],
+    ),
+  );
+}
+
 class SectionHeading extends StatelessWidget {
   final String title;
   final bool prominent;

@@ -279,6 +279,7 @@ void main() {
     await tapText(tester, '안성천 주말 작은 음악회');
     await tester.pumpAndSettle();
     expect(find.text('소식 안내'), findsOneWidget);
+    expect(find.text('장소와 일정'), findsOneWidget);
     await tapText(tester, '지도로 돌아가기');
     browser.responder = (url, method, body) async =>
         const HttpResult(503, 'unavailable');
@@ -289,6 +290,36 @@ void main() {
     expect(find.text('안성천 주말 작은 음악회'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+  for (final width in [390.0, 1440.0]) {
+    testWidgets('$width px 공지 상세는 변경 전후를 본문보다 먼저 읽을 수 있다', (tester) async {
+      await mount(tester, '/detail?id=edu-pottery', width);
+      final change = find.byWidgetPredicate(
+        (w) => w is DetailSection && w.highlight,
+      );
+      final before = find.descendant(of: change, matching: find.text('변경 전'));
+      final after = find.descendant(of: change, matching: find.text('변경 후'));
+      expect(
+        find.descendant(of: change, matching: find.text('11.18(수) 접수 마감')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: change, matching: find.text('11.20(금) 접수 마감')),
+        findsOneWidget,
+      );
+      final oldPoint = tester.getTopLeft(before),
+          newPoint = tester.getTopLeft(after);
+      if (width < 400) {
+        expect(oldPoint.dy, lessThan(newPoint.dy));
+      } else {
+        expect(oldPoint.dx, lessThan(newPoint.dx));
+      }
+      expect(
+        tester.getBottomLeft(change).dy,
+        lessThan(tester.getTopLeft(find.text('소식 안내')).dy),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
   final routes = [
     '/start',
     '/home',
