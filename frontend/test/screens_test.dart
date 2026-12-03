@@ -291,7 +291,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
   for (final width in [390.0, 1440.0]) {
-    testWidgets('$width px 공지 상세는 변경 전후를 본문보다 먼저 읽을 수 있다', (tester) async {
+    testWidgets('$width px 공지 상세는 안내와 신청 조건 다음에 변경 전후를 표시한다', (tester) async {
       await mount(tester, '/detail?id=edu-pottery', width);
       final change = find.byWidgetPredicate(
         (w) => w is DetailSection && w.highlight,
@@ -313,9 +313,14 @@ void main() {
       } else {
         expect(oldPoint.dx, lessThan(newPoint.dx));
       }
+      final info = find.text('소식 안내'), conditions = find.text('신청 전에 확인해주세요');
       expect(
-        tester.getBottomLeft(change).dy,
-        lessThan(tester.getTopLeft(find.text('소식 안내')).dy),
+        tester.getBottomLeft(info).dy,
+        lessThan(tester.getTopLeft(conditions).dy),
+      );
+      expect(
+        tester.getBottomLeft(conditions).dy,
+        lessThan(tester.getTopLeft(change).dy),
       );
       expect(tester.takeException(), isNull);
     });

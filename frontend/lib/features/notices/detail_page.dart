@@ -563,73 +563,6 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (n.change != null || history.isNotEmpty || citizenChanges.isNotEmpty)
-          DetailSection(
-            '달라진 내용',
-            highlight: true,
-            children: [
-              for (final c in citizenChanges)
-                _history(c.before, c.after, c.label),
-              if (n.change != null)
-                _history(
-                  n.change!['before'],
-                  n.change!['after'],
-                  [
-                    if (n.change!['kind'] is String) n.change!['kind'],
-                    if (n.change!['date'] != null)
-                      '${dateLabel(n.change!['date'])} 변경',
-                  ].join(' · '),
-                ),
-              for (final h in history) ...[
-                Text(
-                  '${kstText(h['published_at'])} · ${h['action'] == 'rollback' ? '공개본 복구' : '공개 내용 변경'}',
-                  style: type(12, color: Palette.sub),
-                ),
-                for (final c in (h['changes'] as List? ?? []))
-                  _history(
-                    humanFact(c['before']),
-                    humanFact(c['after']),
-                    _fieldLabels[c['field']] ?? '공개 정보',
-                  ),
-                for (final old in (h['before_source_refs'] as List? ?? []))
-                  UiButton(
-                    '이전 근거 출처',
-                    quiet: true,
-                    icon: 'external',
-                    onTap: () => unawaited(
-                      showSource(
-                        context,
-                        n,
-                        source: Map<String, dynamic>.from(old),
-                      ),
-                    ),
-                  ),
-                for (final e in (h['before_evidence'] as List? ?? []))
-                  SelectableText(
-                    '이전 근거: ${e['quote'] ?? '미기재'}',
-                    style: type(12, color: Palette.sub),
-                  ),
-                for (final e in (h['evidence'] as List? ?? []))
-                  SelectableText(
-                    '변경 근거: ${e['quote'] ?? '미기재'}',
-                    style: type(12, color: Palette.sub),
-                  ),
-                for (final s in (h['source_refs'] as List? ?? []))
-                  UiButton(
-                    '변경 근거 출처',
-                    quiet: true,
-                    icon: 'external',
-                    onTap: () => unawaited(
-                      showSource(
-                        context,
-                        n,
-                        source: Map<String, dynamic>.from(s),
-                      ),
-                    ),
-                  ),
-              ],
-            ],
-          ),
         if (n.poster != null)
           Padding(
             padding: const EdgeInsets.only(top: 16),
@@ -811,6 +744,73 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               ),
             ),
         ],
+        if (n.change != null || history.isNotEmpty || citizenChanges.isNotEmpty)
+          DetailSection(
+            '달라진 내용',
+            highlight: true,
+            children: [
+              for (final c in citizenChanges)
+                _history(c.before, c.after, c.label),
+              if (n.change != null)
+                _history(
+                  n.change!['before'],
+                  n.change!['after'],
+                  [
+                    if (n.change!['kind'] is String) n.change!['kind'],
+                    if (n.change!['date'] != null)
+                      '${dateLabel(n.change!['date'])} 변경',
+                  ].join(' · '),
+                ),
+              for (final h in history) ...[
+                Text(
+                  '${kstText(h['published_at'])} · ${h['action'] == 'rollback' ? '공개본 복구' : '공개 내용 변경'}',
+                  style: type(12, color: Palette.sub),
+                ),
+                for (final c in (h['changes'] as List? ?? []))
+                  _history(
+                    humanFact(c['before']),
+                    humanFact(c['after']),
+                    _fieldLabels[c['field']] ?? '공개 정보',
+                  ),
+                for (final old in (h['before_source_refs'] as List? ?? []))
+                  UiButton(
+                    '이전 근거 출처',
+                    quiet: true,
+                    icon: 'external',
+                    onTap: () => unawaited(
+                      showSource(
+                        context,
+                        n,
+                        source: Map<String, dynamic>.from(old),
+                      ),
+                    ),
+                  ),
+                for (final e in (h['before_evidence'] as List? ?? []))
+                  SelectableText(
+                    '이전 근거: ${e['quote'] ?? '미기재'}',
+                    style: type(12, color: Palette.sub),
+                  ),
+                for (final e in (h['evidence'] as List? ?? []))
+                  SelectableText(
+                    '변경 근거: ${e['quote'] ?? '미기재'}',
+                    style: type(12, color: Palette.sub),
+                  ),
+                for (final s in (h['source_refs'] as List? ?? []))
+                  UiButton(
+                    '변경 근거 출처',
+                    quiet: true,
+                    icon: 'external',
+                    onTap: () => unawaited(
+                      showSource(
+                        context,
+                        n,
+                        source: Map<String, dynamic>.from(s),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
       ],
     );
   }
