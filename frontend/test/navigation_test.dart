@@ -216,11 +216,11 @@ void main() {
     expect(tester.widget<AnimatedScale>(province).scale, 1);
     expect(find.text('울릉도'), findsOneWidget);
     expect(find.text('독도'), findsOneWidget);
-    await tapText(tester, '서울');
+    await tapText(tester, '서울시');
     expect(state.onboardingProvinceSelection, '서울특별시');
-    await tapText(tester, '서울');
+    await tapText(tester, '서울시');
     expect(state.onboardingProvinceSelection, isNull);
-    await tapText(tester, '서울');
+    await tapText(tester, '서울시');
     await tapText(tester, '다음');
     expect(state.onboarding.province, '서울특별시');
     expect(find.text('서울특별시의\n어디가 궁금하세요?'), findsOneWidget);

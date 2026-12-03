@@ -69,18 +69,22 @@ void main() {
     expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
     expect(find.text('가까운 소식'), findsNothing);
     expect(find.text('보행로 공사와 버스 우회'), findsNothing);
-    final cityLabel = tester.widget<Text>(find.text('광주'));
+    final cityLabel = tester.widget<Text>(find.text('광주시'));
     expect(
       cityLabel.textScaler!.scale(cityLabel.style!.fontSize!),
       greaterThan(15),
     );
     expect(
-      find.ancestor(of: find.text('광주'), matching: find.byType(FittedBox)),
+      find.ancestor(of: find.text('광주시'), matching: find.byType(FittedBox)),
       findsNothing,
     );
-    for (final city in ['세종', '대전', '광주']) {
-      await tapText(tester, city);
-      expect(state.onboardingProvinceSelection, startsWith(city));
+    for (final (label, region) in [
+      ('세종시', '세종특별자치시'),
+      ('대전시', '대전광역시'),
+      ('광주시', '광주광역시'),
+    ]) {
+      await tapText(tester, label);
+      expect(state.onboardingProvinceSelection, region);
     }
     await tapText(tester, '다음');
     expect(state.onboarding.province, '광주광역시');
@@ -91,9 +95,34 @@ void main() {
     for (final height in [667.0, 844.0]) {
       tester.view.physicalSize = Size(375, height);
       await tester.pumpAndSettle();
-      final west = tester.getCenter(find.text('인천'));
-      final east = tester.getCenter(find.text('울산'));
-      final daejeonLabel = find.text('대전');
+      final names = [
+        '서울시',
+        '부산시',
+        '대구시',
+        '인천시',
+        '광주시',
+        '대전시',
+        '울산시',
+        '세종시',
+        '경기도',
+        '강원도',
+        '충청북도',
+        '충청남도',
+        '전라북도',
+        '전라남도',
+        '경상북도',
+        '경상남도',
+        '제주도',
+      ];
+      final labels = <Rect>[];
+      for (final name in names) {
+        final rect = tester.getRect(find.text(name));
+        expect(labels.any(rect.overlaps), isFalse, reason: name);
+        labels.add(rect);
+      }
+      final west = tester.getCenter(find.text('인천시'));
+      final east = tester.getCenter(find.text('울산시'));
+      final daejeonLabel = find.text('대전시');
       expect(
         tester.widget<Text>(daejeonLabel).style!.fontWeight,
         FontWeight.w600,
@@ -105,7 +134,7 @@ void main() {
         ),
       );
       expect(east.dx - west.dx, greaterThan(375 * .7));
-      expect(tester.getSize(find.text('광주')).width, greaterThanOrEqualTo(28));
+      expect(tester.getSize(find.text('광주시')).width, greaterThanOrEqualTo(28));
       expect(find.text('가까운 소식'), findsNothing);
     }
   });
@@ -124,8 +153,8 @@ void main() {
       expect(story.bottom, lessThanOrEqualTo(height));
       expect(note.bottom, lessThan(story.bottom));
       if (height == 640) {
-        final sejong = tester.getRect(find.text('세종'));
-        for (final name in ['충남', '충북', '대전']) {
+        final sejong = tester.getRect(find.text('세종시'));
+        for (final name in ['충청남도', '충청북도', '대전시']) {
           expect(sejong.overlaps(tester.getRect(find.text(name))), isFalse);
         }
       }
@@ -455,7 +484,7 @@ void main() {
   });
   testWidgets('다른 도시에서는 안성 예시를 해당 도시 소식으로 표시하지 않는다', (tester) async {
     final state = await mount(tester, '/start', 390);
-    await tapText(tester, '서울');
+    await tapText(tester, '서울시');
     await tapText(tester, '다음');
     await tapText(tester, '종로구');
     await tapText(tester, '다음');

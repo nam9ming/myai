@@ -18,9 +18,25 @@ const _cityLabels = {
   '대전광역시': Offset(27, 151),
   '광주광역시': Offset(35, 210),
   '대구광역시': Offset(184, 165),
-  '울산광역시': Offset(215, 185),
+  '울산광역시': Offset(211, 188),
   '부산광역시': Offset(205, 231),
 };
+
+// 지도에 표시하는 생활 명칭이다. 선택 값과 접근성 이름은 원래 행정구역명을 쓴다.
+const _mapNames = {
+  '서울특별시': '서울시',
+  '인천광역시': '인천시',
+  '세종특별자치시': '세종시',
+  '대전광역시': '대전시',
+  '광주광역시': '광주시',
+  '대구광역시': '대구시',
+  '울산광역시': '울산시',
+  '부산광역시': '부산시',
+  '강원특별자치도': '강원도',
+  '전북특별자치도': '전라북도',
+  '제주특별자치도': '제주도',
+};
+const _cityLabelWidth = 38.0;
 
 class RegionMap extends StatefulWidget {
   final List<String> regions;
@@ -379,20 +395,8 @@ class _RegionMapState extends State<RegionMap> {
   Widget _nationalLabel(String region, double unit) {
     final city = _cityLabels.containsKey(region);
     final point = (_cityLabels[region] ?? _regions[region]!.$1) * unit;
-    // 높이가 낮아 지도가 작아질 때는 통상 약칭을 써서 인접 도시 이름을 가리지 않는다.
-    // 지역 선택과 스크린 리더에는 원래의 행정구역 이름을 그대로 사용한다.
-    const shortNames = {
-      '충청북도': '충북',
-      '충청남도': '충남',
-      '경상북도': '경북',
-      '경상남도': '경남',
-      '전라남도': '전남',
-    };
-    final name = city
-        ? region.substring(0, 2)
-        : (unit < 1.1 ? shortNames[region] : null) ??
-              region.replaceFirst('특별자치도', '');
-    final width = (city ? 25.0 : name.length * 13.0 + 2) * unit;
+    final name = _mapNames[region] ?? region;
+    final width = (city ? _cityLabelWidth : name.length * 13.0 + 2) * unit;
     final height = 16 * unit;
     final fontSize = mobile(context)
         ? (city ? 16.0 : 17.0)
@@ -526,7 +530,7 @@ class _CityGuides extends CustomPainter {
       final anchor = koreaRegions[city]!.$1;
       final center = _cityLabels[city]!;
       final side = (anchor.dx - center.dx).sign;
-      final end = center + Offset(13 * side, 0);
+      final end = center + Offset((_cityLabelWidth / 2 + 1) * side, 0);
       final elbow = end + Offset(4 * side, 0);
       canvas.drawLine(anchor * unit, elbow * unit, line);
       canvas.drawLine(elbow * unit, end * unit, line);
