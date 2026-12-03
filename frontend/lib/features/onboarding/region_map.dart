@@ -61,21 +61,27 @@ class _RegionMapState extends State<RegionMap> {
     final motion = !reducedMotion(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = (constraints.maxWidth - 12).clamp(0.0, 336.0);
+        final small = mobile(context);
+        final mobileOverview = small && widget.province == null;
+        final width = mobileOverview
+            ? constraints.maxWidth - 8
+            : (constraints.maxWidth - 12).clamp(0.0, 336.0);
         final desktopHeight = (MediaQuery.sizeOf(context).height - 348).clamp(
           275.0,
           455.0,
         );
-        final maxHeight = mobile(context)
+        final maxHeight = small
             ? (MediaQuery.sizeOf(context).height - 368).clamp(300.0, 475.0)
             : desktopHeight;
-        final unit = (width / _bounds.width).clamp(
-          0.0,
-          (widget.province == null
-                  ? maxHeight
-                  : maxHeight.clamp(255.0, 365.0)) /
-              _bounds.height,
-        );
+        final unit = mobileOverview
+            ? width.clamp(0.0, double.infinity) / _bounds.width
+            : (width / _bounds.width).clamp(
+                0.0,
+                (widget.province == null
+                        ? maxHeight
+                        : maxHeight.clamp(255.0, 365.0)) /
+                    _bounds.height,
+              );
         final paths = {
           for (final entry in _regions.entries)
             if (widget.regions.contains(entry.key))
@@ -138,7 +144,13 @@ class _RegionMapState extends State<RegionMap> {
                                 ),
                               ),
                               const SizedBox(width: 4),
-                              Text(island.key, style: type(10, color: _mapInk)),
+                              Text(
+                                island.key,
+                                style: type(
+                                  mobileOverview ? 12 : 10,
+                                  color: _mapInk,
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -150,7 +162,7 @@ class _RegionMapState extends State<RegionMap> {
         );
         return Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          padding: EdgeInsets.symmetric(vertical: mobileOverview ? 6 : 14),
           decoration: BoxDecoration(
             color: _mapSurface,
             borderRadius: BorderRadius.circular(20),
@@ -398,7 +410,7 @@ class _RegionMapState extends State<RegionMap> {
                 name,
                 maxLines: 1,
                 style: type(
-                  city ? 12 : 13,
+                  mobile(context) ? (city ? 15 : 16) : (city ? 12 : 13),
                   color: _mapInk,
                   weight: city ? FontWeight.w600 : FontWeight.w700,
                   height: 1.2,

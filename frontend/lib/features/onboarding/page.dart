@@ -49,6 +49,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         draft = app.onboarding,
         step = widget.step == 2 ? 3 : widget.step.clamp(0, 7),
         small = mobile(context);
+    final mobileOverview = small && step == 0;
     final group = step < 2 || step == 6
         ? 1
         : step == 3
@@ -56,9 +57,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
         : 3;
     final form = Padding(
       padding: EdgeInsets.fromLTRB(
-        small ? 6 : 26,
+        mobileOverview
+            ? 0
+            : small
+            ? 6
+            : 26,
         small ? 7 : 18,
-        small ? 6 : 26,
+        mobileOverview
+            ? 0
+            : small
+            ? 6
+            : 26,
         small ? 25 : 18,
       ),
       child: Column(
@@ -80,7 +89,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
               Text('$group / 3', style: type(10, color: Palette.sub)),
             ],
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: mobileOverview ? 12 : 20),
           if (step > 0)
             UiButton(
               '이전',
@@ -116,7 +125,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (step == 0) ...[
-                  _title(small ? '어느 지역 소식을\n만나볼까요?' : '어느 지역이 궁금하세요?'),
+                  _title(
+                    small ? '어느 지역 소식을 만나볼까요?' : '어느 지역이 궁금하세요?',
+                    compact: small,
+                  ),
                   _intro('자주 머무는 곳이나 관심 있는 지역을 골라주세요.'),
                   RegionMap(
                     regions: app.prototype.provinces,
@@ -340,9 +352,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
       width: double.infinity,
       color: small ? Colors.white : Palette.background,
       padding: EdgeInsets.fromLTRB(
-        small ? 18 : 25,
-        small ? 22 : 16,
-        small ? 18 : 25,
+        mobileOverview
+            ? 12
+            : small
+            ? 18
+            : 25,
+        small && !mobileOverview ? 22 : 16,
+        mobileOverview
+            ? 12
+            : small
+            ? 18
+            : 25,
         50,
       ),
       child: Center(
@@ -374,12 +394,16 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
-  Widget _title(String text) => Padding(
+  Widget _title(String text, {bool compact = false}) => Padding(
     padding: const EdgeInsets.only(top: 8),
     child: Text(
       text,
       style: type(
-        mobile(context) ? 29 : 27,
+        compact
+            ? 24
+            : mobile(context)
+            ? 29
+            : 27,
         weight: FontWeight.w700,
         height: 1.45,
         spacing: -1.2,
