@@ -9,21 +9,7 @@ import '../../data/municipality_boundaries.dart';
 import 'korea_regions.dart';
 
 const _mapInk = Color(0xff29251f);
-const _mapSurface = Color(0xffe5f0ef);
-const _sand = Color(0xfff2e6cd);
-const _sage = Color(0xffdce5cc);
-const _peach = Color(0xfff1decd);
-const _provinceFills = {
-  '경기도': _sand,
-  '강원특별자치도': _sage,
-  '충청북도': _peach,
-  '충청남도': _sage,
-  '전북특별자치도': _sand,
-  '전라남도': _sage,
-  '경상북도': _sand,
-  '경상남도': _peach,
-  '제주특별자치도': _sage,
-};
+const _mapSurface = Color(0xfff3f4f2);
 // 전국 지도 좌표계(232 × 340)에서 도시명에 여유를 준 위치. 점은 실제 지역에 둔다.
 const _cityLabels = {
   '서울특별시': Offset(51, 53),
@@ -154,7 +140,10 @@ class _RegionMapState extends State<RegionMap> {
                             children: [
                               CustomPaint(
                                 size: const Size(15, 14),
-                                painter: _RegionPaint(island.value, _sand),
+                                painter: _RegionPaint(
+                                  island.value,
+                                  const Color(0xfff0e6c8),
+                                ),
                               ),
                               const SizedBox(width: 4),
                               Text(
@@ -178,18 +167,14 @@ class _RegionMapState extends State<RegionMap> {
           width: double.infinity,
           padding: EdgeInsets.symmetric(vertical: mobileOverview ? 6 : 14),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xfff2f7f4), _mapSurface],
-            ),
+            color: _mapSurface,
             borderRadius: BorderRadius.circular(20),
           ),
           child: Stack(
             children: [
               Center(child: map),
               if (widget.mapAction case final action?)
-                Positioned(right: 12, bottom: 4, child: action),
+                Positioned(right: 8, bottom: 0, child: action),
               Positioned(
                 top: 0,
                 right: 4,
@@ -259,12 +244,12 @@ class _RegionMapState extends State<RegionMap> {
   );
 
   Color _fill(String region) => widget.selected == region
-      ? const Color(0xffffc54d)
+      ? const Color(0xffefbc41)
       : hovered == region || focused.contains(region)
       ? const Color(0xfff6d882)
       : _cityLabels.containsKey(region)
-      ? const Color(0xffebd5af)
-      : _provinceFills[region] ?? _sand;
+      ? const Color(0xffeadaab)
+      : const Color(0xfff0e6c8);
 
   List<Offset> _labelCandidates(Rect bounds, Offset anchor) {
     final candidates =
@@ -439,21 +424,14 @@ class _RegionMapState extends State<RegionMap> {
                 maxLines: 1,
                 softWrap: false,
                 textScaler: scaler,
-                style:
-                    type(
-                      fontSize,
-                      color: _mapInk,
-                      weight: widget.selected == region
-                          ? FontWeight.w700
-                          : FontWeight.w600,
-                      height: lineHeight,
-                    ).copyWith(
-                      decoration: widget.selected == region
-                          ? TextDecoration.underline
-                          : null,
-                      decorationColor: const Color(0xff94641b),
-                      decorationThickness: 2,
-                    ),
+                style: type(
+                  fontSize,
+                  color: _mapInk,
+                  weight: widget.selected == region
+                      ? FontWeight.w700
+                      : FontWeight.w600,
+                  height: lineHeight,
+                ),
               ),
             ),
           ),
@@ -583,7 +561,7 @@ class _RegionPaint extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xffa39e89)
+        ..color = const Color(0xffa59b7e)
         ..style = PaintingStyle.stroke
         ..strokeJoin = StrokeJoin.round
         ..strokeWidth = 0.8,

@@ -403,9 +403,9 @@ void main() {
   testWidgets('위치 거부 뒤 온보딩을 선택 정보 없이 완료한다', (tester) async {
     final browser = FakeBrowser();
     final state = await mount(tester, '/start', 390, browser: browser);
-    expect(find.text('현재 위치로 찾기'), findsOneWidget);
+    expect(find.text('위치로 시작할까요?'), findsOneWidget);
     expect(browser.locationRequests, 0);
-    await tester.tap(find.text('현재 위치로 찾기'));
+    await tester.tap(find.byTooltip('현재 위치로 찾기'));
     await tester.pumpAndSettle();
     expect(browser.locationRequests, 1);
     expect(state.onboarding.locationEnabled, isFalse);
@@ -414,7 +414,7 @@ void main() {
     expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
     await tapText(tester, '경기도');
     await tapText(tester, '다음');
-    expect(find.text('현재 위치로 찾기'), findsNothing);
+    expect(find.byTooltip('현재 위치로 찾기'), findsNothing);
     await tapText(tester, '안성시');
     await tapText(tester, '다음');
     expect(find.text('거의 다 됐어요!'), findsOneWidget);
@@ -429,17 +429,17 @@ void main() {
     final browser = FakeBrowser()..locationAllowed = true;
     final state = await mount(tester, '/start', 390, browser: browser);
     Future<void> openConfirmation() async {
-      await tester.tap(find.text('현재 위치로 찾기'));
+      await tester.tap(find.byTooltip('현재 위치로 찾기'));
       await tester.pumpAndSettle();
       expect(find.text('경기도 안성시 소식이 맞으세요?'), findsOneWidget);
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('현재 위치로 찾기'), findsNothing);
+      expect(find.byTooltip('현재 위치로 찾기'), findsNothing);
     }
 
     await openConfirmation();
     await tapText(tester, '아니오');
     expect(state.settings.onboarded, isFalse);
-    expect(find.text('현재 위치로 찾기'), findsOneWidget);
+    expect(find.byTooltip('현재 위치로 찾기'), findsOneWidget);
     await openConfirmation();
     await tapText(tester, '네');
     expect(state.settings.onboarded, isFalse);
