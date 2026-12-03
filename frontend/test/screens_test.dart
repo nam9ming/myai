@@ -93,6 +93,17 @@ void main() {
       await tester.pumpAndSettle();
       final west = tester.getCenter(find.text('인천'));
       final east = tester.getCenter(find.text('울산'));
+      final daejeonLabel = find.text('대전');
+      expect(
+        tester.widget<Text>(daejeonLabel).style!.fontWeight,
+        FontWeight.w600,
+      );
+      expect(
+        tester.getRect(daejeonLabel).right,
+        lessThan(
+          tester.getRect(find.byKey(const ValueKey('region-area-대전광역시'))).left,
+        ),
+      );
       expect(east.dx - west.dx, greaterThan(375 * .7));
       expect(tester.getSize(find.text('광주')).width, greaterThanOrEqualTo(28));
       expect(find.text('가까운 소식'), findsNothing);

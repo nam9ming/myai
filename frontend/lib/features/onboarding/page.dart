@@ -404,7 +404,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
             : mobile(context)
             ? 29
             : 27,
-        weight: compact ? FontWeight.w600 : FontWeight.w700,
+        weight: FontWeight.w700,
         height: 1.45,
         spacing: compact ? -.4 : -1.2,
       ),
@@ -416,7 +416,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
       text,
       style: type(
         mapIntro ? 14 : 12,
-        color: Palette.sub,
+        color: mapIntro ? Palette.ink : Palette.sub,
+        weight: mapIntro ? FontWeight.w500 : FontWeight.w400,
         height: mapIntro ? 1.6 : 1.9,
       ),
     ),

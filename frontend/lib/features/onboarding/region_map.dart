@@ -8,14 +8,14 @@ import '../../data/municipality_boundaries.dart';
 
 import 'korea_regions.dart';
 
-const _mapInk = Color(0xff383329);
+const _mapInk = Color(0xff29251f);
 const _mapSurface = Color(0xfff3f4f2);
 // 전국 지도 좌표계(232 × 340)에서 도시명에 여유를 준 위치. 점은 실제 지역에 둔다.
 const _cityLabels = {
   '서울특별시': Offset(51, 53),
   '인천광역시': Offset(30, 80),
   '세종특별자치시': Offset(68, 109),
-  '대전광역시': Offset(120, 155),
+  '대전광역시': Offset(27, 151),
   '광주광역시': Offset(35, 210),
   '대구광역시': Offset(184, 165),
   '울산광역시': Offset(215, 185),
@@ -149,8 +149,9 @@ class _RegionMapState extends State<RegionMap> {
                               Text(
                                 island.key,
                                 style: type(
-                                  mobileOverview ? 12 : 10,
+                                  mobileOverview ? 13 : 10,
                                   color: _mapInk,
+                                  weight: FontWeight.w500,
                                 ),
                               ),
                             ],
@@ -394,7 +395,7 @@ class _RegionMapState extends State<RegionMap> {
     final width = (city ? 25.0 : name.length * 13.0 + 2) * unit;
     final height = 16 * unit;
     final fontSize = mobile(context)
-        ? (city ? 15.0 : 16.0)
+        ? (city ? 16.0 : 17.0)
         : (city ? 12.0 : 13.0);
     const lineHeight = 1.25;
     // 한글 지명은 지정된 폭·높이에 맞는 글자 크기로 바로 그린다.
@@ -426,7 +427,9 @@ class _RegionMapState extends State<RegionMap> {
                 style: type(
                   fontSize,
                   color: _mapInk,
-                  weight: city ? FontWeight.w400 : FontWeight.w500,
+                  weight: widget.selected == region
+                      ? FontWeight.w700
+                      : FontWeight.w600,
                   height: lineHeight,
                 ),
               ),
