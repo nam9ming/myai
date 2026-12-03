@@ -380,49 +380,48 @@ class _AppShellState extends State<AppShell> {
                 child: Pressable(
                   label: '${e.value} 소식',
                   selected: selected == e.key,
-                  hoverColor: Palette.soft,
                   onTap: () =>
                       env.go('/list', e.key == 'all' ? {} : {'cat': e.key}),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 62),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 18,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: 62,
+                      minWidth: 44,
                     ),
-                    decoration: BoxDecoration(
-                      color: selected == e.key ? Palette.soft : null,
-                      border: Border(
-                        bottom: BorderSide(
-                          color: selected == e.key
-                              ? Palette.marigold
-                              : Colors.transparent,
-                          width: 2,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected == e.key ? Palette.soft : null,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Row(
+                          children: [
+                            UiIcon(
+                              icons[e.key]!,
+                              size: 18,
+                              color: selected == e.key
+                                  ? Palette.accent
+                                  : Palette.sub,
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              e.value,
+                              style: type(
+                                13,
+                                color: selected == e.key
+                                    ? Palette.ink
+                                    : Palette.sub,
+                                weight: selected == e.key
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        UiIcon(
-                          icons[e.key]!,
-                          size: 18,
-                          color: selected == e.key
-                              ? Palette.accent
-                              : Palette.sub,
-                        ),
-                        const SizedBox(width: 7),
-                        Text(
-                          e.value,
-                          style: type(
-                            13,
-                            color: selected == e.key
-                                ? Palette.ink
-                                : Palette.sub,
-                            weight: selected == e.key
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                 ),

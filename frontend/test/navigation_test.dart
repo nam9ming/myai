@@ -17,6 +17,55 @@ Finder verticalScrollable() => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('분야 탭은 배경만 작게 칠하고 공통 버튼 테두리는 키보드 이동 시 표시한다', (tester) async {
+    await mount(tester, '/list', 1440);
+    Finder tab(String category) => find.byWidgetPredicate(
+      (w) => w is Pressable && w.label == '$category 소식',
+    );
+    Color ring(Finder button) {
+      final box = tester.widget<AnimatedContainer>(
+        find
+            .descendant(of: button, matching: find.byType(AnimatedContainer))
+            .first,
+      );
+      return ((box.foregroundDecoration! as BoxDecoration).border! as Border)
+          .top
+          .color;
+    }
+
+    final education = tab('교육·배움'), support = tab('지원·혜택');
+    final bounds = tester.getRect(education);
+    await tester.tapAt(
+      bounds.topCenter + const Offset(0, 3),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Pressable>(education).selected, isTrue);
+    final fill = find.descendant(
+      of: education,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.decoration is BoxDecoration &&
+            (w.decoration! as BoxDecoration).color == Palette.soft,
+      ),
+    );
+    expect(bounds.height, greaterThanOrEqualTo(44));
+    expect(tester.getSize(fill).height, lessThan(bounds.height));
+    expect(ring(education), Colors.transparent);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(ring(support), Palette.accent);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Pressable>(support).selected, isTrue);
+    await tester.tap(support, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(ring(support), Colors.transparent);
+  });
+
   testWidgets('PC 상세 요약은 재배치와 스크롤 중에도 표시된다', (tester) async {
     final state = await mount(tester, '/detail?id=edu-pottery', 1440);
     for (final width in [390.0, 1440.0, 850.0, 1440.0]) {

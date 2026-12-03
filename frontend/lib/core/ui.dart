@@ -118,6 +118,21 @@ class UiIcon extends StatelessWidget {
       '#${value.toARGB32().toRadixString(16).substring(2)}';
 }
 
+class ButtonFocusScope extends InheritedNotifier<ValueNotifier<bool>> {
+  const ButtonFocusScope({
+    super.key,
+    required super.notifier,
+    required super.child,
+  });
+
+  static bool keyboardInputOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ButtonFocusScope>()
+          ?.notifier
+          ?.value ??
+      true;
+}
+
 class Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
@@ -140,7 +155,15 @@ class Pressable extends StatefulWidget {
 
 class _PressableState extends State<Pressable> {
   final focusNode = FocusNode();
-  bool focus = false, hover = false, pressed = false;
+  bool hover = false, pressed = false;
+  @override
+  void initState() {
+    super.initState();
+    focusNode.addListener(_focusChanged);
+  }
+
+  void _focusChanged() => setState(() {});
+
   @override
   void dispose() {
     focusNode.dispose();
@@ -150,6 +173,12 @@ class _PressableState extends State<Pressable> {
   @override
   Widget build(BuildContext context) {
     final duration = Duration(milliseconds: reducedMotion(context) ? 0 : 180);
+    final activate = CallbackAction<Intent>(
+      onInvoke: (_) {
+        widget.onTap?.call();
+        return null;
+      },
+    );
     return Semantics(
       button: true,
       enabled: widget.onTap != null,
@@ -161,16 +190,8 @@ class _PressableState extends State<Pressable> {
         mouseCursor: widget.onTap == null
             ? SystemMouseCursors.basic
             : SystemMouseCursors.click,
-        onShowFocusHighlight: (v) => setState(() => focus = v),
         onShowHoverHighlight: (v) => setState(() => hover = v),
-        actions: {
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              widget.onTap?.call();
-              return null;
-            },
-          ),
-        },
+        actions: {ActivateIntent: activate, ButtonActivateIntent: activate},
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap == null
@@ -192,8 +213,12 @@ class _PressableState extends State<Pressable> {
               foregroundDecoration: BoxDecoration(
                 borderRadius: widget.borderRadius,
                 border: Border.all(
-                  color: focus ? Palette.focus : Colors.transparent,
-                  width: 3,
+                  color:
+                      focusNode.hasPrimaryFocus &&
+                          ButtonFocusScope.keyboardInputOf(context)
+                      ? Palette.accent
+                      : Colors.transparent,
+                  width: 2,
                 ),
               ),
               decoration: BoxDecoration(

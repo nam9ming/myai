@@ -37,10 +37,18 @@ class YeogiApp extends StatefulWidget {
 
 class _YeogiAppState extends State<YeogiApp> {
   late final router = AppRouter(widget.state);
+  final keyboardInput = ValueNotifier(false);
   StreamSubscription<bool>? motionSubscription;
+
+  KeyEventResult _handleKey(KeyEvent event) {
+    if (event is KeyDownEvent) keyboardInput.value = true;
+    return KeyEventResult.ignored;
+  }
+
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_handleKey);
     motionSubscription = widget.state.browser.reducedMotionChanges.listen((_) {
       if (mounted) setState(() {});
     });
@@ -48,6 +56,8 @@ class _YeogiAppState extends State<YeogiApp> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleKey);
+    keyboardInput.dispose();
     unawaited(motionSubscription?.cancel());
     router.dispose();
     super.dispose();
@@ -67,7 +77,10 @@ class _YeogiAppState extends State<YeogiApp> {
           disableAnimations:
               media.disableAnimations || widget.state.browser.reducedMotion,
         ),
-        child: child!,
+        child: Listener(
+          onPointerDown: (_) => keyboardInput.value = false,
+          child: ButtonFocusScope(notifier: keyboardInput, child: child!),
+        ),
       );
     },
   );
