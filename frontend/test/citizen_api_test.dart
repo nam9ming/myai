@@ -50,7 +50,7 @@ void main() {
     );
     // 비용 미기재는 무료가 아니다.
     expect(n.cost, isNull);
-    expect(n.costLabel, '비용 안내 없음');
+    expect(n.costLabel, '확인한 자료에 비용 미기재');
     expect(n.district, citywide);
     expect(n.citizen, isTrue);
     expect(n.agency, '합성 기관');
@@ -67,8 +67,11 @@ void main() {
     };
     expect(citizenFactText(f('known', ['선착순', '20명'])), '선착순 · 20명');
     expect(citizenFactText(f('known', [])), '없음 (명시됨)');
-    expect(citizenFactText(f('not_stated')), '공지에 안내 없음');
-    expect(citizenFactText(f('not_stated'), notStated: '비용 안내 없음'), '비용 안내 없음');
+    expect(citizenFactText(f('not_stated')), '확인한 자료에 미기재');
+    expect(
+      citizenFactText(f('not_stated'), notStated: '확인한 자료에 비용 미기재'),
+      '확인한 자료에 비용 미기재',
+    );
     expect(citizenFactText(f('ambiguous')), '원문 확인 필요');
     expect(citizenFactText(f('not_applicable')), '해당 없음');
     expect(citizenFactText(null), isNull);
@@ -167,9 +170,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('공지에서 확인한 내용'), findsOneWidget);
-    expect(find.text('비용 안내 없음'), findsWidgets);
+    expect(find.text('확인한 자료에 비용 미기재'), findsWidgets);
     // 공지에 없는 항목은 한 상자에 묶고 항목마다 사유를 되풀이하지 않는다.
-    expect(find.text('공지에 나오지 않은 내용'), findsOneWidget);
+    expect(find.text('확인한 자료에 기재되지 않은 항목'), findsOneWidget);
     expect(find.textContaining('거주 요건'), findsOneWidget);
     expect(find.text('합성 원문에 해당 정보가 명시되지 않음'), findsNothing);
     // 근거는 번호를 붙여 한 번씩만 보이고, 어느 사실의 근거인지 함께 적는다.
@@ -1254,7 +1257,10 @@ void main() {
       expect(
         find.ancestor(
           of: find.byType(IllustrationTag).first,
-          matching: find.byType(Stack),
+          matching: find.descendant(
+            of: find.byType(NoticeCard).first,
+            matching: find.byType(Stack),
+          ),
         ),
         findsNothing,
       );

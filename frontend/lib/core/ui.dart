@@ -7,13 +7,16 @@ import 'icons.dart';
 import 'maintenance.dart';
 
 abstract final class Palette {
-  static const ink = Color(0xff242724),
-      sub = Color(0xff747970),
-      line = Color(0xffe9eae5);
-  static const paper = Color(0xffffffff), background = Color(0xfffafaf7);
-  static const orange = Color(0xffee663b), soft = Color(0xfffff1e9);
+  static const ink = Color(0xff302c24),
+      sub = Color(0xff605b51),
+      line = Color(0xffe4e0d7);
+  static const paper = Color(0xffffffff), background = Color(0xfff8f7f3);
+  static const accent = Color(0xff725215), soft = Color(0xfffff3d1);
+  static const lemon = Color(0xffffdf32), navy = Color(0xff222952);
+  static const butter = Color(0xfffae7a8), marigold = Color(0xfff4c64e);
+  static const deadlineTint = Color(0xfff5c958), mist = Color(0xfff9f8f3);
   static const green = Color(0xff2d6950), greenBackground = Color(0xffeaf4ec);
-  static const red = Color(0xffad493b), focus = Color(0xffefab81);
+  static const red = Color(0xffad493b), focus = Color(0xff3c3528);
 }
 
 ThemeData appTheme() => ThemeData(
@@ -27,7 +30,7 @@ ThemeData appTheme() => ThemeData(
   fontFamily: 'sans-serif',
   scaffoldBackgroundColor: Palette.paper,
   colorScheme: const ColorScheme.light(
-    primary: Palette.orange,
+    primary: Palette.accent,
     secondary: Palette.green,
     surface: Palette.paper,
     onSurface: Palette.ink,
@@ -189,7 +192,7 @@ class _PressableState extends State<Pressable> {
               foregroundDecoration: BoxDecoration(
                 borderRadius: widget.borderRadius,
                 border: Border.all(
-                  color: focus ? Palette.sub : Colors.transparent,
+                  color: focus ? Palette.focus : Colors.transparent,
                   width: 3,
                 ),
               ),
@@ -210,7 +213,8 @@ class UiButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
   final bool primary, green, quiet, selected, leftAligned;
-  final String? icon;
+  final String? icon, hint;
+  final BorderRadius radius;
   const UiButton(
     this.label, {
     super.key,
@@ -220,21 +224,28 @@ class UiButton extends StatelessWidget {
     this.quiet = false,
     this.selected = false,
     this.leftAligned = false,
+    this.hint,
+    this.radius = const BorderRadius.all(Radius.circular(9)),
     this.icon,
   });
   @override
   Widget build(BuildContext context) {
     final color = primary
-        ? Colors.white
+        ? (onTap == null
+              ? Palette.sub
+              : green
+              ? Colors.white
+              : Palette.ink)
         : quiet
         ? Palette.sub
         : selected
-        ? (green ? const Color(0xff435b32) : const Color(0xffbc4f27))
+        ? (green ? const Color(0xff435b32) : Palette.accent)
         : Palette.ink;
     return Pressable(
       onTap: onTap,
       hoverColor: green ? const Color(0xfff4f6ec) : Palette.soft,
       selected: selected,
+      borderRadius: radius,
       child: Container(
         constraints: const BoxConstraints(minHeight: 46),
         padding: EdgeInsets.symmetric(horizontal: quiet ? 6 : 16, vertical: 11),
@@ -242,11 +253,11 @@ class UiButton extends StatelessWidget {
           color: onTap == null
               ? const Color(0xffe3e3dc)
               : primary
-              ? (green ? const Color(0xff3c5f42) : Palette.orange)
+              ? (green ? const Color(0xff3c5f42) : Palette.marigold)
               : selected
               ? (green ? const Color(0xfff0f3e5) : Palette.soft)
               : null,
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: radius,
           border: quiet || primary || selected
               ? null
               : Border.all(color: Palette.line),
@@ -258,16 +269,26 @@ class UiButton extends StatelessWidget {
               : MainAxisAlignment.center,
           children: [
             Flexible(
-              child: Text(
-                label,
-                style: type(
-                  quiet ? 12 : 13,
-                  color: color,
-                  weight: primary || selected
-                      ? FontWeight.w600
-                      : FontWeight.w400,
-                ),
-                textAlign: leftAligned ? TextAlign.start : TextAlign.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: leftAligned
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
+                children: [
+                  Text(
+                    label,
+                    style: type(
+                      quiet ? 12 : 13,
+                      color: color,
+                      weight: primary || selected
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
+                    textAlign: leftAligned ? TextAlign.start : TextAlign.center,
+                  ),
+                  if (hint != null)
+                    Text(hint!, style: type(11, color: Palette.sub)),
+                ],
               ),
             ),
             if (icon != null) ...[
@@ -375,12 +396,14 @@ class PageWidth extends StatelessWidget {
 
 class SectionHeading extends StatelessWidget {
   final String title;
+  final bool prominent;
   final String? description, action;
   final VoidCallback? onTap;
   const SectionHeading(
     this.title, {
     super.key,
     this.description,
+    this.prominent = false,
     this.action,
     this.onTap,
   });
@@ -397,8 +420,14 @@ class SectionHeading extends StatelessWidget {
               Text(
                 title,
                 style: type(
-                  mobile(context) ? 18 : 21,
-                  weight: FontWeight.w600,
+                  prominent
+                      ? (mobile(context) ? 27 : 38)
+                      : mobile(context)
+                      ? 18
+                      : 21,
+                  color: prominent ? Palette.navy : Palette.ink,
+                  height: prominent ? 1.3 : 1.6,
+                  weight: prominent ? FontWeight.w800 : FontWeight.w600,
                   spacing: -.7,
                 ),
               ),
@@ -468,7 +497,7 @@ class NoticeBadge extends StatelessWidget {
     final color = notice.cancelled
         ? Palette.red
         : notice.uncertain || urgent
-        ? Palette.orange
+        ? Palette.accent
         : notice.isOpen(day)
         ? Palette.green
         : Palette.sub;
@@ -549,7 +578,7 @@ class _SaveButtonState extends State<SaveButton>
                   child: UiIcon(
                     'bookmark',
                     size: 16,
-                    color: active ? Palette.orange : Palette.ink,
+                    color: active ? Palette.accent : Palette.ink,
                   ),
                 ),
               ),
@@ -565,7 +594,8 @@ class NoticeCard extends StatefulWidget {
   final Notice notice;
   // 지금 고른·검색한 읍면동(여러 지역 공지에서 그 읍면동을 먼저 보인다).
   final String? focus;
-  const NoticeCard(this.notice, {super.key, this.focus});
+  final bool featured;
+  const NoticeCard(this.notice, {super.key, this.focus, this.featured = false});
   @override
   State<NoticeCard> createState() => _NoticeCardState();
 }
@@ -586,21 +616,37 @@ class _NoticeCardState extends State<NoticeCard> {
       if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
     });
     final deadline = n.cancelled || n.uncertain ? null : dateOnly(n.deadline);
+    final featured = widget.featured && hasPoster;
+    final ink = featured ? Colors.white : Palette.ink;
+    final secondary = featured ? const Color(0xffd1dad6) : Palette.sub;
     final copy = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           '${n.agency} · ${n.districtLabelFor(widget.focus)}',
-          style: type(small ? 10 : 11, color: Palette.sub),
+          style: type(small ? 10 : 11, color: secondary),
         ),
         const SizedBox(height: 6),
-        Text(
-          n.title,
-          style: type(
-            small ? 14 : 15,
-            weight: FontWeight.w600,
-            height: 1.55,
-            spacing: -.45,
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight:
+                MediaQuery.textScalerOf(context).scale(small ? 14 : 15) *
+                1.55 *
+                2,
+          ),
+          child: Text(
+            n.title,
+            style: type(
+              featured
+                  ? (small ? 22 : 30)
+                  : small
+                  ? 14
+                  : 15,
+              color: ink,
+              weight: featured ? FontWeight.w700 : FontWeight.w600,
+              height: featured ? 1.33 : 1.55,
+              spacing: -.45,
+            ),
           ),
         ),
         const SizedBox(height: 9),
@@ -609,18 +655,27 @@ class _NoticeCardState extends State<NoticeCard> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            NoticeBadge(n),
+            if (featured)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: NoticeBadge(n),
+              )
+            else
+              NoticeBadge(n),
             if (deadline != null)
               Text(
                 '${deadline.month}월 ${deadline.day}일 마감',
-                style: type(11, weight: FontWeight.w600),
+                style: type(11, weight: FontWeight.w600, color: ink),
               ),
           ],
         ),
         const SizedBox(height: 8),
         // 분류 그림은 장식이라 신청 대상은 그대로 보여 준다(시제품 포스터 카드만 생략).
         if (n.poster == null) ...[
-          Text(n.target, style: type(12, color: Palette.sub)),
+          Text(n.target, style: type(12, color: secondary)),
           const SizedBox(height: 8),
         ],
         Wrap(
@@ -629,19 +684,92 @@ class _NoticeCardState extends State<NoticeCard> {
           children: [
             Text(
               n.scheduleText ?? dateRange(n.start, n.end),
-              style: type(small ? 10 : 12, color: Palette.sub),
+              style: type(small ? 10 : 12, color: secondary),
             ),
-            Text(n.costLabel, style: type(11, color: Palette.sub)),
+            Text(n.costLabel, style: type(11, color: secondary)),
           ],
         ),
       ],
     );
+    if (featured) {
+      final art = Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: Palette.lemon, width: 5),
+          color: const Color(0xff242725),
+        ),
+        child: AspectRatio(
+          aspectRatio: 2.15,
+          child: SvgPicture.asset(
+            'assets/posters/$image',
+            fit: BoxFit.contain,
+            excludeFromSemantics: true,
+            errorBuilder: (_, __, ___) => Center(
+              child: Text(
+                '그림을 불러오지 못했어요.',
+                style: type(12, color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+      );
+      final info = Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (n.poster == null && n.illustration != null) ...[
+              Text('분류 그림 · 공지 원본 아님', style: type(12, color: secondary)),
+              const SizedBox(height: 8),
+            ],
+            copy,
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '소식 자세히 보기　→',
+                    style: type(
+                      13,
+                      color: Palette.lemon,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                SaveButton(n),
+              ],
+            ),
+          ],
+        ),
+      );
+      return Pressable(
+        onTap: open,
+        label: '${n.title}, 상세 보기',
+        child: ColoredBox(
+          color: const Color(0xff202322),
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth >= 680
+                ? Row(
+                    children: [
+                      Expanded(child: art),
+                      Expanded(child: info),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [art, info],
+                  ),
+          ),
+        ),
+      );
+    }
     return MouseRegion(
       onEnter: (_) => setState(() => hover = true),
       onExit: (_) => setState(() => hover = false),
       child: Pressable(
         onTap: open,
         label: '${n.title}, 상세 보기',
+        hoverColor: Palette.mist,
         child: hasPoster
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -731,7 +859,7 @@ class IllustrationTag extends StatelessWidget {
 
 class NoticeGrid extends StatefulWidget {
   final List<Notice> notices;
-  final bool home;
+  final bool home, gallery;
   // step이 있으면 처음 step개만 만들고 '더 보기'로 늘린다(수백 건을 한 번에 그리지 않게).
   // 조건이 바뀌면 부르는 쪽이 key를 바꿔 처음부터 다시 보인다.
   final int? step;
@@ -743,6 +871,7 @@ class NoticeGrid extends StatefulWidget {
     this.notices, {
     super.key,
     this.home = false,
+    this.gallery = false,
     this.step,
     this.memory,
     this.focus,
@@ -773,23 +902,53 @@ class _NoticeGridState extends State<NoticeGrid> {
           ? widget.notices
           : widget.notices.take(shown).toList();
       final left = widget.notices.length - visible.length;
+      final first = visible.firstOrNull;
+      final hasFeature =
+          widget.gallery &&
+          first != null &&
+          (first.poster != null || first.illustration != null);
+      final offset = hasFeature ? 1 : 0;
       return Column(
         children: [
-          Wrap(
-            spacing: gap,
-            runSpacing: widget.home ? 25 : 30,
-            children: [
-              for (final n in visible)
-                SizedBox(
-                  width: width,
-                  child: NoticeCard(
-                    n,
-                    key: ValueKey(n.id),
-                    focus: widget.focus,
-                  ),
+          if (hasFeature)
+            NoticeCard(
+              first,
+              key: ValueKey(first.id),
+              focus: widget.focus,
+              featured: true,
+            ),
+          for (var start = offset; start < visible.length; start += count)
+            Padding(
+              padding: EdgeInsets.only(
+                top: start == 0
+                    ? 0
+                    : widget.home
+                    ? 25
+                    : 30,
+              ),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (
+                      var i = start;
+                      i < start + count && i < visible.length;
+                      i++
+                    ) ...[
+                      if (i > start) SizedBox(width: gap),
+                      SizedBox(
+                        width: width,
+                        child: NoticeCard(
+                          visible[i],
+                          key: ValueKey(visible[i].id),
+                          focus: widget.focus,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-            ],
-          ),
+              ),
+            ),
           if (left > 0) ...[
             const SizedBox(height: 28),
             UiButton(

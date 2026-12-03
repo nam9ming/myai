@@ -70,6 +70,15 @@ class HomePage extends StatelessWidget {
       app.settings,
       app.day,
     );
+    final deadlineQuery = NoticeQuery(
+      district: app.settings.district,
+      period: 'deadline',
+      open: true,
+      sort: 'deadline',
+    );
+    final closing = app.isPrototype
+        ? filterNotices(app.items, deadlineQuery, app.settings, app.day)
+        : null;
     final features = local
         .where((n) => n.poster != null && !n.cancelled && !n.uncertain)
         .take(4)
@@ -100,78 +109,28 @@ class HomePage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '우리 동네, 필요한 소식부터',
-                      style: type(11, color: Palette.sub),
-                    ),
-                    const SizedBox(height: 7),
-                    Text(
-                      '${app.settings.city} 소식을 살펴보세요.',
-                      style: type(
-                        mobile(context) ? 23 : 27,
-                        weight: FontWeight.w600,
-                        spacing: -1,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      app.settings.interests.isEmpty
-                          ? '배우고 싶은 것부터 챙겨야 할 지원까지, 한곳에서 확인해요.'
-                          : '${app.settings.interests.map((c) => categories[c]).join(' · ')}에 관심 있으시군요. 관련 소식부터 모았어요.',
-                      style: type(12, color: Palette.sub),
-                    ),
-                  ],
-                ),
+          SectionHeading(
+            '우리 동네 소식',
+            prominent: true,
+            description: app.settings.interests.isEmpty
+                ? null
+                : '${app.settings.interests.map((c) => categories[c]).join(' · ')} 소식부터 모았어요.',
+            action: '관심 분야 바꾸기',
+            onTap: () => env.go('/settings'),
+          ),
+          if (closing != null || app.mode == 'api') ...[
+            _HomeTicket(
+              notices: closing ?? local,
+              showDeadlines: closing != null,
+              onOpen: () => env.go(
+                '/list',
+                closing != null
+                    ? deadlineQuery.params
+                    : NoticeQuery(district: app.settings.district).params,
               ),
-              if (!mobile(context))
-                UiButton(
-                  '관심 분야 바꾸기',
-                  quiet: true,
-                  icon: 'chevron',
-                  onTap: () => env.go('/settings'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 25),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-            decoration: BoxDecoration(
-              color: const Color(0xfff8f8f4),
-              borderRadius: BorderRadius.circular(9),
             ),
-            child: Row(
-              children: [
-                const UiIcon('calendar', size: 17, color: Palette.sub),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    '신청 마감과 진행 일정을 나눠서 확인하세요.',
-                    style: type(11, color: Palette.sub),
-                  ),
-                ),
-                // 시민 API는 마감 판정 기준을 합의하기 전이라 마감 필터 바로가기를 두지 않는다.
-                if (app.mode != 'api')
-                  UiButton(
-                    '7일 내 마감',
-                    quiet: true,
-                    icon: 'chevron',
-                    onTap: () => env.go('/list', {
-                      'period': 'deadline',
-                      'open': '1',
-                      'sort': 'deadline',
-                    }),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 32),
+            const SizedBox(height: 32),
+          ],
           if (app.isPrototype) ...[
             SectionHeading(
               '가까운 곳에서 배우고, 즐겨요',
@@ -219,7 +178,7 @@ class HomePage extends StatelessWidget {
                       width: double.infinity,
                       padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
-                        color: const Color(0xfff7f7f0),
+                        color: Palette.mist,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Column(
@@ -240,16 +199,7 @@ class HomePage extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 12),
-                          if (mobile(context))
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                for (final n in changes)
-                                  Expanded(child: _change(context, n)),
-                              ],
-                            )
-                          else
-                            for (final n in changes) _change(context, n),
+                          for (final n in changes) _change(context, n),
                         ],
                       ),
                     ),
@@ -358,16 +308,220 @@ class HomePage extends StatelessWidget {
           const SizedBox(height: 5),
           Text(n.title, style: type(12, weight: FontWeight.w600)),
           const SizedBox(height: 5),
-          Text(
-            n.change!['before'],
-            style: type(
-              11,
-              color: Palette.sub,
-            ).copyWith(decoration: TextDecoration.lineThrough),
-          ),
-          Text(n.change!['after'], style: type(11, weight: FontWeight.w500)),
+          _ChangeValues(n.change!['before'], n.change!['after']),
         ],
       ),
+    ),
+  );
+}
+
+class _HomeTicket extends StatelessWidget {
+  final List<Notice> notices;
+  final bool showDeadlines;
+  final VoidCallback onOpen;
+  const _HomeTicket({
+    required this.notices,
+    required this.showDeadlines,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final env = AppContext.of(context);
+    final title = showDeadlines ? '7일 내 마감' : '우리 동네 공개 공지';
+    final heading = Pressable(
+      label: '$title ${notices.length}건 보기',
+      onTap: onOpen,
+      child: ColoredBox(
+        color: Palette.lemon,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: type(
+                    23,
+                    weight: FontWeight.w800,
+                    color: Palette.navy,
+                    height: 1.2,
+                    spacing: -1,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '${notices.length}',
+                        style: type(
+                          50,
+                          weight: FontWeight.w800,
+                          color: Palette.navy,
+                          height: 1.12,
+                          spacing: -2,
+                        ),
+                      ),
+                      TextSpan(
+                        text: '건',
+                        style: type(
+                          16,
+                          weight: FontWeight.w700,
+                          color: Palette.navy,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const UiIcon('chevron', color: Palette.navy, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+    final rows = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (notices.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Text(
+                showDeadlines
+                    ? '지금 선택한 지역에는 7일 안에 마감하는 공지가 없어요.'
+                    : '현재 이 지역의 공개 공지가 없어요.',
+                style: type(13, color: Colors.white),
+              ),
+            ),
+          for (final (i, n) in notices.take(3).indexed) ...[
+            if (i > 0) const Divider(height: 1, color: Color(0xff4c5273)),
+            Pressable(
+              label: '${n.title}, 상세 보기',
+              onTap: () => env.go('/detail', {
+                'id': n.id,
+                if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
+              }),
+              hoverColor: const Color(0xff333a68),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                child: Row(
+                  children: [
+                    if (showDeadlines) ...[
+                      Text(
+                        dateLabel(n.deadline),
+                        style: type(13, color: Colors.white),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Text(
+                        n.title,
+                        style: type(
+                          14,
+                          weight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (showDeadlines)
+                      Text(
+                        n.daysLeft(env.state.day) == 0
+                            ? '오늘 마감'
+                            : 'D-${n.daysLeft(env.state.day)}',
+                        style: type(
+                          12,
+                          weight: FontWeight.w700,
+                          color: Palette.lemon,
+                        ),
+                      )
+                    else
+                      const UiIcon('chevron', size: 16, color: Palette.lemon),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: ColoredBox(
+        color: Palette.navy,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.maxWidth < 700 ||
+                MediaQuery.textScalerOf(context).scale(16) > 24) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [heading, rows],
+              );
+            }
+            return Table(
+              columnWidths: const {
+                0: FlexColumnWidth(2),
+                1: FlexColumnWidth(3),
+              },
+              defaultVerticalAlignment:
+                  TableCellVerticalAlignment.intrinsicHeight,
+              children: [
+                TableRow(
+                  children: [
+                    heading,
+                    Center(child: rows),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ChangeValues extends StatelessWidget {
+  final String before, after;
+  const _ChangeValues(this.before, this.after);
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: '변경 전 $before, 변경 후 $after',
+    excludeSemantics: true,
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          before,
+          style: type(
+            12,
+            color: Palette.sub,
+          ).copyWith(decoration: TextDecoration.lineThrough),
+        ),
+        const Icon(Icons.arrow_forward_rounded, size: 16, color: Palette.green),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: Palette.greenBackground,
+            border: Border.all(color: Palette.green),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            after,
+            style: type(12, color: Palette.green, weight: FontWeight.w600),
+          ),
+        ),
+      ],
     ),
   );
 }
@@ -381,6 +535,7 @@ class SupportRow extends StatelessWidget {
     final env = AppContext.of(context);
     return Container(
       decoration: BoxDecoration(
+        color: traffic ? Palette.greenBackground : null,
         border: traffic
             ? Border.all(color: Palette.line)
             : const Border(bottom: BorderSide(color: Palette.line)),
@@ -481,7 +636,7 @@ class _CitizenChanges extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: const Color(0xfff7f7f0),
+        color: Palette.mist,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -542,15 +697,9 @@ class _CitizenChanges extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const SizedBox(height: 4),
-                              Text(
+                              _ChangeValues(
                                 '$label: ${_text(field, f['before'])}',
-                                style: type(11, color: Palette.sub).copyWith(
-                                  decoration: TextDecoration.lineThrough,
-                                ),
-                              ),
-                              Text(
                                 '$label: ${_text(field, f['after'])}',
-                                style: type(11, weight: FontWeight.w500),
                               ),
                             ],
                           );

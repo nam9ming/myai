@@ -8,6 +8,14 @@ import '../../core/ui.dart';
 import '../../data/models.dart';
 import 'region_map.dart';
 
+const _interestExamples = {
+  'education': '도서관 강좌 · 평생교육',
+  'support': '청년 지원 · 주거 지원',
+  'event': '주말 축제 · 공연',
+  'traffic': '도로 공사',
+  'life': '시설 운영시간',
+};
+
 class OnboardingPage extends StatefulWidget {
   final int step;
   const OnboardingPage({super.key, required this.step});
@@ -48,10 +56,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
         : 3;
     final form = Padding(
       padding: EdgeInsets.fromLTRB(
-        small ? 6 : 31,
-        small ? 7 : 30,
-        small ? 6 : 31,
-        25,
+        small ? 6 : 26,
+        small ? 7 : 18,
+        small ? 6 : 26,
+        small ? 25 : 18,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -64,7 +72,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     height: 4,
                     margin: const EdgeInsets.only(right: 6),
                     decoration: BoxDecoration(
-                      color: group >= i ? Palette.orange : Palette.soft,
+                      color: group >= i ? Palette.marigold : Palette.line,
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
@@ -108,7 +116,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (step == 0) ...[
-                  _title('어느 지역 소식을\n만나볼까요?'),
+                  _title(small ? '어느 지역 소식을\n만나볼까요?' : '어느 지역이 궁금하세요?'),
                   _intro('자주 머무는 곳이나 관심 있는 지역을 골라주세요.'),
                   RegionMap(
                     regions: app.prototype.provinces,
@@ -119,9 +127,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                       children: [
                         if (!app.locationBusy) const _LocationHint(),
                         Material(
-                          color: app.locationBusy
-                              ? Palette.sub
-                              : Palette.orange,
+                          color: app.locationBusy ? Palette.sub : Palette.ink,
                           shape: const CircleBorder(),
                           elevation: 2,
                           child: IconButton(
@@ -143,7 +149,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                                 : const UiIcon(
                                     'map',
                                     size: 23,
-                                    color: Colors.white,
+                                    color: Palette.marigold,
                                   ),
                             onPressed: app.locationBusy
                                 ? null
@@ -177,6 +183,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
                             _step(1);
                           },
                   ),
+                  if (small) ...[
+                    const SizedBox(height: 24),
+                    const _StoryCards(),
+                  ],
                 ] else if (step == 1) ...[
                   _title('${draft.province}의\n어디가 궁금하세요?'),
                   _intro('시·군·구를 선택해주세요.\n나중에 관심 지역을 바꿀 수 있어요.'),
@@ -217,12 +227,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
                             horizontal: 9,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xfffff1e9),
+                            color: Palette.soft,
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             c,
-                            style: type(11, color: const Color(0xffa54a2b)),
+                            style: type(11, color: Palette.accent),
                           ),
                         ),
                     ],
@@ -247,6 +257,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                             child: UiButton(
                               e.value,
                               leftAligned: true,
+                              hint: _interestExamples[e.key],
                               selected: draft.interests.contains(e.key),
                               onTap: () => setState(() {
                                 final selected = List<String>.of(
@@ -299,8 +310,29 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   ),
                   _fine('성별은 현재 추천 순서에 사용하지 않아요.\n실제 신청 자격은 상세에서 확인해주세요.'),
                   const SizedBox(height: 15),
-                  _primary('여기:it 시작하기', () => _finish()),
-                  _secondary('입력 없이 시작하기', () => _finish(skipProfile: true)),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: UiButton(
+                          '시작하기',
+                          primary: true,
+                          radius: const BorderRadius.horizontal(
+                            left: Radius.circular(12),
+                          ),
+                          onTap: () => _finish(),
+                        ),
+                      ),
+                      Expanded(
+                        child: UiButton(
+                          '입력 없이 시작하기',
+                          radius: const BorderRadius.horizontal(
+                            right: Radius.circular(12),
+                          ),
+                          onTap: () => _finish(skipProfile: true),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ],
             ),
@@ -313,32 +345,31 @@ class _OnboardingPageState extends State<OnboardingPage> {
       color: small ? Colors.white : Palette.background,
       padding: EdgeInsets.fromLTRB(
         small ? 18 : 25,
-        small ? 22 : 28,
+        small ? 22 : 16,
         small ? 18 : 25,
         50,
       ),
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: small ? 410 : 850),
+          constraints: BoxConstraints(maxWidth: small ? 410 : 940),
           child: Container(
             decoration: BoxDecoration(
               color: Colors.white,
-              border: small ? null : Border.all(color: const Color(0xffe5e7dc)),
+              border: small ? null : Border.all(color: Palette.line),
               borderRadius: small ? null : BorderRadius.circular(22),
             ),
             clipBehavior: Clip.antiAlias,
             child: small
                 ? form
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                : Table(
+                    columnWidths: const {
+                      0: FlexColumnWidth(0.45),
+                      1: FlexColumnWidth(0.55),
+                    },
+                    defaultVerticalAlignment:
+                        TableCellVerticalAlignment.intrinsicHeight,
                     children: [
-                      Expanded(child: _story()),
-                      Expanded(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 560),
-                          child: form,
-                        ),
-                      ),
+                      TableRow(children: [_story(), form]),
                     ],
                   ),
           ),
@@ -360,15 +391,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
     ),
   );
   Widget _intro(String text) => Padding(
-    padding: const EdgeInsets.only(top: 13, bottom: 23),
+    padding: const EdgeInsets.only(top: 8, bottom: 16),
     child: Text(text, style: type(12, color: Palette.sub, height: 1.9)),
   );
   Widget _fine(String text) => Padding(
     padding: const EdgeInsets.only(top: 13),
-    child: Text(
-      text,
-      style: type(10, color: const Color(0xff8a8e80), height: 1.9),
-    ),
+    child: Text(text, style: type(10, color: Palette.sub, height: 1.9)),
   );
   Widget _label(String text) => Padding(
     padding: const EdgeInsets.only(top: 19, bottom: 10),
@@ -379,12 +407,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
     height: 65,
     margin: const EdgeInsets.only(top: 9, bottom: 20),
     decoration: BoxDecoration(
-      color: const Color(0xfffff1e9),
+      color: Palette.soft,
       borderRadius: BorderRadius.circular(20),
     ),
-    child: Center(
-      child: UiIcon(icon, size: 29, color: const Color(0xffc0522c)),
-    ),
+    child: Center(child: UiIcon(icon, size: 29, color: Palette.accent)),
   );
   Widget _primary(String label, VoidCallback? tap) => SizedBox(
     width: double.infinity,
@@ -408,99 +434,129 @@ class _OnboardingPageState extends State<OnboardingPage> {
         ),
     ],
   );
-  Widget _story() => Container(
-    constraints: const BoxConstraints(minHeight: 620),
-    color: const Color(0xfffff1e9),
-    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 39),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'A LITTLE CLOSER TO YOUR NEIGHBORHOOD',
-              style: type(9, color: const Color(0xffa54a2b), spacing: 1.3),
+  Widget _story() {
+    final compact = MediaQuery.sizeOf(context).height < 720;
+    return Container(
+      key: const ValueKey('onboarding-story'),
+      color: Palette.butter,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 24 : 30,
+        vertical: compact ? 18 : 28,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            '우리 동네 소식,\n한곳에서 만나요.',
+            style: type(
+              compact ? 30 : 34,
+              color: Palette.ink,
+              weight: FontWeight.w800,
+              height: 1.24,
+              spacing: -1.3,
             ),
-            const SizedBox(height: 22),
-            Text(
-              '흩어져 있던 소식이\n나에게 필요한 정보로.',
-              style: type(
-                28,
-                color: const Color(0xff623b2a),
-                weight: FontWeight.w600,
-                spacing: -1.3,
-              ),
-            ),
-            const SizedBox(height: 17),
-            Text(
-              '배우고 싶은 것부터 챙겨야 할 지원까지.\n여기에서, 나에게 맞는 소식을 만나요.',
-              style: type(12, color: const Color(0xff886553), height: 1.9),
-            ),
-          ],
-        ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 36),
-          child: Wrap(
-            spacing: 18,
-            runSpacing: 24,
-            children: [
-              _StoryCard(
-                'pin',
-                '가까운 소식',
-                '우리 동네 행사부터 생활·교통 안내까지, 선택한 지역의 소식을 한곳에서 살펴보세요.',
-                Color(0xfffffdf9),
-                Color(0xffa54a2b),
-                -.06,
-              ),
-              _StoryCard(
-                'leaf',
-                '새로운 기회',
-                '새롭게 열리는 모집과 참여 기회를 모아 보고, 관심 있는 소식을 발견해보세요.',
-                Color(0xffffdfc6),
-                Color(0xff9c492b),
-                .06,
-              ),
-              _StoryCard(
-                'book',
-                '배우는 일상',
-                '취미 수업과 교육 프로그램을 살펴보고, 일상에 더하고 싶은 배움을 찾아보세요.',
-                Color(0xffeedcc6),
-                Color(0xff79543b),
-                -.04,
-              ),
-              _StoryCard(
-                'gift',
-                '챙기는 혜택',
-                '지원사업과 생활 혜택의 대상·신청 기간을 확인하고, 필요한 정보를 챙겨보세요.',
-                Color(0xfffff7ed),
-                Color(0xffa54a2b),
-                .05,
-              ),
-            ],
           ),
-        ),
-        Text(
-          '지역과 관심사는 언제든 바꿀 수 있어요.',
-          style: type(10, color: const Color(0xff886553)),
-        ),
-      ],
+          const SizedBox(height: 10),
+          Text(
+            '관심 지역을 고르면 가까운 소식부터 볼 수 있어요.',
+            style: type(13, color: Palette.sub),
+          ),
+          SizedBox(height: compact ? 12 : 22),
+          const _StoryCards(),
+          SizedBox(height: compact ? 12 : 20),
+          Text('지역과 관심사는 언제든 바꿀 수 있어요.', style: type(12, color: Palette.sub)),
+        ],
+      ),
+    );
+  }
+}
+
+class _StoryCards extends StatelessWidget {
+  const _StoryCards();
+
+  static const cards = [
+    _StoryCard(
+      'pin',
+      '가까운 소식',
+      '동네 장터와 작은 음악회',
+      '우리 동네 행사부터 생활·교통 안내까지, 선택한 지역의 소식을 한곳에서 살펴보세요.',
+      Color(0xfffffcf3),
     ),
-  );
+    _StoryCard(
+      'leaf',
+      '새로운 기회',
+      '모집 공고와 접수 기간',
+      '새롭게 열리는 모집과 참여 기회를 모아 보고, 관심 있는 소식을 발견해보세요.',
+      Color(0xffffdc73),
+    ),
+    _StoryCard(
+      'book',
+      '배우는 일상',
+      '생활 도예와 사진 수업',
+      '취미 수업과 교육 프로그램을 살펴보고, 일상에 더하고 싶은 배움을 찾아보세요.',
+      Color(0xffffedca),
+    ),
+    _StoryCard(
+      'gift',
+      '챙기는 혜택',
+      '구직 지원과 교육비 지원',
+      '지원사업과 생활 혜택의 대상·신청 기간을 확인하고, 필요한 정보를 챙겨보세요.',
+      Color(0xfffffcf3),
+    ),
+    _StoryCard(
+      'calendar',
+      '달라진 소식',
+      '장소 변경과 접수 연장',
+      '행사 장소나 접수 마감일이 어떻게 바뀌었는지 확인하세요.',
+      Color(0xffebedf7),
+    ),
+    _StoryCard(
+      'traffic',
+      '이동 전 확인',
+      '보행로 공사와 버스 우회',
+      '외출 전에 동네 공사와 교통 안내를 살펴보세요.',
+      Color(0xffffedca),
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final single = MediaQuery.textScalerOf(context).scale(14) > 21;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < cards.length; i += single ? 1 : 2) ...[
+          if (i > 0) const SizedBox(height: 12),
+          if (single)
+            cards[i]
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: Transform.rotate(angle: -.018, child: cards[i]),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Transform.rotate(angle: .018, child: cards[i + 1]),
+                ),
+              ],
+            ),
+        ],
+      ],
+    );
+  }
 }
 
 class _StoryCard extends StatefulWidget {
-  final String icon, label, description;
-  final Color background, foreground;
-  final double angle;
+  final String icon, label, example, description;
+  final Color paper;
   const _StoryCard(
     this.icon,
     this.label,
+    this.example,
     this.description,
-    this.background,
-    this.foreground,
-    this.angle,
+    this.paper,
   );
   @override
   State<_StoryCard> createState() => _StoryCardState();
@@ -512,8 +568,7 @@ class _StoryCardState extends State<_StoryCard> {
   @override
   Widget build(BuildContext context) {
     final active = hovered || focused;
-    final motion = !reducedMotion(context);
-    final duration = Duration(milliseconds: motion ? 180 : 0);
+    final compact = MediaQuery.sizeOf(context).height < 720;
     return Focus(
       onFocusChange: (value) {
         setState(() => focused = value);
@@ -531,80 +586,47 @@ class _StoryCardState extends State<_StoryCard> {
           message: '${widget.label}\n${widget.description}',
           waitDuration: Duration.zero,
           exitDuration: Duration.zero,
-          preferBelow: false,
-          verticalOffset: 18,
           constraints: const BoxConstraints(maxWidth: 240),
-          padding: const EdgeInsets.all(15),
-          textStyle: type(12, color: const Color(0xff654b3f), height: 1.8),
-          decoration: BoxDecoration(
-            color: const Color(0xfffffdfb),
-            border: Border.all(color: const Color(0xffedcbb8)),
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x1c713520),
-                blurRadius: 24,
-                offset: Offset(0, 8),
+          child: AnimatedScale(
+            scale: active && !reducedMotion(context) ? 1.04 : 1,
+            duration: Duration(milliseconds: reducedMotion(context) ? 0 : 140),
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: compact ? 9 : 13,
               ),
-            ],
-          ),
-          child: AnimatedContainer(
-            duration: duration,
-            curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(
-              0,
-              active && motion ? -6 : 0,
-              0,
-            ),
-            child: AnimatedScale(
-              scale: active && motion ? 1.04 : 1,
-              duration: duration,
-              child: Transform.rotate(
-                angle: widget.angle,
-                child: Container(
-                  width: 138,
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 20,
-                    horizontal: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: widget.background,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: focused ? Palette.focus : const Color(0x22a54a2b),
-                      width: focused ? 2 : 1,
-                    ),
-                    boxShadow: active
-                        ? const [
-                            BoxShadow(
-                              color: Color(0x249b4a25),
-                              blurRadius: 20,
-                              offset: Offset(0, 10),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+              decoration: BoxDecoration(
+                color: widget.paper,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: active ? Palette.navy : const Color(0xffd8c794),
+                ),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x18725215), offset: Offset(0, 2)),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      UiIcon(
-                        widget.icon,
-                        size: 30,
-                        color: widget.foreground,
-                        strokeWidth: 1.35,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        widget.label,
-                        style: type(
-                          12,
-                          color: widget.foreground,
-                          weight: FontWeight.w500,
+                      UiIcon(widget.icon, size: 17, color: Palette.navy),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          widget.label,
+                          style: type(
+                            15,
+                            color: Palette.navy,
+                            weight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 4),
+                  Text(widget.example, style: type(12, color: Palette.sub)),
+                ],
               ),
             ),
           ),

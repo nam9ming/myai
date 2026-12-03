@@ -222,9 +222,12 @@ class _SettingsPageState extends State<SettingsPage> {
   );
   Widget _section(String title, String help, Widget child) => Container(
     width: double.infinity,
-    padding: const EdgeInsets.symmetric(vertical: 26),
-    decoration: const BoxDecoration(
-      border: Border(bottom: BorderSide(color: Palette.line)),
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: Palette.mist,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: Palette.line),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,

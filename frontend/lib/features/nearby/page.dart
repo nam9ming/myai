@@ -131,7 +131,7 @@ class _NearbyPageState extends State<NearbyPage> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: Palette.mist,
                           borderRadius: BorderRadius.circular(16),
                           boxShadow: const [
                             BoxShadow(color: Color(0x15000000), blurRadius: 16),
@@ -153,7 +153,7 @@ class _NearbyPageState extends State<NearbyPage> {
                             if (feed?.demo == true)
                               Text(
                                 '예시',
-                                style: type(11, color: Palette.orange),
+                                style: type(11, color: Palette.accent),
                               ),
                             IconAction(
                               'clock',
@@ -177,7 +177,7 @@ class _NearbyPageState extends State<NearbyPage> {
                                     style: type(
                                       12,
                                       color: category == entry.key
-                                          ? Palette.orange
+                                          ? Palette.accent
                                           : Palette.ink,
                                     ),
                                   ),
@@ -344,7 +344,7 @@ class _NearbyPageState extends State<NearbyPage> {
                 Expanded(
                   child: Text(
                     categories[item.category]!,
-                    style: type(11, color: Palette.orange),
+                    style: type(11, color: Palette.accent),
                   ),
                 ),
                 if (item.status == 'cancelled')

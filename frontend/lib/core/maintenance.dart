@@ -134,7 +134,7 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
               width: 8,
               height: 8,
               decoration: const BoxDecoration(
-                color: Palette.orange,
+                color: Palette.accent,
                 shape: BoxShape.circle,
               ),
             ),

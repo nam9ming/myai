@@ -854,12 +854,15 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (missing.isNotEmpty) ...[
-                Text('공지에 나오지 않은 내용', style: type(14, weight: FontWeight.w600)),
+                Text(
+                  '확인한 자료에 기재되지 않은 항목',
+                  style: type(14, weight: FontWeight.w600),
+                ),
                 const SizedBox(height: 6),
                 Text(missing.join(' · '), style: type(14, height: 1.7)),
                 const SizedBox(height: 4),
                 Text(
-                  '필요하면 원문이나 담당 기관에서 확인해주세요.',
+                  '원문에 첨부파일이 있다면 함께 확인해 주세요.',
                   style: type(12, color: Palette.sub),
                 ),
               ],

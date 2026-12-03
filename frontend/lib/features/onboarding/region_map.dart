@@ -5,8 +5,8 @@ import '../../data/municipality_boundaries.dart';
 
 import 'korea_regions.dart';
 
-const _mapInk = Color(0xff58382e);
-const _mapSurface = Color(0xfffcfaf7);
+const _mapInk = Color(0xff383329);
+const _mapSurface = Color(0xfff3f4f2);
 const _cityNames = {
   '서울특별시',
   '부산광역시',
@@ -60,9 +60,17 @@ class _RegionMapState extends State<RegionMap> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = (constraints.maxWidth - 12).clamp(0.0, 336.0);
+        final desktopHeight = (MediaQuery.sizeOf(context).height - 348).clamp(
+          275.0,
+          455.0,
+        );
+        final maxHeight = mobile(context) ? 475.0 : desktopHeight;
         final unit = (width / _bounds.width).clamp(
           0.0,
-          widget.province == null ? double.infinity : 365 / _bounds.height,
+          (widget.province == null
+                  ? maxHeight
+                  : maxHeight.clamp(255.0, 365.0)) /
+              _bounds.height,
         );
         final paths = {
           for (final entry in _regions.entries)
@@ -84,6 +92,8 @@ class _RegionMapState extends State<RegionMap> {
                   _area(entry.key, entry.value, unit, motion),
               if (widget.province != null && paths.containsKey(highlighted))
                 _area(highlighted!, paths[highlighted]!, unit, motion),
+              if (widget.province == null)
+                for (final region in paths.keys) _nationalLabel(region, unit),
               if (widget.province != null)
                 ..._municipalityLabels(context, paths, unit, highlighted),
               if (widget.province != null && paths.containsKey(highlighted))
@@ -109,7 +119,7 @@ class _RegionMapState extends State<RegionMap> {
                                 size: const Size(15, 14),
                                 painter: _RegionPaint(
                                   island.value,
-                                  const Color(0xfff8d6c6),
+                                  const Color(0xfff0e6c8),
                                 ),
                               ),
                               const SizedBox(width: 4),
@@ -204,12 +214,12 @@ class _RegionMapState extends State<RegionMap> {
   );
 
   Color _fill(String region) => widget.selected == region
-      ? const Color(0xffec9a77)
+      ? const Color(0xffefbc41)
       : hovered == region || focused.contains(region)
-      ? const Color(0xfff2b69d)
+      ? const Color(0xfff6d882)
       : _cityNames.contains(region)
-      ? const Color(0xfff3c8b5)
-      : const Color(0xfff8d6c6);
+      ? const Color(0xffeadaab)
+      : const Color(0xfff0e6c8);
 
   List<Offset> _labelCandidates(Rect bounds, Offset anchor) {
     final candidates =
@@ -309,12 +319,6 @@ class _RegionMapState extends State<RegionMap> {
         (widget.province != null &&
             hovered == null &&
             widget.selected == region);
-    final city = _cityNames.contains(region);
-    final name = city
-        ? region.substring(0, 2)
-        : region.replaceFirst('특별자치도', '');
-    final anchor =
-        (_regions[region]!.$1 - _bounds.topLeft) * unit - bounds.topLeft;
     return Positioned.fromRect(
       key: ValueKey('region-area-$region'),
       rect: bounds,
@@ -330,30 +334,7 @@ class _RegionMapState extends State<RegionMap> {
                   : 1,
               curve: Curves.easeOutCubic,
               duration: Duration(milliseconds: motion ? 140 : 0),
-              child: CustomPaint(
-                painter: _RegionPaint(local, _fill(region)),
-                child: widget.province == null
-                    ? Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Positioned(
-                            left: anchor.dx - 34,
-                            top: anchor.dy - 8,
-                            width: 68,
-                            child: Text(
-                              name,
-                              textAlign: TextAlign.center,
-                              style: type(
-                                city ? 10 : 12,
-                                color: _mapInk,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : null,
-              ),
+              child: CustomPaint(painter: _RegionPaint(local, _fill(region))),
             ),
           ),
           ClipPath(
@@ -361,6 +342,71 @@ class _RegionMapState extends State<RegionMap> {
             child: _target(region, const SizedBox.expand()),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _nationalLabel(String region, double unit) {
+    const offsets = {
+      '인천광역시': Offset(-10, 4),
+      '세종특별자치시': Offset(2, -4),
+      '대전광역시': Offset(3, 4),
+    };
+    final city = _cityNames.contains(region);
+    final point =
+        (_regions[region]!.$1 + (offsets[region] ?? Offset.zero)) * unit;
+    // 높이가 낮아 지도가 작아질 때는 통상 약칭을 써서 인접 도시 이름을 가리지 않는다.
+    // 지역 선택과 스크린 리더에는 원래의 행정구역 이름을 그대로 사용한다.
+    const shortNames = {
+      '충청북도': '충북',
+      '충청남도': '충남',
+      '경상북도': '경북',
+      '경상남도': '경남',
+      '전라남도': '전남',
+    };
+    final name = city
+        ? region.substring(0, 2)
+        : (unit < 1.1 ? shortNames[region] : null) ??
+              region.replaceFirst('특별자치도', '');
+    final style = type(
+      city ? 11 : 12,
+      color: _mapInk,
+      weight: FontWeight.w700,
+      height: 1.25,
+    );
+    final measure = TextPainter(
+      text: TextSpan(text: name, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final origin = point - Offset((measure.width + 4) / 2, measure.height / 2);
+    measure.dispose();
+    return Positioned(
+      left: origin.dx,
+      top: origin.dy,
+      child: ExcludeSemantics(
+        child: MouseRegion(
+          onEnter: (_) => _hover(region),
+          onExit: (_) => _leave(region),
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: () => widget.onSelected(region),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: widget.selected == region
+                    ? const Color(0xffffe5a1)
+                    : city
+                    ? Palette.mist
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Text(name, style: style),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -458,7 +504,7 @@ class _RegionPaint extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xffae7059)
+        ..color = const Color(0xffa59b7e)
         ..style = PaintingStyle.stroke
         ..strokeJoin = StrokeJoin.round
         ..strokeWidth = 0.8,

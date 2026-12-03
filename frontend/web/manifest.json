@@ -4,7 +4,7 @@
     "start_url": ".",
     "display": "standalone",
     "background_color": "#ffffff",
-    "theme_color": "#ee663b",
+    "theme_color": "#f4c64e",
     "description": "안성시 예시 소식으로 체험하는 시민 지역정보 서비스",
     "orientation": "any",
     "prefer_related_applications": false,

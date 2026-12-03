@@ -36,7 +36,14 @@ void main() {
   });
   testWidgets('온보딩 카드는 호버와 초점에서 설명을 표시한다', (tester) async {
     await mount(tester, '/start', 1440);
-    for (final label in ['가까운 소식', '새로운 기회', '배우는 일상', '챙기는 혜택']) {
+    for (final label in [
+      '가까운 소식',
+      '새로운 기회',
+      '배우는 일상',
+      '챙기는 혜택',
+      '달라진 소식',
+      '이동 전 확인',
+    ]) {
       expect(find.text(label), findsOneWidget);
     }
     final card = find.text('챙기는 혜택');
@@ -280,7 +287,7 @@ void main() {
     );
     await mount(tester, '/', 390, browser: browser);
     expect(stored.items, hasLength(16));
-    expect(find.text('안성시 소식을 살펴보세요.'), findsOneWidget);
+    expect(find.text('우리 동네 소식'), findsOneWidget);
   });
   testWidgets('모션 감소를 켜면 이동·확대 애니메이션을 사용하지 않는다', (tester) async {
     tester.binding.platformDispatcher.accessibilityFeaturesTestValue =

@@ -64,6 +64,111 @@ Future<void> tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('모바일 큰 글씨로 지역을 고르고 마지막 소개 카드까지 읽을 수 있다', (tester) async {
+    await mount(tester, '/start', 320, scale: 2);
+    expect(find.text('어느 지역 소식을\n만나볼까요?'), findsOneWidget);
+    final last = find.text('보행로 공사와 버스 우회');
+    await tester.ensureVisible(last);
+    await tester.pumpAndSettle();
+    expect(last.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('낮은 노트북 창에서 온보딩 패널 끝과 다음 버튼이 함께 보인다', (tester) async {
+    final state = await mount(tester, '/start', 1280);
+    for (final height in [640.0, 768.0, 960.0]) {
+      tester.view.physicalSize = Size(1280, height);
+      state.notifyListeners();
+      await tester.pumpAndSettle();
+      final story = tester.getRect(
+        find.byKey(const ValueKey('onboarding-story')),
+      );
+      final next = tester.getRect(find.widgetWithText(UiButton, '다음'));
+      final note = tester.getRect(find.text('지역과 관심사는 언제든 바꿀 수 있어요.'));
+      expect(story.bottom, greaterThan(next.bottom));
+      expect(story.bottom, lessThanOrEqualTo(height));
+      expect(note.bottom, lessThan(story.bottom));
+      if (height == 640) {
+        final sejong = tester.getRect(find.text('세종'));
+        for (final name in ['충남', '충북', '대전']) {
+          expect(sejong.overlaps(tester.getRect(find.text(name))), isFalse);
+        }
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('홈 마감 티켓은 가까운 날짜 순이며 공지 상세로 이동한다', (tester) async {
+    await mount(tester, '/home', 390);
+    final first = find.text('1인 가구 생활안전 물품 지원 안내').first;
+    expect(
+      tester.getTopLeft(first).dy,
+      lessThan(tester.getTopLeft(find.text('퇴근 후, 나를 위한 생활 도예').first).dy),
+    );
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeListPage), findsNothing);
+    expect(find.byType(NoticeCard), findsNothing);
+    expect(find.text('1인 가구 생활안전 물품 지원 안내'), findsOneWidget);
+  });
+
+  for (final category in ['education', 'event']) {
+    testWidgets('$category 목록은 첫 결과를 한 번만 갤러리에 표시한다', (tester) async {
+      await mount(tester, '/list?cat=$category', 390);
+      final cards = tester
+          .widgetList<NoticeCard>(find.byType(NoticeCard))
+          .toList();
+      expect(cards.where((c) => c.featured).length, 1);
+      expect(cards.first.featured, isTrue);
+      expect(cards.map((c) => c.notice.id).toSet().length, cards.length);
+      expect(find.text('소식 자세히 보기　→'), findsOneWidget);
+    });
+  }
+
+  testWidgets('선택 지역의 마감 건수와 배지에서 연 목록이 일치한다', (tester) async {
+    final state = await mount(tester, '/home', 390);
+    state.savePreferences(state.settings.copyWith(district: '공도읍'));
+    await tester.pumpAndSettle();
+    final query = NoticeQuery(
+      district: '공도읍',
+      period: 'deadline',
+      open: true,
+      sort: 'deadline',
+    );
+    final count = filterNotices(
+      state.items,
+      query,
+      state.settings,
+      state.day,
+    ).length;
+    expect(find.text('${count}건'), findsOneWidget);
+    await tapText(tester, '7일 내 마감');
+    expect(
+      tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.params,
+      query.params,
+    );
+    expect(find.text('총 ${count}개의 소식'), findsOneWidget);
+  });
+  testWidgets('좁은 화면에서 시작 버튼이 같은 행에 있고 완료 알림은 하단에 뜬다', (tester) async {
+    await mount(tester, '/start?step=5', 320);
+    expect(
+      tester.getCenter(find.text('시작하기')).dy,
+      tester.getCenter(find.text('입력 없이 시작하기')).dy,
+    );
+    await tapText(tester, '입력 없이 시작하기');
+    final toast = find.text('선택한 지역의 소식부터 살펴보세요.');
+    expect(tester.getCenter(toast).dx, closeTo(160, 1));
+    expect(tester.getCenter(toast).dy, greaterThan(700));
+    await tester.pump(const Duration(seconds: 4));
+    expect(toast, findsNothing);
+  });
+  testWidgets('PC 완료 알림은 우측 상단에 표시된다', (tester) async {
+    await mount(tester, '/start?step=5', 1440);
+    await tapText(tester, '시작하기');
+    final position = tester.getCenter(find.text('선택한 지역의 소식부터 살펴보세요.'));
+    expect(position.dx, greaterThan(1000));
+    expect(position.dy, lessThan(100));
+    await tester.pump(const Duration(seconds: 4));
+  });
   testWidgets('가운데 내 주변 메뉴로 지도 예시·필터·선택·실패 복구를 사용한다', (tester) async {
     final browser = FakeBrowser();
     browser.responder = (url, method, body) async => HttpResult(
@@ -143,7 +248,7 @@ void main() {
     expect(state.settings.onboarded, isTrue);
     expect(state.settings.age, isEmpty);
     expect(state.settings.gender, isEmpty);
-    expect(find.text('안성시 소식을 살펴보세요.'), findsOneWidget);
+    expect(find.text('우리 동네 소식'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('위치 허용 뒤 지역 확인에서 지도로 돌아가거나 홈으로 간다', (tester) async {
@@ -169,10 +274,10 @@ void main() {
     await tapText(tester, '이전');
     expect(find.text('경기도 안성시 소식이 맞으세요?'), findsOneWidget);
     await tapText(tester, '네');
-    await tapText(tester, '여기:it 시작하기');
+    await tapText(tester, '시작하기');
     expect(state.settings.onboarded, isTrue);
     expect(state.settings.locationEnabled, isTrue);
-    expect(find.text('안성시 소식을 살펴보세요.'), findsOneWidget);
+    expect(find.text('우리 동네 소식'), findsOneWidget);
   });
   testWidgets('다른 도시에서는 안성 예시를 해당 도시 소식으로 표시하지 않는다', (tester) async {
     final state = await mount(tester, '/start', 390);
@@ -249,7 +354,7 @@ void main() {
     await tester.tap(find.byType(SaveButton).first);
     await tester.pumpAndSettle();
     expect(state.saved, hasLength(1));
-    expect(find.text('안성시 소식을 살펴보세요.'), findsOneWidget);
+    expect(find.text('우리 동네 소식'), findsOneWidget);
     expect(AppState(prototype(), state.browser).saved.keys, state.saved.keys);
   });
   testWidgets('설정 draft는 취소하면 저장값에 반영되지 않는다', (tester) async {

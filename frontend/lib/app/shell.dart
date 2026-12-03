@@ -71,21 +71,6 @@ class _AppShellState extends State<AppShell> {
 
   void _go(String path, Map<String, String> params) =>
       Router.navigate(context, () => widget.router.go(path, params));
-  void _toast(String message) {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..removeCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message, style: type(12, color: Colors.white)),
-          duration: const Duration(milliseconds: 3300),
-          backgroundColor: const Color(0xff30372f),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-        ),
-      );
-  }
-
   Future<void> _region() async {
     final result = await showRegionPicker(context, widget.state);
     if (!mounted || result == null) return;
@@ -106,85 +91,129 @@ class _AppShellState extends State<AppShell> {
         state: state,
         navigate: _go,
         back: widget.router.back,
-        toast: _toast,
+        toast: widget.router.toast,
         region: _region,
         child: Builder(
           builder: (context) => Scaffold(
-            body: route.path == '/nearby'
-                ? _page(route)
-                : Column(
-                    children: [
-                      if (!onboard && !state.isPrototype)
-                        Container(
-                          width: double.infinity,
-                          color: const Color(0xfff4f6ed),
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 8,
-                            horizontal: 18,
-                          ),
-                          child: Text(
-                            state.isPrototype
-                                ? '예시 데이터로 구성한 시제품입니다 · 기준일 2026.11.16'
-                                : state.mode == 'backend-fixture'
-                                ? '백엔드 합성 자료 · 계약의 고정 예시 조건으로 조회합니다'
-                                : '공개 자료 조회 · 제공 범위와 원문을 확인해주세요',
-                            textAlign: TextAlign.center,
-                            style: type(10, color: const Color(0xff71805d)),
-                          ),
-                        ),
-                      _header(context, onboard),
-                      if (!onboard) _categories(context),
-                      Expanded(
-                        child: Focus(
-                          focusNode: pageFocus,
-                          child: Scrollbar(
-                            controller: scroll,
-                            child: SingleChildScrollView(
-                              controller: scroll,
-                              child: Column(
-                                children: [
-                                  TweenAnimationBuilder<double>(
-                                    tween: Tween(begin: 0, end: 1),
-                                    duration: Duration(
-                                      milliseconds: reducedMotion(context)
-                                          ? 0
-                                          : 300,
-                                    ),
-                                    curve: const Cubic(.22, 1, .36, 1),
-                                    builder: (_, v, child) => Opacity(
-                                      opacity: v,
-                                      child: Transform.translate(
-                                        offset: Offset(0, (1 - v) * 14),
-                                        child: child,
-                                      ),
-                                    ),
-                                    child: onboard
-                                        ? OnboardingPage(
-                                            step:
-                                                int.tryParse(
-                                                  route.params['step'] ?? '0',
-                                                ) ??
-                                                0,
-                                          )
-                                        : PageWidth(
-                                            child: Padding(
-                                              padding: EdgeInsets.only(
-                                                top: small ? 27 : 36,
-                                                bottom: 55,
-                                              ),
-                                              child: _page(route),
-                                            ),
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                route.path == '/nearby'
+                    ? _page(route)
+                    : Column(
+                        children: [
+                          if (!onboard && !state.isPrototype)
+                            Container(
+                              width: double.infinity,
+                              color: const Color(0xfff4f6ed),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 8,
+                                horizontal: 18,
+                              ),
+                              child: Text(
+                                state.isPrototype
+                                    ? '예시 데이터로 구성한 시제품입니다 · 기준일 2026.11.16'
+                                    : state.mode == 'backend-fixture'
+                                    ? '백엔드 합성 자료 · 계약의 고정 예시 조건으로 조회합니다'
+                                    : '공개 자료 조회 · 제공 범위와 원문을 확인해주세요',
+                                textAlign: TextAlign.center,
+                                style: type(10, color: const Color(0xff71805d)),
+                              ),
+                            ),
+                          _header(context, onboard),
+                          if (!onboard) _categories(context),
+                          Expanded(
+                            child: Focus(
+                              focusNode: pageFocus,
+                              child: Scrollbar(
+                                controller: scroll,
+                                child: SingleChildScrollView(
+                                  controller: scroll,
+                                  child: Column(
+                                    children: [
+                                      TweenAnimationBuilder<double>(
+                                        tween: Tween(begin: 0, end: 1),
+                                        duration: Duration(
+                                          milliseconds: reducedMotion(context)
+                                              ? 0
+                                              : 300,
+                                        ),
+                                        curve: const Cubic(.22, 1, .36, 1),
+                                        builder: (_, v, child) => Opacity(
+                                          opacity: v,
+                                          child: Transform.translate(
+                                            offset: Offset(0, (1 - v) * 14),
+                                            child: child,
                                           ),
+                                        ),
+                                        child: onboard
+                                            ? OnboardingPage(
+                                                step:
+                                                    int.tryParse(
+                                                      route.params['step'] ??
+                                                          '0',
+                                                    ) ??
+                                                    0,
+                                              )
+                                            : PageWidth(
+                                                child: Padding(
+                                                  padding: EdgeInsets.only(
+                                                    top: small ? 27 : 36,
+                                                    bottom: 55,
+                                                  ),
+                                                  child: _page(route),
+                                                ),
+                                              ),
+                                      ),
+                                      if (!onboard) _footer(context),
+                                    ],
                                   ),
-                                  if (!onboard) _footer(context),
-                                ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                ValueListenableBuilder<String?>(
+                  valueListenable: widget.router.toastMessage,
+                  builder: (context, message, _) => message == null
+                      ? const SizedBox.shrink()
+                      : SafeArea(
+                          child: IgnorePointer(
+                            child: Align(
+                              alignment: small
+                                  ? Alignment.bottomCenter
+                                  : Alignment.topRight,
+                              child: Padding(
+                                padding: EdgeInsets.all(small ? 12 : 24),
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Container(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 400,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 18,
+                                      vertical: 12,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Palette.ink,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      message,
+                                      textAlign: TextAlign.center,
+                                      style: type(13, color: Colors.white),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
+                ),
+              ],
+            ),
             bottomNavigationBar: small && !onboard
                 ? (detail
                       ? DetailActions(
@@ -231,7 +260,11 @@ class _AppShellState extends State<AppShell> {
       ),
       child: PageWidth(
         child: SizedBox(
-          height: small ? 65 : 80,
+          height: small
+              ? 65
+              : onboard
+              ? 64
+              : 80,
           child: Row(
             children: [
               Pressable(
@@ -245,7 +278,7 @@ class _AppShellState extends State<AppShell> {
                         const TextSpan(text: '여기'),
                         TextSpan(
                           text: ':',
-                          style: TextStyle(color: Palette.orange),
+                          style: TextStyle(color: Palette.accent),
                         ),
                         const TextSpan(text: 'it'),
                       ],
@@ -343,7 +376,7 @@ class _AppShellState extends State<AppShell> {
           children: [
             for (final e in categories.entries)
               Padding(
-                padding: EdgeInsets.only(right: mobile(context) ? 23 : 31),
+                padding: EdgeInsets.only(right: mobile(context) ? 8 : 14),
                 child: Pressable(
                   label: '${e.value} 소식',
                   selected: selected == e.key,
@@ -353,14 +386,15 @@ class _AppShellState extends State<AppShell> {
                   child: Container(
                     constraints: const BoxConstraints(minHeight: 62),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 2,
+                      horizontal: 10,
                       vertical: 18,
                     ),
                     decoration: BoxDecoration(
+                      color: selected == e.key ? Palette.soft : null,
                       border: Border(
                         bottom: BorderSide(
                           color: selected == e.key
-                              ? Palette.orange
+                              ? Palette.marigold
                               : Colors.transparent,
                           width: 2,
                         ),
@@ -372,7 +406,7 @@ class _AppShellState extends State<AppShell> {
                           icons[e.key]!,
                           size: 18,
                           color: selected == e.key
-                              ? Palette.orange
+                              ? Palette.accent
                               : Palette.sub,
                         ),
                         const SizedBox(width: 7),
@@ -433,7 +467,7 @@ class _AppShellState extends State<AppShell> {
                           padding: EdgeInsets.all(e.$1 == '/nearby' ? 7 : 0),
                           decoration: BoxDecoration(
                             color: e.$1 == '/nearby'
-                                ? Palette.orange
+                                ? Palette.accent
                                 : Colors.transparent,
                             shape: BoxShape.circle,
                           ),
@@ -446,7 +480,7 @@ class _AppShellState extends State<AppShell> {
                                           widget.route.path.startsWith(
                                             '/nearby/',
                                           )))
-                                ? Palette.orange
+                                ? Palette.accent
                                 : Palette.sub,
                           ),
                         ),
@@ -461,7 +495,7 @@ class _AppShellState extends State<AppShell> {
                                         widget.route.path.startsWith(
                                           '/nearby/',
                                         )))
-                                ? Palette.orange
+                                ? Palette.accent
                                 : Palette.sub,
                           ),
                         ),

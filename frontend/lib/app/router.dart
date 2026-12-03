@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
@@ -47,7 +49,26 @@ class AppRouter extends RouterDelegate<AppRoute>
   AppRoute route = AppRoute(Uri(path: '/'));
   final List<AppRoute> history = [];
   final Map<String, double> scrollOffsets = {};
+  final toastMessage = ValueNotifier<String?>(null);
+  Timer? _toastTimer;
   AppRouter(this.state);
+
+  void toast(String message) {
+    _toastTimer?.cancel();
+    toastMessage.value = message;
+    _toastTimer = Timer(
+      const Duration(milliseconds: 3300),
+      () => toastMessage.value = null,
+    );
+  }
+
+  @override
+  void dispose() {
+    _toastTimer?.cancel();
+    toastMessage.dispose();
+    super.dispose();
+  }
+
   @override
   AppRoute get currentConfiguration => route;
   void go(String path, [Map<String, String> params = const {}]) {

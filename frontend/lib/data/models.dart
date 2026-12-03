@@ -277,7 +277,7 @@ class Notice {
       place: known('locations'),
       applicationText: citizenFactText(j['application_period']),
       scheduleText: citizenFactText(j['occurrences']),
-      costText: citizenFactText(j['cost'], notStated: '비용 안내 없음'),
+      costText: citizenFactText(j['cost'], notStated: '확인한 자료에 비용 미기재'),
       synthetic: synthetic,
       snapshotId: snapshot,
       revisionId: j['revision_id'] as String?,
@@ -413,7 +413,7 @@ const citizenFactLabels = {
 };
 
 /// 시민 FieldValue를 화면 글자로 바꾼다. 값은 원문 그대로이며 knowledge별 문구는 해석하지 않은 상태를 알린다.
-String? citizenFactText(dynamic field, {String notStated = '공지에 안내 없음'}) {
+String? citizenFactText(dynamic field, {String notStated = '확인한 자료에 미기재'}) {
   if (field is! Map) return null;
   final value = field['value'];
   return switch (field['knowledge']) {

@@ -54,7 +54,7 @@ function nearbyQueryRect(width, height, fullHeight) {
     function button(label, action) {
       const button = document.createElement('button');
       button.textContent = label; button.type = 'button';
-      button.style.cssText = 'min-width:44px;min-height:44px;padding:8px 10px;border:1px solid #cbd6ce;border-radius:12px;background:white;color:#ee663b;font:inherit;cursor:pointer';
+      button.style.cssText = 'min-width:44px;min-height:44px;padding:8px 10px;border:1px solid #cbd6ce;border-radius:12px;background:white;color:#725215;font:inherit;cursor:pointer';
       button.onclick = action; toolbar.append(button); return button;
     }
     const retry = button('지도 재시도', start); retry.hidden = true;
@@ -68,7 +68,7 @@ function nearbyQueryRect(width, height, fullHeight) {
         border-radius:20px;padding:5px 9px;white-space:nowrap;box-shadow:0 2px 6px #0001}
       .myai-pin:hover .myai-pin-label,.myai-pin:focus-visible .myai-pin-label,
       .myai-pin[aria-pressed=true] .myai-pin-label {display:block}
-      .myai-pin:focus-visible {outline:3px solid #ee663b;outline-offset:3px}
+      .myai-pin:focus-visible {outline:3px solid #725215;outline-offset:3px}
       .myai-pin[aria-pressed=true] img {width:52px;height:52px;animation:myai-greet .65s ease-out}
       [data-myai-map][data-overview=true] .myai-pin img {width:32px;height:32px}
       [data-myai-map][data-overview=true] .myai-pin[aria-pressed=true] img {width:44px;height:44px}
@@ -112,9 +112,9 @@ function nearbyQueryRect(width, height, fullHeight) {
         pin.dataset.shopPin = '';
         pin.setAttribute('role','img');pin.setAttribute('aria-label','내 가게 · '+shop.label);
         pin.textContent = '내 가게';pin.title = shop.label;
-        pin.style.cssText = 'position:relative;background:#ee663b;color:white;border:3px solid white;border-radius:18px;padding:8px 12px;font:700 13px system-ui;box-shadow:0 3px 10px #0004';
+        pin.style.cssText = 'position:relative;background:#f4c64e;color:#302c24;border:3px solid white;border-radius:18px;padding:8px 12px;font:700 13px system-ui;box-shadow:0 3px 10px #0004';
         const tip = document.createElement('span');
-        tip.style.cssText = 'position:absolute;top:100%;left:calc(50% - 7px);border:7px solid transparent;border-top-color:#ee663b';
+        tip.style.cssText = 'position:absolute;top:100%;left:calc(50% - 7px);border:7px solid transparent;border-top-color:#f4c64e';
         pin.append(tip);
         shopLayer = new kakao.maps.CustomOverlay({position:new kakao.maps.LatLng(shop.lat,shop.lng),content:pin,yAnchor:1.3,zIndex:10});
         shopLayer.setMap(map);
