@@ -97,6 +97,20 @@ void main() {
     }
   });
 
+  testWidgets('마감 일정은 넓은 화면에서 가로로, 좁은 화면에서 세로로 읽는다', (tester) async {
+    final state = await mount(tester, '/home', 1440);
+    final first = find.text('11월').first;
+    final second = find.text('11월').at(1);
+    expect(tester.getCenter(first).dy, closeTo(tester.getCenter(second).dy, 1));
+    expect(tester.getCenter(first).dx, lessThan(tester.getCenter(second).dx));
+    tester.view.physicalSize = const Size(390, 844);
+    state.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(first).dx, closeTo(tester.getCenter(second).dx, 1));
+    expect(tester.getCenter(first).dy, lessThan(tester.getCenter(second).dy));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('홈 마감 티켓은 가까운 날짜 순이며 공지 상세로 이동한다', (tester) async {
     await mount(tester, '/home', 390);
     final first = find.text('1인 가구 생활안전 물품 지원 안내').first;

@@ -119,7 +119,7 @@ class HomePage extends StatelessWidget {
             onTap: () => env.go('/settings'),
           ),
           if (closing != null || app.mode == 'api') ...[
-            _HomeTicket(
+            _HomeNoticeStrip(
               notices: closing ?? local,
               showDeadlines: closing != null,
               onOpen: () => env.go(
@@ -315,11 +315,11 @@ class HomePage extends StatelessWidget {
   );
 }
 
-class _HomeTicket extends StatelessWidget {
+class _HomeNoticeStrip extends StatelessWidget {
   final List<Notice> notices;
   final bool showDeadlines;
   final VoidCallback onOpen;
-  const _HomeTicket({
+  const _HomeNoticeStrip({
     required this.notices,
     required this.showDeadlines,
     required this.onOpen,
@@ -327,161 +327,209 @@ class _HomeTicket extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final env = AppContext.of(context);
     final title = showDeadlines ? '7일 내 마감' : '우리 동네 공개 공지';
-    final heading = Pressable(
-      label: '$title ${notices.length}건 보기',
-      onTap: onOpen,
-      child: ColoredBox(
-        color: Palette.lemon,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: type(
-                    23,
-                    weight: FontWeight.w800,
-                    color: Palette.navy,
-                    height: 1.2,
-                    spacing: -1,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '${notices.length}',
-                        style: type(
-                          50,
-                          weight: FontWeight.w800,
-                          color: Palette.navy,
-                          height: 1.12,
-                          spacing: -2,
-                        ),
-                      ),
-                      TextSpan(
-                        text: '건',
-                        style: type(
-                          16,
-                          weight: FontWeight.w700,
-                          color: Palette.navy,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              const UiIcon('chevron', color: Palette.navy, size: 20),
-            ],
-          ),
+    final tiles = [
+      for (final (index, notice) in notices.take(3).indexed)
+        _StripEntry(
+          notice: notice,
+          showDeadline: showDeadlines,
+          first: index == 0,
         ),
+    ];
+    return Container(
+      decoration: BoxDecoration(
+        color: Palette.paper,
+        border: Border.all(color: Palette.line),
+        borderRadius: BorderRadius.circular(16),
       ),
-    );
-    final rows = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+      padding: EdgeInsets.symmetric(
+        horizontal: mobile(context) ? 14 : 22,
+        vertical: 10,
+      ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (notices.isEmpty)
+          Pressable(
+            label: '$title ${notices.length}건 보기',
+            onTap: onOpen,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          title,
+                          style: type(
+                            18,
+                            weight: FontWeight.w700,
+                            spacing: -.6,
+                          ),
+                        ),
+                        Text(
+                          '${notices.length}건',
+                          style: type(13, color: Palette.sub),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('전체 보기', style: type(12, color: Palette.sub)),
+                  const SizedBox(width: 3),
+                  const UiIcon('chevron', size: 13, color: Palette.sub),
+                ],
+              ),
+            ),
+          ),
+          const Divider(height: 1, color: Palette.line),
+          if (tiles.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 14),
+              padding: const EdgeInsets.symmetric(vertical: 16),
               child: Text(
                 showDeadlines
                     ? '지금 선택한 지역에는 7일 안에 마감하는 공지가 없어요.'
                     : '현재 이 지역의 공개 공지가 없어요.',
-                style: type(13, color: Colors.white),
+                style: type(13, color: Palette.sub),
               ),
-            ),
-          for (final (i, n) in notices.take(3).indexed) ...[
-            if (i > 0) const Divider(height: 1, color: Color(0xff4c5273)),
-            Pressable(
-              label: '${n.title}, 상세 보기',
-              onTap: () => env.go('/detail', {
-                'id': n.id,
-                if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
-              }),
-              hoverColor: const Color(0xff333a68),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 48),
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                child: Row(
-                  children: [
-                    if (showDeadlines) ...[
-                      Text(
-                        dateLabel(n.deadline),
-                        style: type(13, color: Colors.white),
-                      ),
-                      const SizedBox(width: 12),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, box) {
+                final horizontal =
+                    box.maxWidth >= 820 &&
+                    MediaQuery.textScalerOf(context).scale(16) <= 21;
+                if (!horizontal) {
+                  return Column(
+                    children: [
+                      for (final (i, tile) in tiles.indexed) ...[
+                        if (i > 0)
+                          const Divider(height: 1, color: Palette.line),
+                        tile,
+                      ],
                     ],
-                    Expanded(
-                      child: Text(
-                        n.title,
-                        style: type(
-                          14,
-                          weight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    if (showDeadlines)
-                      Text(
-                        n.daysLeft(env.state.day) == 0
-                            ? '오늘 마감'
-                            : 'D-${n.daysLeft(env.state.day)}',
-                        style: type(
-                          12,
-                          weight: FontWeight.w700,
-                          color: Palette.lemon,
-                        ),
-                      )
-                    else
-                      const UiIcon('chevron', size: 16, color: Palette.lemon),
-                  ],
-                ),
-              ),
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      for (final (i, tile) in tiles.indexed) ...[
+                        if (i > 0)
+                          Container(
+                            width: 1,
+                            height: 40,
+                            margin: const EdgeInsets.symmetric(horizontal: 14),
+                            color: Palette.line,
+                          ),
+                        Expanded(child: tile),
+                      ],
+                    ],
+                  ),
+                );
+              },
             ),
-          ],
         ],
       ),
     );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: ColoredBox(
-        color: Palette.navy,
-        child: LayoutBuilder(
-          builder: (context, box) {
-            if (box.maxWidth < 700 ||
-                MediaQuery.textScalerOf(context).scale(16) > 24) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [heading, rows],
-              );
-            }
-            return Table(
-              columnWidths: const {
-                0: FlexColumnWidth(2),
-                1: FlexColumnWidth(3),
-              },
-              defaultVerticalAlignment:
-                  TableCellVerticalAlignment.intrinsicHeight,
-              children: [
-                TableRow(
+  }
+}
+
+class _StripEntry extends StatelessWidget {
+  final Notice notice;
+  final bool showDeadline, first;
+  const _StripEntry({
+    required this.notice,
+    required this.showDeadline,
+    required this.first,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final env = AppContext.of(context);
+    final date = showDeadline ? dateOnly(notice.deadline) : null;
+    final days = notice.daysLeft(env.state.day);
+    final category = categories[notice.category];
+    return Pressable(
+      label: '${notice.title}, 상세 보기',
+      onTap: () => env.go('/detail', {
+        'id': notice.id,
+        if (notice.snapshotId != null) 'snapshot_id': notice.snapshotId!,
+      }),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        child: Row(
+          children: [
+            if (date != null) ...[
+              Container(
+                constraints: const BoxConstraints(minWidth: 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: first ? Palette.butter : Palette.mist,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Column(
                   children: [
-                    heading,
-                    Center(child: rows),
+                    Text(
+                      '${date.month}월',
+                      style: type(
+                        11,
+                        weight: FontWeight.w600,
+                        height: 1.2,
+                        color: Palette.sub,
+                      ),
+                    ),
+                    Text(
+                      '${date.day}',
+                      style: type(
+                        23,
+                        weight: FontWeight.w700,
+                        height: 1.16,
+                        spacing: -.8,
+                      ),
+                    ),
                   ],
                 ),
-              ],
-            );
-          },
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (showDeadline && days != null)
+                        Text(
+                          days == 0 ? '오늘 마감' : 'D-$days',
+                          style: type(
+                            12,
+                            weight: FontWeight.w700,
+                            color: first ? Palette.accent : Palette.ink,
+                          ),
+                        ),
+                      if (category != null)
+                        Text(category, style: type(12, color: Palette.sub)),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    notice.title,
+                    style: type(
+                      15,
+                      weight: FontWeight.w600,
+                      spacing: -.3,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
