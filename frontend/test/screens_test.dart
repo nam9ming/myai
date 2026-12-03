@@ -64,13 +64,17 @@ Future<void> tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
-  testWidgets('모바일 큰 글씨로 지역을 고르고 마지막 소개 카드까지 읽을 수 있다', (tester) async {
-    await mount(tester, '/start', 320, scale: 2);
+  testWidgets('모바일 큰 글씨에서도 카드 없이 지도에서 지역을 고르고 다음으로 간다', (tester) async {
+    final state = await mount(tester, '/start', 320, scale: 2);
     expect(find.text('어느 지역 소식을\n만나볼까요?'), findsOneWidget);
-    final last = find.text('보행로 공사와 버스 우회');
-    await tester.ensureVisible(last);
-    await tester.pumpAndSettle();
-    expect(last.hitTestable(), findsOneWidget);
+    expect(find.text('가까운 소식'), findsNothing);
+    expect(find.text('보행로 공사와 버스 우회'), findsNothing);
+    for (final city in ['세종', '대전', '광주']) {
+      await tapText(tester, city);
+      expect(state.onboardingProvinceSelection, startsWith(city));
+    }
+    await tapText(tester, '다음');
+    expect(state.onboarding.province, '광주광역시');
     expect(tester.takeException(), isNull);
   });
   testWidgets('낮은 노트북 창에서 온보딩 패널 끝과 다음 버튼이 함께 보인다', (tester) async {

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/ui.dart';
@@ -7,15 +8,16 @@ import 'korea_regions.dart';
 
 const _mapInk = Color(0xff383329);
 const _mapSurface = Color(0xfff3f4f2);
-const _cityNames = {
-  '서울특별시',
-  '부산광역시',
-  '대구광역시',
-  '인천광역시',
-  '광주광역시',
-  '대전광역시',
-  '울산광역시',
-  '세종특별자치시',
+// 전국 지도 좌표계(232 × 340)에서 도시명에 여유를 준 위치. 점은 실제 지역에 둔다.
+const _cityLabels = {
+  '서울특별시': Offset(51, 53),
+  '인천광역시': Offset(30, 80),
+  '세종특별자치시': Offset(68, 109),
+  '대전광역시': Offset(120, 155),
+  '광주광역시': Offset(35, 210),
+  '대구광역시': Offset(184, 165),
+  '울산광역시': Offset(215, 185),
+  '부산광역시': Offset(205, 231),
 };
 
 class RegionMap extends StatefulWidget {
@@ -64,7 +66,9 @@ class _RegionMapState extends State<RegionMap> {
           275.0,
           455.0,
         );
-        final maxHeight = mobile(context) ? 475.0 : desktopHeight;
+        final maxHeight = mobile(context)
+            ? (MediaQuery.sizeOf(context).height - 368).clamp(300.0, 475.0)
+            : desktopHeight;
         final unit = (width / _bounds.width).clamp(
           0.0,
           (widget.province == null
@@ -92,8 +96,19 @@ class _RegionMapState extends State<RegionMap> {
                   _area(entry.key, entry.value, unit, motion),
               if (widget.province != null && paths.containsKey(highlighted))
                 _area(highlighted!, paths[highlighted]!, unit, motion),
-              if (widget.province == null)
+              if (widget.province == null) ...[
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _CityGuides(
+                        unit,
+                        paths.keys.where(_cityLabels.containsKey).toList(),
+                      ),
+                    ),
+                  ),
+                ),
                 for (final region in paths.keys) _nationalLabel(region, unit),
+              ],
               if (widget.province != null)
                 ..._municipalityLabels(context, paths, unit, highlighted),
               if (widget.province != null && paths.containsKey(highlighted))
@@ -217,7 +232,7 @@ class _RegionMapState extends State<RegionMap> {
       ? const Color(0xffefbc41)
       : hovered == region || focused.contains(region)
       ? const Color(0xfff6d882)
-      : _cityNames.contains(region)
+      : _cityLabels.containsKey(region)
       ? const Color(0xffeadaab)
       : const Color(0xfff0e6c8);
 
@@ -347,14 +362,8 @@ class _RegionMapState extends State<RegionMap> {
   }
 
   Widget _nationalLabel(String region, double unit) {
-    const offsets = {
-      '인천광역시': Offset(-10, 4),
-      '세종특별자치시': Offset(2, -4),
-      '대전광역시': Offset(3, 4),
-    };
-    final city = _cityNames.contains(region);
-    final point =
-        (_regions[region]!.$1 + (offsets[region] ?? Offset.zero)) * unit;
+    final city = _cityLabels.containsKey(region);
+    final point = (_cityLabels[region] ?? _regions[region]!.$1) * unit;
     // 높이가 낮아 지도가 작아질 때는 통상 약칭을 써서 인접 도시 이름을 가리지 않는다.
     // 지역 선택과 스크린 리더에는 원래의 행정구역 이름을 그대로 사용한다.
     const shortNames = {
@@ -368,41 +377,32 @@ class _RegionMapState extends State<RegionMap> {
         ? region.substring(0, 2)
         : (unit < 1.1 ? shortNames[region] : null) ??
               region.replaceFirst('특별자치도', '');
-    final style = type(
-      city ? 11 : 12,
-      color: _mapInk,
-      weight: FontWeight.w700,
-      height: 1.25,
-    );
-    final measure = TextPainter(
-      text: TextSpan(text: name, style: style),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    final origin = point - Offset((measure.width + 4) / 2, measure.height / 2);
-    measure.dispose();
+    final width = (city ? 25.0 : name.length * 13.0 + 2) * unit;
+    final height = 16 * unit;
     return Positioned(
-      left: origin.dx,
-      top: origin.dy,
+      left: point.dx - width / 2,
+      top: point.dy - height / 2,
+      width: width,
+      height: height,
       child: ExcludeSemantics(
         child: MouseRegion(
           onEnter: (_) => _hover(region),
           onExit: (_) => _leave(region),
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: () => widget.onSelected(region),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: widget.selected == region
-                    ? const Color(0xffffe5a1)
-                    : city
-                    ? Palette.mist
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Text(name, style: style),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                name,
+                maxLines: 1,
+                style: type(
+                  city ? 12 : 13,
+                  color: _mapInk,
+                  weight: city ? FontWeight.w600 : FontWeight.w700,
+                  height: 1.2,
+                ),
               ),
             ),
           ),
@@ -480,6 +480,34 @@ class _RegionMapState extends State<RegionMap> {
       }
     }
   }
+}
+
+class _CityGuides extends CustomPainter {
+  final double unit;
+  final List<String> cities;
+  const _CityGuides(this.unit, this.cities);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = const Color(0xff9c8862)
+      ..strokeWidth = 1;
+    final dot = Paint()..color = Palette.accent;
+    for (final city in cities) {
+      final anchor = koreaRegions[city]!.$1;
+      final center = _cityLabels[city]!;
+      final side = (anchor.dx - center.dx).sign;
+      final end = center + Offset(13 * side, 0);
+      final elbow = end + Offset(4 * side, 0);
+      canvas.drawLine(anchor * unit, elbow * unit, line);
+      canvas.drawLine(elbow * unit, end * unit, line);
+      canvas.drawCircle(anchor * unit, 1.7, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CityGuides old) =>
+      old.unit != unit || !listEquals(old.cities, cities);
 }
 
 class _RegionClip extends CustomClipper<Path> {

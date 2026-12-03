@@ -183,10 +183,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
                             _step(1);
                           },
                   ),
-                  if (small) ...[
-                    const SizedBox(height: 24),
-                    const _StoryCards(),
-                  ],
                 ] else if (step == 1) ...[
                   _title('${draft.province}의\n어디가 궁금하세요?'),
                   _intro('시·군·구를 선택해주세요.\n나중에 관심 지역을 바꿀 수 있어요.'),
