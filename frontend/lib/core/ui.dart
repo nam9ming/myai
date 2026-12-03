@@ -332,7 +332,7 @@ class IconAction extends StatelessWidget {
   final VoidCallback? onTap;
   final Color? color;
   final bool selected;
-  final int count;
+  final int? count;
   const IconAction(
     this.icon,
     this.label, {
@@ -340,13 +340,13 @@ class IconAction extends StatelessWidget {
     this.onTap,
     this.color,
     this.selected = false,
-    this.count = 0,
+    this.count,
   });
   @override
   Widget build(BuildContext context) => Tooltip(
     message: label,
     child: Pressable(
-      label: count > 0 ? '$label $count개' : label,
+      label: (count ?? 0) > 0 ? '$label $count개' : label,
       selected: selected,
       onTap: onTap,
       hoverColor: Palette.soft,
@@ -357,33 +357,89 @@ class IconAction extends StatelessWidget {
           alignment: Alignment.center,
           children: [
             UiIcon(icon, size: 20, color: color),
-            if (count > 0)
+            if (count != null)
               Positioned(
                 right: 3,
                 bottom: 5,
-                child: ExcludeSemantics(
-                  child: Text(
-                    count > 99 ? '99+' : '$count',
-                    textScaler: TextScaler.noScaling,
-                    style:
-                        type(
-                          count > 9 ? 10 : 12,
-                          color: const Color(0xffba4623),
-                          weight: FontWeight.w800,
-                          height: 1,
-                        ).copyWith(
-                          shadows: const [
-                            Shadow(color: Color(0x88ff8753), blurRadius: 5),
-                          ],
-                        ),
-                  ),
-                ),
+                child: ExcludeSemantics(child: _IconCount(count!)),
               ),
           ],
         ),
       ),
     ),
   );
+}
+
+class _IconCount extends StatefulWidget {
+  final int count;
+  const _IconCount(this.count);
+
+  @override
+  State<_IconCount> createState() => _IconCountState();
+}
+
+class _IconCountState extends State<_IconCount>
+    with SingleTickerProviderStateMixin {
+  late final controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+    value: 1,
+  );
+  late final scale = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween(
+        begin: .65,
+        end: 1.32,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
+      weight: 45,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.32,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeInOut)),
+      weight: 55,
+    ),
+  ]).animate(controller);
+
+  @override
+  void didUpdateWidget(_IconCount oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.count == widget.count) return;
+    if (oldWidget.count == 0 && widget.count == 1 && !reducedMotion(context)) {
+      controller.forward(from: 0);
+    } else if (controller.isAnimating) {
+      controller.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.count;
+    if (count == 0) return const SizedBox.shrink();
+    final number = Text(
+      count > 99 ? '99+' : '$count',
+      textScaler: TextScaler.noScaling,
+      style:
+          type(
+            count > 9 ? 10 : 12,
+            color: const Color(0xffba4623),
+            weight: FontWeight.w800,
+            height: 1,
+          ).copyWith(
+            shadows: const [Shadow(color: Color(0x88ff8753), blurRadius: 5)],
+          ),
+    );
+    return reducedMotion(context)
+        ? number
+        : ScaleTransition(scale: scale, child: number);
+  }
 }
 
 class PageWidth extends StatelessWidget {

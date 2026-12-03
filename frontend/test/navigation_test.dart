@@ -17,6 +17,51 @@ Finder verticalScrollable() => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('관심정보 숫자는 0에서 1이 될 때만 튀고 모션 감소 시 즉시 표시된다', (tester) async {
+    Future<void> showCount(int count, {bool reduced = false}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(disableAnimations: reduced),
+              child: Center(
+                child: IconAction(
+                  'bookmark',
+                  '관심정보',
+                  count: count,
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+    final numberScale = find.byWidgetPredicate(
+      (w) => w is ScaleTransition && w.child is Text,
+    );
+    double scale() => tester.widget<ScaleTransition>(numberScale).scale.value;
+
+    await showCount(1);
+    expect(scale(), 1);
+    await showCount(0);
+    expect(find.text('0'), findsNothing);
+    await showCount(1);
+    expect(scale(), lessThan(1));
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(scale(), greaterThan(1));
+    await showCount(2);
+    expect(find.text('2'), findsOneWidget);
+    expect(scale(), 1);
+    await showCount(1);
+    expect(scale(), 1);
+    await showCount(0);
+    await showCount(1);
+    expect(scale(), lessThan(1));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(scale(), 1);
+    await showCount(0, reduced: true);
+    await showCount(1, reduced: true);
+    expect(find.text('1'), findsOneWidget);
+    expect(numberScale, findsNothing);
+  });
   testWidgets('분야 탭은 배경만 작게 칠하고 공통 버튼 테두리는 키보드 이동 시 표시한다', (tester) async {
     await mount(tester, '/list', 1440);
     Finder tab(String category) => find.byWidgetPredicate(
