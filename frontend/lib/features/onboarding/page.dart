@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
@@ -133,42 +130,30 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   RegionMap(
                     regions: app.prototype.provinces,
                     selected: app.onboardingProvinceSelection,
-                    mapAction: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        if (!app.locationBusy) const _LocationHint(),
-                        Material(
-                          color: app.locationBusy ? Palette.sub : Palette.ink,
-                          shape: const CircleBorder(),
-                          elevation: 2,
-                          child: IconButton(
-                            tooltip: app.locationBusy
-                                ? '위치 권한 확인 중'
-                                : '현재 위치로 찾기',
-                            constraints: const BoxConstraints.tightFor(
-                              width: 48,
-                              height: 48,
+                    mapAction: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Palette.ink,
+                        disabledBackgroundColor: Colors.white,
+                        disabledForegroundColor: Palette.sub,
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(horizontal: 15),
+                        side: const BorderSide(color: Color(0xffbbcfc9)),
+                        shape: const StadiumBorder(),
+                        textStyle: type(13, weight: FontWeight.w600),
+                      ),
+                      onPressed: app.locationBusy ? null : _confirmLocation,
+                      icon: app.locationBusy
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const UiIcon(
+                              'pin',
+                              size: 17,
+                              color: Color(0xff386457),
                             ),
-                            icon: app.locationBusy
-                                ? const SizedBox.square(
-                                    dimension: 20,
-                                    child: CircularProgressIndicator(
-                                      color: Colors.white,
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const UiIcon(
-                                    'map',
-                                    size: 23,
-                                    color: Palette.marigold,
-                                  ),
-                            onPressed: app.locationBusy
-                                ? null
-                                : _confirmLocation,
-                          ),
-                        ),
-                      ],
+                      label: Text(app.locationBusy ? '위치 확인 중' : '현재 위치로 찾기'),
                     ),
                     onSelected: (province) => setState(() {
                       app.onboardingProvinceSelection =
@@ -662,80 +647,4 @@ class _StoryCardState extends State<_StoryCard> {
       ),
     );
   }
-}
-
-class _LocationHint extends StatefulWidget {
-  const _LocationHint();
-
-  @override
-  State<_LocationHint> createState() => _LocationHintState();
-}
-
-class _LocationHintState extends State<_LocationHint> {
-  Timer? _timer;
-  int _bounce = 0;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (reducedMotion(context)) {
-      _timer?.cancel();
-      _timer = null;
-    } else {
-      _timer ??= Timer.periodic(const Duration(milliseconds: 1500), (_) {
-        setState(() => _bounce++);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: TweenAnimationBuilder<double>(
-      key: ValueKey((_bounce, reducedMotion(context))),
-      tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: reducedMotion(context) ? 0 : 750),
-      builder: (context, value, child) => Transform.translate(
-        offset: Offset(0, -3 * math.sin(math.pi * value).abs()),
-        child: child,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 8, right: 3),
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Positioned(
-              bottom: -3,
-              right: 17,
-              child: Transform.rotate(
-                angle: math.pi / 4,
-                child: const ColoredBox(
-                  color: Palette.ink,
-                  child: SizedBox.square(dimension: 8),
-                ),
-              ),
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: Palette.ink,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                child: Text(
-                  '위치로 시작할까요?',
-                  style: type(11, color: Colors.white, weight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }
