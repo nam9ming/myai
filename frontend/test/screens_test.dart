@@ -99,15 +99,21 @@ void main() {
 
   testWidgets('마감 일정은 넓은 화면에서 가로로, 좁은 화면에서 세로로 읽는다', (tester) async {
     final state = await mount(tester, '/home', 1440);
-    final first = find.text('11월').first;
-    final second = find.text('11월').at(1);
-    expect(tester.getCenter(first).dy, closeTo(tester.getCenter(second).dy, 1));
-    expect(tester.getCenter(first).dx, lessThan(tester.getCenter(second).dx));
+    final first = find.text('1인 가구 생활안전 물품 지원 안내').first;
+    final second = find.text('퇴근 후, 나를 위한 생활 도예').first;
+    expect(
+      tester.getTopLeft(first).dy,
+      closeTo(tester.getTopLeft(second).dy, 1),
+    );
+    expect(tester.getTopLeft(first).dx, lessThan(tester.getTopLeft(second).dx));
     tester.view.physicalSize = const Size(390, 844);
     state.notifyListeners();
     await tester.pumpAndSettle();
-    expect(tester.getCenter(first).dx, closeTo(tester.getCenter(second).dx, 1));
-    expect(tester.getCenter(first).dy, lessThan(tester.getCenter(second).dy));
+    expect(
+      tester.getTopLeft(first).dx,
+      closeTo(tester.getTopLeft(second).dx, 1),
+    );
+    expect(tester.getTopLeft(first).dy, lessThan(tester.getTopLeft(second).dy));
     expect(tester.takeException(), isNull);
   });
 
@@ -130,7 +136,20 @@ void main() {
           .ancestor(of: find.text('7일 내 마감'), matching: find.byType(Pressable))
           .first;
       expect(find.text('${total}건'), findsOneWidget);
-      expect(find.text('11월'), findsNWidgets(3));
+      for (final days in [1, 2, 3]) {
+        expect(find.text('$days일 남음'), findsWidgets);
+      }
+      final deadlineEntries = tester
+          .widgetList<Pressable>(
+            find.descendant(
+              of: find.byKey(const ValueKey('home-notice-strip')),
+              matching: find.byType(Pressable),
+            ),
+          )
+          .where((w) => w.label?.startsWith('마감 검증 ') == true);
+      expect(deadlineEntries.map((entry) => entry.label).toList(), [
+        for (final days in [1, 2, 3]) '마감 검증 $days, 상세 보기',
+      ]);
       final action = total == 3 ? '전체 보기' : '외 ${total - 3}건 · 전체 보기';
       final open = find.descendant(of: strip, matching: find.text(action));
       await tester.tap(open);

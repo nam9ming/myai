@@ -351,7 +351,7 @@ class Notice {
       return n == 0
           ? '오늘 마감'
           : n <= 7
-          ? 'D-$n'
+          ? '$n일 남음'
           : '접수 중';
     }
     if (dateOnly(start)?.isAfter(day) ?? false) return '진행 예정';

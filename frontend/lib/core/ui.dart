@@ -491,9 +491,8 @@ class NoticeBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final day = AppContext.of(context).state.day;
-    final urgent =
-        (notice.daysLeft(day) ?? 100) > -1 &&
-        (notice.daysLeft(day) ?? 100) <= 7;
+    final days = notice.daysLeft(day);
+    final urgent = days != null && days <= 3 && notice.isOpen(day);
     final color = notice.cancelled
         ? Palette.red
         : notice.uncertain || urgent
@@ -504,12 +503,16 @@ class NoticeBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: .08),
+        color: urgent ? Palette.butter : color.withValues(alpha: .08),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         notice.status(day),
-        style: type(10, color: color, weight: FontWeight.w500),
+        style: type(
+          11,
+          color: color,
+          weight: urgent ? FontWeight.w700 : FontWeight.w500,
+        ),
       ),
     );
   }
@@ -590,6 +593,13 @@ class _SaveButtonState extends State<SaveButton>
   }
 }
 
+TextStyle noticeCardTitleStyle(BuildContext context) => type(
+  mobile(context) ? 14 : 15,
+  weight: FontWeight.w600,
+  height: 1.55,
+  spacing: -.45,
+);
+
 class NoticeCard extends StatefulWidget {
   final Notice notice;
   // 지금 고른·검색한 읍면동(여러 지역 공지에서 그 읍면동을 먼저 보인다).
@@ -636,17 +646,15 @@ class _NoticeCardState extends State<NoticeCard> {
           ),
           child: Text(
             n.title,
-            style: type(
-              featured
-                  ? (small ? 22 : 30)
-                  : small
-                  ? 14
-                  : 15,
-              color: ink,
-              weight: featured ? FontWeight.w700 : FontWeight.w600,
-              height: featured ? 1.33 : 1.55,
-              spacing: -.45,
-            ),
+            style: featured
+                ? type(
+                    small ? 22 : 30,
+                    color: ink,
+                    weight: FontWeight.w700,
+                    height: 1.33,
+                    spacing: -.45,
+                  )
+                : noticeCardTitleStyle(context),
           ),
         ),
         const SizedBox(height: 9),

@@ -5,6 +5,21 @@ import 'package:yeogi_it/app/router.dart';
 import 'support.dart';
 
 void main() {
+  test('마감까지 남은 일수와 당일, 접수 종료를 구분한다', () {
+    const notice = Notice(
+      id: 'deadline',
+      title: '마감일 검증',
+      category: 'education',
+      applyStart: '2026-11-01',
+      deadline: '2026-11-20',
+    );
+    for (final days in [1, 2, 3, 4, 7]) {
+      expect(notice.status(DateTime.utc(2026, 11, 20 - days)), '$days일 남음');
+    }
+    expect(notice.status(DateTime.utc(2026, 11, 20)), '오늘 마감');
+    expect(notice.status(DateTime.utc(2026, 11, 21)), '접수 종료');
+  });
+
   final data = prototype();
   List<Notice> query(NoticeQuery f) =>
       filterNotices(data.items, f, const Preferences(), data.anchor);
