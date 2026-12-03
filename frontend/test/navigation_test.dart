@@ -34,13 +34,29 @@ void main() {
     }
 
     final education = tab('교육·배움'), support = tab('지원·혜택');
-    final bounds = tester.getRect(education);
-    await tester.tapAt(
-      bounds.topCenter + const Offset(0, 3),
-      kind: PointerDeviceKind.mouse,
+    Finder underline(Finder button) => find.descendant(
+      of: button,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.foregroundDecoration ==
+                const BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: Palette.marigold, width: 2),
+                  ),
+                ),
+      ),
     );
+    final bounds = tester.getRect(education);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.down(bounds.topCenter + const Offset(0, 3));
+    await mouse.up();
     await tester.pumpAndSettle();
     expect(tester.widget<Pressable>(education).selected, isTrue);
+    expect(underline(education), findsOneWidget);
+    expect(underline(support), findsNothing);
     final fill = find.descendant(
       of: education,
       matching: find.byWidgetPredicate(
@@ -54,6 +70,21 @@ void main() {
     expect(tester.getSize(fill).height, lessThan(bounds.height));
     expect(ring(education), Colors.transparent);
 
+    final supportLabel = find.descendant(
+      of: support,
+      matching: find.byType(Text),
+    );
+    Color? supportInk() => tester.widget<Text>(supportLabel).style?.color;
+    expect(supportInk(), Palette.sub);
+    await mouse.moveTo(tester.getCenter(support));
+    await tester.pumpAndSettle();
+    expect(supportInk(), Palette.ink);
+    expect(underline(support), findsNothing);
+    expect(underline(education), findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await tester.pumpAndSettle();
+    expect(supportInk(), Palette.sub);
+
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pumpAndSettle();
     await tester.pump();
@@ -61,7 +92,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(tester.widget<Pressable>(support).selected, isTrue);
-    await tester.tap(support, kind: PointerDeviceKind.mouse);
+    expect(underline(education), findsNothing);
+    expect(underline(support), findsOneWidget);
+    await mouse.down(tester.getCenter(support));
+    await mouse.up();
     await tester.pumpAndSettle();
     expect(ring(support), Colors.transparent);
   });

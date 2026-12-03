@@ -377,53 +377,12 @@ class _AppShellState extends State<AppShell> {
             for (final e in categories.entries)
               Padding(
                 padding: EdgeInsets.only(right: mobile(context) ? 8 : 14),
-                child: Pressable(
-                  label: '${e.value} 소식',
+                child: _CategoryTab(
+                  label: e.value,
+                  icon: icons[e.key]!,
                   selected: selected == e.key,
                   onTap: () =>
                       env.go('/list', e.key == 'all' ? {} : {'cat': e.key}),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: 62,
-                      minWidth: 44,
-                    ),
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: selected == e.key ? Palette.soft : null,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Row(
-                          children: [
-                            UiIcon(
-                              icons[e.key]!,
-                              size: 18,
-                              color: selected == e.key
-                                  ? Palette.accent
-                                  : Palette.sub,
-                            ),
-                            const SizedBox(width: 7),
-                            Text(
-                              e.value,
-                              style: type(
-                                13,
-                                color: selected == e.key
-                                    ? Palette.ink
-                                    : Palette.sub,
-                                weight: selected == e.key
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
                 ),
               ),
           ],
@@ -541,6 +500,75 @@ class _AppShellState extends State<AppShell> {
                 widget.state.browser.open('https://www.anseong.go.kr/'),
           ),
         ],
+      ),
+    ),
+  );
+}
+
+class _CategoryTab extends StatefulWidget {
+  final String label, icon;
+  final bool selected;
+  final VoidCallback onTap;
+  const _CategoryTab({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  State<_CategoryTab> createState() => _CategoryTabState();
+}
+
+class _CategoryTabState extends State<_CategoryTab> {
+  bool hovered = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => hovered = true),
+    onExit: (_) => setState(() => hovered = false),
+    child: Pressable(
+      label: '${widget.label} 소식',
+      selected: widget.selected,
+      onTap: widget.onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 62, minWidth: 44),
+        foregroundDecoration: widget.selected
+            ? const BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: Palette.marigold, width: 2),
+                ),
+              )
+            : null,
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: widget.selected ? Palette.soft : null,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Row(
+              children: [
+                UiIcon(
+                  widget.icon,
+                  size: 18,
+                  color: widget.selected ? Palette.accent : Palette.sub,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  widget.label,
+                  style: type(
+                    13,
+                    color: widget.selected || hovered
+                        ? Palette.ink
+                        : Palette.sub,
+                    weight: widget.selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     ),
   );
