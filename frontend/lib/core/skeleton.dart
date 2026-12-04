@@ -176,11 +176,11 @@ class NoticeCardSkeleton extends StatelessWidget {
 }
 
 /// 소식 목록·홈 로딩. 실제 화면과 같은 순서·간격으로 자리를 잡는다.
-/// 홈: 큰 제목(과 관심 분야 설명)·일정표 블록(머리줄·링크 줄·요일 띠 상자·공지 3줄·링크)·구역 제목과 4열 격자.
+/// 홈: 큰 제목(과 관심 분야 설명)·일정표 블록(머리줄·링크 줄·요일 띠 상자·공지 3줄·링크)·'달라진 소식' 상자·구역 제목과 4열 격자.
 /// 목록: 결과 건수 줄과 3열 격자. 좁은 화면은 2열.
-/// shortcut: 홈은 운영 자료에서 늘 나오는 일정표와 교육·행사 4열 구역을 따른다. 7일 안 마감이 없어 공개 공지 띠로 바뀌거나,
-/// 바뀐 소식 구역이 붙거나, 글자가 커서 요일 띠가 세로 목록이 되면 실제 배치가 달라진다(자료를 받기 전에는 알 수 없다).
-/// 그런 경우가 잦아지면 직전 홈 구성을 기억해 따르게 바꾼다.
+/// shortcut: 홈은 운영 자료에서 늘 나오는 일정표, 변경을 확인하는 중인 '달라진 소식', 교육·행사 4열 구역을 따른다.
+/// 7일 안 마감이 없어 공개 공지 띠로 바뀌거나, 변경을 받아 '달라진 소식'이 길어지거나, 글자가 커서 요일 띠가 세로 목록이 되면
+/// 실제 배치가 달라진다(자료를 받기 전에는 알 수 없다). 그런 경우가 잦아지면 직전 홈 구성을 기억해 따르게 바꾼다.
 class FeedSkeleton extends StatelessWidget {
   final bool home;
   const FeedSkeleton({super.key, this.home = false});
@@ -289,6 +289,14 @@ class FeedSkeleton extends StatelessWidget {
                   ],
                 );
               },
+            ),
+            const SizedBox(height: 32),
+            // '달라진 소식' 구역: 목록을 받은 직후의 '변경 내용을 확인하는 중' 높이
+            // (안쪽 여백 40, 제목 25.6, 설명 한 줄 17.6(좁은 화면 두 줄), 상태 한 줄 29.2)다.
+            SkeletonBox(
+              key: const ValueKey('skeleton-changes'),
+              height: small ? 134 : 116.4,
+              radius: 12,
             ),
             const SizedBox(height: 32),
             line(small ? 190 : 240, small ? 17 : 20, small ? 28.8 : 33.6),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
 import '../../app/app_state.dart';
+import '../../core/keep_focus.dart';
 import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
@@ -485,10 +486,8 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           const SizedBox(height: 32),
-          if (d.changes.isNotEmpty) ...[
-            _CitizenChanges(d.changes),
-            const SizedBox(height: 32),
-          ],
+          _CitizenChanges(d.changes),
+          const SizedBox(height: 32),
           if (learn.isNotEmpty) ...[
             const SectionHeading(
               '가까운 곳에서 배우고, 즐겨요',
@@ -1359,8 +1358,10 @@ const _changeKinds = {
   'restored': '다시 공개',
 };
 
-/// 시민 API 변경 피드(홈 '달라진 소식'). 바뀐 첫 필드의 전후를 보여 주고, 철회는 제목만 보인다.
+/// 시민 API 변경 피드(홈 '달라진 소식'). 지금 공개된 공지의 바뀐 첫 필드 전후와 다시 공개를 보여 준다.
+/// 0건·조회 실패·공개본 교체(409)·조회 범위 제한도 이 구역 안에서 알린다. 처음 공개는 변경이 아니다.
 class _CitizenChanges extends StatelessWidget {
+  // 지난 소식을 뺀 변경(홈 집계가 한 번 읽은 날짜로 고른 AppState.changesAt).
   final List<Map<String, dynamic>> changes;
   const _CitizenChanges(this.changes);
 
@@ -1381,91 +1382,148 @@ class _CitizenChanges extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final env = AppContext.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Palette.mist,
-        borderRadius: BorderRadius.circular(12),
+    final env = AppContext.of(context), app = env.state;
+    final shown = mobile(context) ? 3 : 6;
+    final error = app.changesError;
+    final publications = app.changesWindow?['publications'];
+    // 확인 중·실패·0건 같은 상태 문구는 화면 읽기에 바로 알린다.
+    Widget note(String text, {Color color = Palette.sub}) => Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Semantics(
+        liveRegion: true,
+        child: Text(text, style: type(12, color: color)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    );
+    // 다시 시도를 누르면 기다리는 동안 버튼이 사라진다. 초점은 이 구역이 지킨다(keepFocus).
+    // 구역 자체는 화면 읽기에 내놓지 않는다(내놓으면 제목과 설명이 한 덩어리 제목으로 합쳐진다).
+    return Focus(
+      skipTraversal: true,
+      includeSemantics: false,
+      child: Builder(
+        builder: (area) => Container(
+          key: const ValueKey('home-changes'),
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Palette.mist,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const UiIcon('bell', size: 17, color: Palette.green),
-              const SizedBox(width: 8),
-              // 화면 읽기의 제목 이동에 잡히게 제목으로 표시한다.
-              Semantics(
-                header: true,
-                child: Text('달라진 소식', style: type(16, weight: FontWeight.w600)),
+              Row(
+                children: [
+                  const UiIcon('bell', size: 17, color: Palette.green),
+                  const SizedBox(width: 8),
+                  // 화면 읽기의 제목 이동에 잡히게 제목으로 표시한다.
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      '달라진 소식',
+                      style: type(16, weight: FontWeight.w600),
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 4),
+              Text(
+                publications is int
+                    ? '최근 공개본 $publications개를 차례로 비교한 변경이에요. 신청 전 원문을 확인해주세요.'
+                    : '최근 공개본끼리 비교한 변경이에요. 신청 전 원문을 확인해주세요.',
+                style: type(11, color: Palette.sub),
+              ),
+              if (app.changesLoading)
+                note('변경 내용을 확인하는 중이에요.')
+              else if (error != null) ...[
+                note(
+                  error.code == 'SNAPSHOT_RETIRED'
+                      ? '새 공개본이 나와 지금 목록과 변경 내용을 맞춰 볼 수 없어요.'
+                      : '변경 내용을 불러오지 못했어요. 공지 목록은 그대로 볼 수 있어요.',
+                ),
+                const SizedBox(height: 10),
+                error.code == 'SNAPSHOT_RETIRED'
+                    ? UiButton(
+                        '새 공개본으로 다시 보기',
+                        onTap: () => unawaited(app.reload()),
+                      )
+                    : UiButton(
+                        '다시 시도',
+                        onTap: () =>
+                            unawaited(keepFocus(area, app.loadChanges())),
+                      ),
+              ] else ...[
+                // 한도에 찼어도 보일 변경이 화면 수만큼 있으면 잘린 것은 그보다 오래돼 어차피 보이지 않는다.
+                if (app.changesLimited && changes.length < shown)
+                  note(
+                    '조회 범위 제한 · 최근 변경 100건까지만 확인했어요. 그보다 앞선 변경은 빠졌을 수 있어요.',
+                    color: Palette.red,
+                  )
+                else if (changes.isEmpty) ...[
+                  note('최근 공개본에서 확인된 변경이 없어요.', color: Palette.ink),
+                  note('처음 공개된 소식은 변경으로 세지 않아요.'),
+                ],
+              ],
+              if (!app.changesLoading && error == null)
+                for (final c in changes.take(shown)) _item(env, c),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            '최근 공개본끼리 비교한 변경이에요. 신청 전 원문을 확인해주세요.',
-            style: type(11, color: Palette.sub),
-          ),
-          for (final c in changes.take(mobile(context) ? 3 : 6))
-            Pressable(
-              returnTag: 'citizen-change:${c['event_id']}',
-              onTap:
-                  c['in_current_snapshot'] == true && c['kind'] != 'withdrawn'
-                  ? () => env.go('/detail', {
-                      'id': c['event_id'] as String,
-                      if (env.state.repository.snapshot != null)
-                        'snapshot_id': env.state.repository.snapshot!,
-                    })
-                  : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _changeKinds[c['kind']] ?? '공개 상태 변경',
-                      style: type(10, color: Palette.green),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      c['title']?.toString() ?? '제목 확인 필요',
-                      style: type(12, weight: FontWeight.w600),
-                    ),
-                    if (c['kind'] == 'changed' &&
-                        (c['fields'] as List? ?? []).isNotEmpty) ...[
-                      Builder(
-                        builder: (context) {
-                          final f = Map<String, dynamic>.from(
-                            (c['fields'] as List).first as Map,
-                          );
-                          final field = f['field'] as String;
-                          final label =
-                              citizenFactLabels[field] ??
-                              (field == 'title'
-                                  ? '제목'
-                                  : field == 'categories'
-                                  ? '분야'
-                                  : field);
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 4),
-                              _ChangeValues(
-                                '$label: ${_text(field, f['before'])}',
-                                '$label: ${_text(field, f['after'])}',
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+        ),
+      ),
+    );
+  }
+
+  Widget _item(AppContext env, Map<String, dynamic> c) {
+    final fields = (c['fields'] as List? ?? [])
+        .whereType<Map>()
+        .where((f) => f['field'] is String)
+        .toList();
+    final field = fields.isEmpty ? null : fields.first['field'] as String;
+    final label = field == null
+        ? null
+        : citizenFactLabels[field] ??
+              (field == 'title'
+                  ? '제목'
+                  : field == 'categories'
+                  ? '분야'
+                  : field);
+    return Pressable(
+      returnTag: 'citizen-change:${c['event_id']}',
+      // visibleChanges가 지금 목록에 있는 공지만 남기므로 같은 공개본으로 상세를 연다.
+      onTap: () => env.go('/detail', {
+        'id': c['event_id'] as String,
+        if (env.state.repository.snapshot != null)
+          'snapshot_id': env.state.repository.snapshot!,
+      }),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _changeKinds[c['kind']] ?? '공개 상태 변경',
+              style: type(10, color: Palette.green),
             ),
-        ],
+            const SizedBox(height: 4),
+            Text(
+              c['title']?.toString() ?? '제목 확인 필요',
+              style: type(12, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            if (c['kind'] == 'changed' && field != null)
+              _ChangeValues(
+                '$label: ${_text(field, fields.first['before'])}',
+                '$label: ${_text(field, fields.first['after'])}',
+              )
+            else
+              Text(
+                c['kind'] == 'restored'
+                    ? '최근 공개본에서 빠졌다가 다시 공개됐어요.'
+                    // 바뀐 값을 받지 못하면 전후를 지어내지 않는다.
+                    : '공개본이 바뀌었어요. 상세에서 지금 내용을 확인해주세요.',
+                style: type(12, color: Palette.sub),
+              ),
+          ],
+        ),
       ),
     );
   }

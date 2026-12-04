@@ -996,14 +996,15 @@ void main() {
 
   testWidgets('로딩 스켈레톤의 일정표 자리는 실제 일정표와 같은 위치·크기다', (tester) async {
     for (final width in [390.0, 800.0, 1280.0]) {
-      Completer<void>? gate;
+      Completer<void>? gate, hold;
       final ok = homeBrowser();
       final browser = FakeBrowser()
         ..responder = (url, method, body) async {
           if (gate != null && url.endsWith('/citizen/notices'))
             await gate.future;
-          // 스켈레톤은 '달라진 소식'이 없는 홈을 따른다.
+          // 스켈레톤은 변경을 확인하는 중인 '달라진 소식'을 따른다(목록을 받은 직후의 모습).
           if (url.contains('/citizen/notices/changes')) {
+            if (hold != null) await hold.future;
             final json = fixture('citizen-changes-response.json');
             (json['data'] as Map)['changes'] = [];
             return HttpResult(200, jsonEncode(json));
@@ -1012,7 +1013,18 @@ void main() {
         };
       final state = await home(tester, width, browser: browser);
       final real = tester.getRect(calendar);
+      // 목록을 받은 직후처럼 변경 응답을 기다리는 동안의 자리를 잰다.
+      hold = Completer<void>();
+      unawaited(state.loadChanges());
+      await tester.pump();
+      expect(find.text('변경 내용을 확인하는 중이에요.'), findsOneWidget);
+      final changes = tester.getRect(
+        find.byKey(const ValueKey('home-changes')),
+      );
       final card = top(tester, find.byType(NoticeCard));
+      hold.complete();
+      hold = null;
+      await tester.pumpAndSettle();
       gate = Completer<void>();
       unawaited(state.reload());
       await tester.pump();
@@ -1022,7 +1034,17 @@ void main() {
       expect(skeleton.top, moreOrLessEquals(real.top, epsilon: 1));
       expect(skeleton.width, moreOrLessEquals(real.width, epsilon: 1));
       expect(skeleton.height, moreOrLessEquals(real.height, epsilon: 1));
-      // 일정표 아래 첫 카드도 거의 같은 높이에서 시작한다(공지 제목이 한 줄이냐 두 줄이냐만큼만 다르다).
+      // '달라진 소식' 자리도 같은 높이이고, 그 아래 첫 카드도 거의 같은 높이에서 시작한다
+      // (공지 제목이 한 줄이냐 두 줄이냐만큼만 다르다).
+      final placeholder = tester.getRect(
+        find.byKey(const ValueKey('skeleton-changes')),
+      );
+      expect(
+        placeholder.height,
+        moreOrLessEquals(changes.height, epsilon: 1),
+        reason: '$width',
+      );
+      expect(placeholder.top, moreOrLessEquals(changes.top, epsilon: 24));
       expect(
         top(tester, find.byType(NoticeCardSkeleton)),
         moreOrLessEquals(card, epsilon: 24),

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/browser.dart';
+import '../data/changes.dart';
 import '../data/models.dart';
 import '../data/repositories.dart';
 
@@ -19,8 +20,13 @@ class AppState extends ChangeNotifier {
   Preferences settings = const Preferences(), onboarding = const Preferences();
   String? onboardingProvinceSelection, onboardingCitySelection;
   Map<String, Map<String, dynamic>> saved = {};
-  // 시민 API의 최근 변경(홈 '달라진 소식'). 받지 못하면 빈 목록이라 패널을 숨긴다.
+  // 시민 API의 최근 변경(홈 '달라진 소식'). 지금 목록에 있는 공지의 바뀜·다시 공개만 담는다(visibleChanges).
   List<Map<String, dynamic>> changes = const [];
+  // 변경 피드 조회 상태. window는 비교한 공개본 범위, limited는 받은 응답이 한도(100건)에 차서
+  // 그 앞의 변경이 잘렸을 수 있다는 뜻이다(kinds로 걸러 받아도 지난 소식을 빼면 모자랄 수 있다).
+  Map<String, dynamic>? changesWindow;
+  bool changesLimited = false, changesLoading = false;
+  ApiFailure? changesError;
   List<Notice> items = [];
   bool storageFailed = false, loading = true, locationBusy = false;
   // 마지막 관심정보 변경(저장·해제·갱신·전체 삭제)을 브라우저에 반영하지 못했는지. 알림 문구를 가른다.
@@ -252,6 +258,8 @@ class AppState extends ChangeNotifier {
     if (!isPrototype) items = [];
     // 공개본이 바뀔 수 있으니 이전 공개본의 변경 항목은 새 응답이 올 때까지 보이지 않는다.
     changes = const [];
+    changesWindow = changesError = null;
+    changesLimited = changesLoading = false;
     _details.clear();
     notifyListeners();
     try {
@@ -279,34 +287,46 @@ class AppState extends ChangeNotifier {
       loading = false;
       notifyListeners();
     }
+    if (generation == _generation && error == null) await loadChanges();
+  }
+
+  /// 홈 '달라진 소식'을 목록과 같은 공개본으로 받는다. 실패하면 [changesError]로 알리고 이것만 다시 부를 수 있다.
+  Future<void> loadChanges() async {
     final repo = repository;
-    if (generation == _generation &&
-        error == null &&
-        repo is CitizenNoticeRepository) {
+    if (repo is! CitizenNoticeRepository) return;
+    final generation = _generation;
+    changesLoading = true;
+    changesError = null;
+    notifyListeners();
+    try {
+      // 공개 목록에서 빠진 공지(withdrawn)는 열 수 없고 시민이 할 일이 없어 홈에 띄우지 않는다.
+      // 서버가 종류를 먼저 거른 뒤 개수를 자른다(kinds). kinds를 모르는 서버(422)면 100건을 받아 거른다.
+      Map<String, dynamic> data;
       try {
-        // 홈 '달라진 소식'은 내용이 바뀌었거나 다시 공개된 공지만 보인다. 공개 목록에서 빠진 공지는
-        // 열 수 없고(잘못 넣어 지운 자료 등) 시민이 할 일이 없어 홈에 띄우지 않는다(API에는 그대로 있다).
-        // 서버가 종류를 먼저 거른 뒤 개수를 자른다(kinds). kinds를 모르는 서버(422)면 100건을 받아 거른다.
-        // 지금 공개본에 없는 공지(나중에 빠진 공지)는 종류와 상관없이 띄우지 않는다(철회 내용 비노출).
-        bool shown(Map<String, dynamic> c) =>
-            c['kind'] != 'withdrawn' && c['in_current_snapshot'] == true;
-        List<Map<String, dynamic>> found;
-        try {
-          found = await repo.changes(limit: 100, kinds: 'changed,restored');
-        } on ApiFailure catch (e) {
-          // kinds를 모르는 예전 서버는 조회 조건(query) 오류 422를 낸다. 그때만 종류 없이 받아 거른다.
-          if (e.status != 422 || !e.fieldErrors.containsKey('query')) rethrow;
-          found = await repo.changes(limit: 100);
-        }
-        if (generation == _generation) {
-          // 지난 소식을 뺀 뒤 화면이 앞에서부터 자른다(currentChanges). 여기서 먼저 자르지 않는다.
-          changes = found.where(shown).toList();
-          notifyListeners();
-        }
-      } on ApiFailure {
-        changes = const [];
+        data = await repo.changes(limit: 100, kinds: 'changed,restored');
+      } on ApiFailure catch (e) {
+        // kinds를 모르는 예전 서버는 조회 조건(query) 오류 422를 낸다. 그때만 종류 없이 받아 거른다.
+        if (e.status != 422 || !e.fieldErrors.containsKey('query')) rethrow;
+        data = await repo.changes(limit: 100);
       }
+      if (generation != _generation) return;
+      // 지난 소식을 뺀 뒤 화면이 앞에서부터 자른다(currentChanges). 여기서 먼저 자르지 않는다.
+      changes = visibleChanges(data['changes'], {for (final n in items) n.id});
+      changesWindow = data['window'] is Map
+          ? Map<String, dynamic>.from(data['window'] as Map)
+          : null;
+      // 100건이 꽉 찼으면 그보다 앞선 변경이 잘렸을 수 있다. 철회(대체 응답)·지난 소식이 한도를 채운 경우다.
+      changesLimited = (data['changes'] as List).length >= 100;
+    } catch (e) {
+      if (generation != _generation) return;
+      changes = const [];
+      changesWindow = null;
+      changesError = e is ApiFailure
+          ? e
+          : const ApiFailure('PROTOCOL_ERROR', '변경 내용 형식을 확인할 수 없어요.');
     }
+    changesLoading = false;
+    notifyListeners();
   }
 
   /// 지도용 시민 공지. 아직 없거나 불러오는 중이면 다시 불러온 뒤 돌려준다.
@@ -394,6 +414,8 @@ class AppState extends ChangeNotifier {
       saved[notice.id] = {
         'snapshot_id': notice.snapshotId,
         'revision_id': notice.revisionId,
+        // 공개 목록에서 사라졌을 때 어떤 소식인지 알아보도록 제목만 함께 둔다(본문은 저장하지 않는다).
+        'title': notice.title,
       };
     } else {
       saved.remove(notice.id);
@@ -446,8 +468,16 @@ class AppState extends ChangeNotifier {
     saved[notice.id] = {
       'snapshot_id': notice.snapshotId,
       'revision_id': notice.revisionId,
+      'title': notice.title,
     };
     savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
+    notifyListeners();
+  }
+
+  /// 지금 목록에 없어 Notice로 열 수 없는 저장 공지를 ID로 해제한다.
+  void removeSaved(String id) {
+    saved.remove(id);
+    _write(savedKey, {'version': 2, 'items': saved});
     notifyListeners();
   }
 

@@ -64,7 +64,7 @@
     #loading .sk-icon { width:22px; height:22px; border-radius:50%; }
     #loading .sk-tabs { height:62px; border-bottom:1px solid var(--line); display:flex; justify-content:center; align-items:center; gap:34px; }
     #loading .sk-tab { width:64px; height:14px; }
-    /* 홈과 같은 순서·간격(lib/core/skeleton.dart의 FeedSkeleton과 같은 값): 큰 제목, 일정표 블록(머리줄·요일 띠 상자·공지 3줄·링크), 구역 제목·설명, 카드 격자. */
+    /* 홈과 같은 순서·간격(lib/core/skeleton.dart의 FeedSkeleton과 같은 값): 큰 제목, 일정표 블록(머리줄·요일 띠 상자·공지 3줄·링크), '달라진 소식' 상자, 구역 제목·설명, 카드 격자. */
     #loading .sk-banner { height:32px; display:flex; align-items:center; justify-content:center; background:#f4f5ef; }
     #loading .sk-banner .sk { width:220px; height:9px; }
     /* 세로 flex: 글줄 여백이 서로 겹치지(margin collapse) 않게 한다. */
@@ -81,6 +81,8 @@
     #loading .sk-more { width:170px; height:11px; margin:17.5px 0; }
     #loading .sk-note { width:330px; max-width:100%; height:10px; margin:3.8px 0; }
     #loading .sk-past { align-self:flex-end; width:120px; height:11px; margin:17.5px 0; }
+    /* '달라진 소식' 상자: 변경을 확인하는 중의 높이(좁은 화면은 설명이 두 줄). */
+    #loading .sk-changes { align-self:stretch; height:116.4px; border-radius:12px; margin-top:32px; }
     #loading .sk-section { width:240px; height:20px; margin:38.8px 0 6.8px; }
     #loading .sk-section-sub { width:250px; height:11px; margin:8.1px 0 4.1px; }
     /* 홈 격자와 같은 열 수·간격(넓은 화면 4열·20px, 좁은 화면 2열·15px, 370px 이하 12px). */
@@ -138,6 +140,7 @@
       #loading .sk-strip { height:182.2px; }
       #loading .sk-row { height:89.6px; }
       #loading .sk-note { width:min(290px,85%); margin:12.6px 0; }
+      #loading .sk-changes { height:134px; }
       #loading .sk-section { width:min(190px,60%); height:17px; margin:37.9px 0 5.9px; }
       #loading .sk-section-sub { width:min(200px,65%); }
       #loading .sk-line.big { height:14px; }
@@ -168,6 +171,7 @@
           <div class="sk-rows"><div class="sk sk-day"></div><div class="sk sk-row"></div><div class="sk sk-row"></div><div class="sk sk-row"></div><div class="sk sk-more"></div><div class="sk sk-note"></div></div>
         </div>
         <div class="sk sk-past"></div>
+        <div class="sk sk-changes"></div>
         <div class="sk sk-section"></div>
         <div class="sk sk-section-sub"></div>
         <div class="sk-grid">
