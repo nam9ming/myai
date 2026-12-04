@@ -9,6 +9,7 @@ import 'package:yeogi_it/core/skeleton.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/features/dialogs.dart';
 import 'package:yeogi_it/features/home/page.dart';
+import 'package:yeogi_it/features/notices/list_page.dart';
 
 import 'past_toggle_test.dart' show fact;
 import 'screens_test.dart' show mount, tapText;
@@ -194,6 +195,29 @@ void main() {
       expect(find.text('합성 시민 공지 😀'), findsOneWidget);
     });
 
+    testWidgets('안내의 안성시 전체에서 보기는 다른 조건을 지킨 채 동네만 넓힌다', (tester) async {
+      await mount(
+        tester,
+        '/list?district=공도읍&cat=education&past=1',
+        390,
+        browser: placesDown(),
+        mode: 'api',
+      );
+      expect(find.text(notice), findsOneWidget);
+      await tapText(tester, '안성시 전체에서 보기');
+      expect(
+        tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.params,
+        {'cat': 'education', 'district': citywide, 'past': '1'},
+      );
+      expect(find.text(notice), findsNothing);
+      expect(find.text('합성 시민 공지 😀'), findsOneWidget);
+      // 안성시 전체에서는 지역이 왜 비어 보이는지와 다시 받기를 함께 둔다.
+      expect(find.textContaining('지역이 ‘지역 확인 필요’로 보여요'), findsOneWidget);
+      await tapText(tester, '동네 정보 다시 받기');
+      expect(find.text('동네 정보를 아직 받지 못했어요. 잠시 뒤 다시 시도해주세요.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
     testWidgets('시 전체 목록에는 이 안내를 띄우지 않는다', (tester) async {
       await mount(tester, '/list', 390, browser: placesDown(), mode: 'api');
       expect(find.textContaining('동네 정보를 받지 못해'), findsNothing);
@@ -222,10 +246,20 @@ void main() {
       expect(find.text(notice), findsOneWidget);
       expect(find.text('현재 이 지역의 공개 공지가 없어요.'), findsNothing);
       expect(find.textContaining('우리 동네 공개 공지'), findsNothing);
+      // 고를 공지가 없는 구역은 제목만 남기지 않는다. 동네와 무관한 '달라진 소식'은 남는다.
+      expect(find.text('공개된 소식'), findsNothing);
+      expect(find.text('달라진 소식'), findsOneWidget);
       await tapText(tester, '동네 정보 다시 받기');
       expect(find.text('동네 정보를 아직 받지 못했어요. 잠시 뒤 다시 시도해주세요.'), findsOneWidget);
       expect(find.text(notice), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
+      // 문구대로 안성시 전체 소식으로 바로 갈 수 있다.
+      await tapText(tester, '안성시 전체에서 보기');
+      expect(
+        tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.params,
+        {'district': citywide},
+      );
+      expect(find.text('합성 시민 공지 😀'), findsOneWidget);
     });
 
     testWidgets('320px·200% 글자에서도 동네 안내가 넘치지 않는다', (tester) async {

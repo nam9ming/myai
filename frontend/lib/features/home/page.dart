@@ -42,15 +42,18 @@ class FeedGate extends StatelessWidget {
   final bool home;
   // 이 화면이 거르는 동네. 없으면 홈은 관심 동네, 목록은 안성시 전체다.
   final String? district;
+  // 장소 실패 안내의 '안성시 전체에서 보기'. 없으면 안성시 전체 목록을 연다(목록은 지금 조건을 지킨 채 넓힌다).
+  final VoidCallback? onCitywide;
   const FeedGate({
     super.key,
     required this.child,
     this.home = false,
     this.district,
+    this.onCitywide,
   });
   @override
   Widget build(BuildContext context) {
-    final app = AppContext.of(context).state;
+    final env = AppContext.of(context), app = env.state;
     if (app.settings.city != '안성시') return const UnsupportedRegion();
     // 로딩 중에는 실제 목록 모양의 자리 표시를 보인다(첫 화면 스켈레톤과 이어지게).
     if (app.loading)
@@ -73,16 +76,32 @@ class FeedGate extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _PlacesMissing(area),
+        _PlacesMissing(
+          area,
+          onCitywide ??
+              () =>
+                  env.go('/list', const NoticeQuery(district: citywide).params),
+        ),
         if (home) ...[const SizedBox(height: 20), child],
       ],
     );
   }
 }
 
+/// 동네 정보를 다시 받고, 여전히 받지 못했으면 알린다(홈·목록의 장소 실패 안내가 함께 쓴다).
+Future<void> retryPlaces(AppContext env) async {
+  try {
+    await env.state.retryPlaces();
+  } catch (_) {
+    // 실패하면 아래에서 아직 받지 못했다고 알린다.
+  }
+  if (env.state.placesMissing) env.toast('동네 정보를 아직 받지 못했어요. 잠시 뒤 다시 시도해주세요.');
+}
+
 class _PlacesMissing extends StatelessWidget {
   final String district;
-  const _PlacesMissing(this.district);
+  final VoidCallback onCitywide;
+  const _PlacesMissing(this.district, this.onCitywide);
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context);
@@ -109,11 +128,14 @@ class _PlacesMissing extends StatelessWidget {
             '동네 정보 다시 받기',
             quiet: true,
             icon: 'chevron',
-            onTap: () async {
-              await env.state.retryPlaces();
-              if (env.state.placesMissing)
-                env.toast('동네 정보를 아직 받지 못했어요. 잠시 뒤 다시 시도해주세요.');
-            },
+            onTap: () => unawaited(retryPlaces(env)),
+          ),
+          // 문구대로 안성시 전체 소식으로 바로 간다.
+          UiButton(
+            '안성시 전체에서 보기',
+            quiet: true,
+            icon: 'chevron',
+            onTap: onCitywide,
           ),
         ],
       ),
@@ -523,15 +545,18 @@ class _HomePageState extends State<HomePage> {
             _TrafficRows(traffic),
             const SizedBox(height: 40),
           ],
-          SectionHeading(
-            '공개된 소식',
-            description:
-                '공지 원문을 AI로 정리한 내용이에요. 그림은 분류를 나타내는 그림이며 공지 원본 이미지가 아니에요.',
-            action: '전체 보기',
-            onTap: () => list(area),
-          ),
-          // 홈은 일부만 보이고 나머지는 목록에서 본다(수백 건을 홈에서 한 번에 그리지 않게).
-          NoticeGrid(rest, clamp: true, focus: district),
+          // 위 구역에서 다 보였거나 장소를 못 받아 고를 공지가 없으면 제목만 남기지 않는다.
+          if (rest.isNotEmpty) ...[
+            SectionHeading(
+              '공개된 소식',
+              description:
+                  '공지 원문을 AI로 정리한 내용이에요. 그림은 분류를 나타내는 그림이며 공지 원본 이미지가 아니에요.',
+              action: '전체 보기',
+              onTap: () => list(area),
+            ),
+            // 홈은 일부만 보이고 나머지는 목록에서 본다(수백 건을 홈에서 한 번에 그리지 않게).
+            NoticeGrid(rest, clamp: true, focus: district),
+          ],
         ],
       ),
     );

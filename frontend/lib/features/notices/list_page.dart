@@ -333,6 +333,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
           else
             FeedGate(
               district: district,
+              onCitywide: () => _apply(f.copyWith(district: citywide)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -409,8 +410,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
                     UiButton(
                       '동네 정보 다시 받기',
                       quiet: true,
-                      onTap: () =>
-                          unawaited(app.retryPlaces().catchError((_) {})),
+                      onTap: () => unawaited(retryPlaces(env)),
                     ),
                     const SizedBox(height: 12),
                   ],
