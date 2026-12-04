@@ -15,6 +15,8 @@ Java21·Spring Boot3.5·MySQL8.4의 시민 공개본을 읽는 작성자 구현�
 
 정상 root는 `schema_version/snapshot_id/generated_at/data`다. 목록 data는 `created_at/data_kind/mode/timezone/notice_count/notices/sources`, 상세 data는 `created_at/data_kind/mode/timezone/notice/sources/history`를 가진다. mode는 current이며 지점·영업시간·반경을 요구하지 않는다.
 
+[첨부 근거 계약](citizen-attachment-evidence.md)의 선택 키 가운데 목록 응답은 `attachments`를 싣지 않는다(상세와 이력에만 실림).
+
 필드와 연결의 고정 합성 예제:
 
 - [목록](examples/citizen-list-response.json)·[상세](examples/citizen-detail-response.json). ID·시각은 설명용이며 현재 DB의 공개 상태를 선언하지 않는다.
@@ -84,6 +86,7 @@ V6는 `publication_audits(channel_key,head_version,audit_id)`의 일반 색인�
 - `GET /api/v1/citizen/notices/changes?limit=1~100&kinds=…`(limit 기본 20): 현행 head까지 같은 자료 종류의 시민 공개본을 최근 20개까지 인접 공개본끼리 비교한다. data는 `created_at/data_kind/mode/timezone/window/changes`이고 `window`는 `from_version/to_version/publications`다.
   - `changes[]`는 `kind/event_id/title/snapshot_id/published_at/head_version/in_current_snapshot/fields`이며 최신 head부터, 같은 버전은 `event_id` 순이다.
   - `changed`: 두 공개본의 revision이 다르고 title·categories·12사실의 값(FieldValue는 `value`) 중 바뀐 것이 있을 때. `fields[]`는 `field/before/after`이며 신청 기간 → 진행 일정 → 장소 → 비용 → 나머지 계약 순서다.
+  - `other_periods`(첨부 근거 계약의 선택 키)의 전후 값은 기간마다 한 줄인 문자열 배열 `["용도: 값, 값", …]` 또는 `null`이다. 변경 여부는 용도와 원래 값 목록으로 판정한다(표시 문자열이 같아도 값 목록이 다르면 변경).
   - `withdrawn`: 직전 공개본에 있던 공지가 빠짐. 제목만 주고 이전 내용(`fields`)은 비운다. `restored`: 조회 범위 안에서 있었다가 빠진 뒤 다시 들어옴. 처음 공개(`first_observed`)는 넣지 않는다.
   - `in_current_snapshot=false`면 현행 공개본에 없으므로 상세를 열 수 없고, 그 공지는 `changed`여도 `fields`가 빈 배열(제목만)이다.
   - `kinds`(선택): `changed,withdrawn,restored` 중 쉼표로 나눈 부분집합이다. 종류를 먼저 거른 뒤 `limit`을 적용하므로 철회가 많아도 고른 종류가 밀려나지 않는다. 생략하면 모든 종류다. 빈 값·중복·모르는 종류·두 번 지정은 422다.
