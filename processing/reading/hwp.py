@@ -1,0 +1,307 @@
+"""OLE(CFB) 최소 리더와 HWP 5.x 본문 판독.
+
+외부 라이브러리 없이 MS-CFB 디렉터리·스트림만 읽는다(속성·쓰기는 다루지 않음).
+보호 비트·스크립트 판정은 ACAREER DocumentWorker의 한컴 FileHeader 규칙을 옮겼다.
+"""
+import re
+import struct
+import zlib
+
+from . import base
+from .base import Stop
+
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_END, _FREE = 0xFFFFFFFE, 0xFFFFFFFF
+
+
+class Compound:
+    def __init__(self, data):
+        if len(data) < 512 or not data.startswith(OLE_MAGIC):
+            raise Stop("ole_malformed")
+        shift, mini_shift = struct.unpack_from("<HH", data, 0x1E)
+        if shift not in (9, 12) or mini_shift != 6:
+            raise Stop("ole_malformed")
+        self.data = data
+        self.size = 1 << shift
+        self.count = max(0, -(-len(data) // self.size) - 1)
+        n_fat, first_dir, _, self.cutoff, first_mini, _, difat, n_difat = struct.unpack_from("<8I", data, 0x2C)
+        locations = list(struct.unpack_from("<109I", data, 0x4C))
+        for _ in range(min(n_difat, self.count)):
+            if difat >= self.count:
+                break
+            entries = struct.unpack(f"<{self.size // 4}I", self._sector(difat))
+            locations += entries[:-1]
+            difat = entries[-1]
+        locations = [s for s in locations if s < self.count][:n_fat]
+        fat = b"".join(self._sector(s) for s in locations)
+        self.fat = struct.unpack(f"<{len(fat) // 4}I", fat)
+        directory = b"".join(self._sector(s) for s in self._chain(first_dir, self.fat))
+        entries = [self._entry(directory[i:i + 128]) for i in range(0, len(directory) - 127, 128)]
+        if not entries or entries[0][1] != 5:
+            raise Stop("ole_malformed")
+        root = entries[0]
+        self.mini = self._regular(root[5], root[6]) if root[6] else b""
+        minifat = b"".join(self._sector(s) for s in self._chain(first_mini, self.fat)) if first_mini != _END else b""
+        self.minifat = struct.unpack(f"<{len(minifat) // 4}I", minifat)
+        self.streams = {}
+        seen = set()
+        stack = [(root[4], "", 0)]
+        while stack:
+            index, prefix, depth = stack.pop()
+            if index == _FREE:
+                continue
+            if index in seen or index >= len(entries) or depth > 32:
+                raise Stop("ole_malformed")
+            seen.add(index)
+            name, kind, left, right, child, start, size = entries[index]
+            stack += [(left, prefix, depth), (right, prefix, depth)]
+            if kind == 1:
+                stack.append((child, prefix + name + "/", depth + 1))
+            elif kind == 2:
+                self.streams[prefix + name] = (start, size)
+
+    def _sector(self, number):
+        offset = (number + 1) * self.size
+        return self.data[offset:offset + self.size].ljust(self.size, b"\0")
+
+    def _entry(self, raw):
+        length, kind = struct.unpack_from("<HB", raw, 64)
+        name = raw[:max(0, min(length, 64) - 2)].decode("utf-16-le", "replace")
+        left, right, child = struct.unpack_from("<3I", raw, 68)
+        start, size = struct.unpack_from("<IQ", raw, 116)
+        return name, kind, left, right, child, start, size & 0xFFFFFFFF if self.size == 512 else size
+
+    def _chain(self, start, table):
+        chain, seen = [], set()
+        while start != _END:
+            if start >= len(table) or start in seen:
+                raise Stop("ole_malformed")
+            seen.add(start)
+            chain.append(start)
+            start = table[start]
+        return chain
+
+    def _regular(self, start, size):
+        data = b"".join(self._sector(s) for s in self._chain(start, self.fat))
+        if size > len(data):
+            raise Stop("ole_malformed")
+        return data[:size]
+
+    def read(self, path, budget):
+        start, size = self.streams[path]
+        if size > base.ENTRY_LIMIT:
+            raise Stop("entry_size_limit")
+        budget.take(size)
+        if size >= self.cutoff:
+            return self._regular(start, size)
+        data = b"".join(self.mini[s * 64:s * 64 + 64] for s in self._chain(start, self.minifat))
+        if size > len(data):
+            raise Stop("ole_malformed")
+        return data[:size]
+
+
+def ole_format(cfb):
+    names = set(cfb.streams)
+    if "FileHeader" in names:
+        return "hwp"
+    if "EncryptedPackage" in names:
+        return "ooxml_encrypted"
+    for stream, kind in (("WordDocument", "doc"), ("Workbook", "xls"), ("Book", "xls"), ("PowerPoint Document", "ppt")):
+        if stream in names:
+            return kind
+    return "ole"
+
+
+# --- HWP 5.x ----------------------------------------------------------------
+
+PARA_SHAPE, PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER = 25, 66, 67, 71, 72
+_PROTECTED = 0x516  # FileHeader 비트 1·2·4·8·10: 암호·배포용·DRM·공인인증서 보호
+_EXTENDED = {1, 2, 3, 11, 12, 14, 15, 16, 17, 18, 21, 22, 23}
+_INLINE = {4, 5, 6, 7, 8, 9, 19, 20}
+_CONTAINERS = {b"gso ": "shape", b"head": "header", b"foot": "footer", b"fn  ": "footnote", b"en  ": "endnote"}
+_TRIVIA = r"(?:[ \t\r\n]|//[^\r\n  ]*(?:\r\n?|\n|\Z)|/\*(?:[^*]|\*(?!/))*\*/)*"
+_EMPTY_EVENTS = re.compile(r"\A" + _TRIVIA + r"(?:function[ \t\r\n]+OnDocument_[A-Za-z0-9_]+[ \t\r\n]*\([ \t\r\n]*\)"
+                           + _TRIVIA + r"\{" + _TRIVIA + r"\}" + _TRIVIA + r")*\Z")
+_ALIASES = "varDocuments=XHwpDocuments;varDocument=Documents.Active_XHwpDocument;"
+
+
+def read_hwp(cfb, doc, budget):
+    header = cfb.read("FileHeader", budget)
+    if len(header) < 40 or not header.startswith(b"HWP Document File"):
+        raise Stop("hwp_malformed")
+    if header[35] != 5:
+        raise Stop("hwp_version", "unsupported")
+    flags = int.from_bytes(header[36:40], "little")
+    if flags & _PROTECTED:
+        raise Stop("hwp_protected", "encrypted")
+    compressed = bool(flags & 1)
+    if any(part.lower() in ("macros", "vba", "_vba_project_cur") for path in cfb.streams for part in path.split("/")):
+        doc.flags.add("macro")
+    if flags & 0x8 or _script_active(cfb, compressed, budget):
+        doc.flags.add("active_script")
+    auto = set()
+    if "DocInfo" in cfb.streams:
+        shapes = [body for tag, _, body in _records(_inflate(cfb.read("DocInfo", budget), compressed, budget))
+                  if tag == PARA_SHAPE]
+        auto = {index for index, body in enumerate(shapes) if len(body) >= 4
+                and (int.from_bytes(body[:4], "little") >> 23) & 3 in (1, 2)}
+    sections = sorted((int(m[1]), m[0]) for p in cfb.streams if (m := re.fullmatch(r"BodyText/Section(\d{1,4})", p)))
+    if not sections:
+        raise Stop("hwp_no_section")
+    for number, (_, path) in enumerate(sections, 1):
+        doc.check_time()
+        doc.stats["sections"] += 1
+        ordinal = 0
+        for node in _tree(_records(_inflate(cfb.read(path, budget), compressed, budget))):
+            if node[0] != PARA_HEADER:
+                continue
+            ordinal += 1
+            location = {"section": number, "paragraph": ordinal}
+            shape = struct.unpack_from("<H", node[2], 8)[0] if len(node[2]) >= 10 else None
+            doc.add("paragraph", _text(node), location, auto=shape in auto)
+            _controls(node, location, doc)
+
+
+def _inflate(raw, compressed, budget):
+    if not compressed:
+        return raw
+    inflater = zlib.decompressobj(-15)
+    out = bytearray()
+    try:
+        while raw:
+            chunk = inflater.decompress(raw, 1 << 20)
+            budget.take(len(chunk))
+            out += chunk
+            raw = inflater.unconsumed_tail
+            if not chunk:
+                break
+        tail = inflater.flush()
+    except zlib.error:
+        raise Stop("hwp_malformed") from None
+    budget.take(len(tail))
+    return bytes(out + tail)
+
+
+def _records(data):
+    records, i = [], 0
+    while i + 4 <= len(data):
+        head = int.from_bytes(data[i:i + 4], "little")
+        i += 4
+        tag, level, size = head & 0x3FF, (head >> 10) & 0x3FF, head >> 20
+        if size == 0xFFF:
+            if i + 4 > len(data):
+                raise Stop("hwp_malformed")
+            size = int.from_bytes(data[i:i + 4], "little")
+            i += 4
+        if i + size > len(data) or level > 128:
+            raise Stop("hwp_malformed")
+        records.append((tag, level, data[i:i + size]))
+        i += size
+    return records
+
+
+def _tree(records):
+    """레벨 값으로 레코드 나무를 만든다. 노드는 [tag, level, body, children]."""
+    root = [None, -1, b"", []]
+    stack = [root]
+    for tag, level, body in records:
+        node = [tag, level, body, []]
+        while stack[-1][1] >= level:
+            stack.pop()
+        stack[-1][3].append(node)
+        stack.append(node)
+    return root[3]
+
+
+def _text(paragraph):
+    body = next((child[2] for child in paragraph[3] if child[0] == PARA_TEXT), b"")
+    out, i = bytearray(), 0
+    while i + 1 < len(body):
+        code = body[i] | body[i + 1] << 8
+        if code < 32:
+            if code in _EXTENDED or code in _INLINE:  # 8글자 크기 컨트롤(표·탭 등)
+                if code == 9:
+                    out += "\t".encode("utf-16-le")
+                i += 16
+                continue
+            out += {10: "\n", 24: "-", 30: " ", 31: " "}.get(code, "").encode("utf-16-le")
+        else:
+            out += body[i:i + 2]
+        i += 2
+    return out.decode("utf-16-le", "replace")
+
+
+def _controls(paragraph, anchor, doc):
+    for child in paragraph[3]:
+        if child[0] != CTRL_HEADER or len(child[2]) < 4:
+            continue
+        control = bytes(reversed(child[2][:4]))
+        if control == b"tbl ":
+            _table(child, anchor, doc)
+        elif control != b"tcmt":  # 숨은 설명은 화면에 보이지 않는다
+            _lists(child, anchor, _CONTAINERS.get(control, control.decode("latin-1").strip()), doc)
+
+
+def _lists(node, anchor, container, doc):
+    count = 0
+    for child in node[3]:
+        if child[0] == PARA_HEADER:
+            count += 1
+            location = {**anchor, "container": container, "container_paragraph": count}
+            doc.add("paragraph", _text(child), location, track=False)
+            _controls(child, location, doc)
+        elif child[0] != LIST_HEADER:
+            _lists(child, anchor, container, doc)  # 그리기 개체는 한 단계 아래에 글상자를 둔다
+
+
+def _table(control, anchor, doc):
+    doc.tables += 1
+    number = doc.tables
+    cells = []
+    for child in control[3]:
+        if child[0] == LIST_HEADER:
+            col, row, col_span, row_span = struct.unpack_from("<4H", child[2], 8) if len(child[2]) >= 16 else (None,) * 4
+            cells.append(({**anchor, "table": number, "row": None if row is None else row + 1,
+                           "col": None if col is None else col + 1, "row_span": row_span, "col_span": col_span}, []))
+        elif child[0] == PARA_HEADER and cells:
+            cells[-1][1].append(child)
+    for location, paragraphs in cells:
+        text = "\n".join(line for line in (_text(p).strip() for p in paragraphs) if line)
+        doc.stats["table_cells"] += 1
+        if not text:
+            doc.stats["empty_table_cells"] += 1
+        doc.add("table_cell", text, location, track=False)
+        for paragraph in paragraphs:
+            _controls(paragraph, location, doc)
+
+
+def _script_active(cfb, compressed, budget):
+    """Scripts 저장소가 한글 기본 빈 서식(별칭·빈 OnDocument_ 함수)만 담는지 본다."""
+    for path in cfb.streams:
+        if not path.startswith("Scripts/"):
+            continue
+        leaf = path[len("Scripts/"):]
+        if leaf not in ("JScriptVersion", "DefaultJScript"):
+            return True
+        data = _inflate(cfb.read(path, budget), compressed, budget)
+        if leaf == "JScriptVersion":
+            if len(data) != 8:
+                return True
+            continue
+        fields, i = [], 0
+        for _ in range(4):
+            length = int.from_bytes(data[i:i + 4], "little", signed=True) if i + 4 <= len(data) else -1
+            i += 4
+            if length < 0 or i + 2 * length > len(data):
+                return True
+            try:
+                fields.append(data[i:i + 2 * length].decode("utf-16-le"))
+            except UnicodeDecodeError:
+                return True
+            i += 2 * length
+        aliases, source, pre, post = fields
+        aliases = re.sub(r"[ \t\r\n]", "", aliases)
+        if (data[i:] != b"\xff\xff\xff\xff" or aliases not in ("", _ALIASES) or not _EMPTY_EVENTS.match(source)
+                or not re.fullmatch(_TRIVIA, pre) or not re.fullmatch(_TRIVIA, post)):
+            return True
+    return False

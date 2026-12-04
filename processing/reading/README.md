@@ -1,0 +1,130 @@
+# 공지 첨부 판독기 (`processing.reading`)
+
+공지 본문에 기간·장소·대상·비용·제출 방법이 없거나 "붙임 참조"일 때, 첨부 파일에서 **문단·표 칸을 위치와 함께** 꺼내는 앞 단계다. 값을 고르는 일(근거 연결·추출)은 이 결과를 받는 다음 단계가 맡는다. 첨부는 신뢰할 수 없는 파일로 다루며 원본 바이트는 읽기만 한다.
+
+## 실행
+
+저장소 루트에서 실행한다. Python 3.13 표준 라이브러리만 쓰며 설치할 패키지는 없다.
+
+```sh
+# 첨부 하나를 격리 하위 프로세스에서 판독해 JSON 출력 (종료 0: ok, 2: 그 밖의 상태, 1: 입력 오류)
+TESSDATA_PREFIX=data/private/tessdata python3.13 -m processing.reading "data/private/…/붙임 1.pdf" > result.json
+# 원래 첨부 이름을 따로 줄 때(확장자 대조용), 시간 상한을 바꿀 때
+python3.13 -m processing.reading saved.bin --name "공고문.hwpx" --seconds 120
+
+# 시험 (CI와 같은 명령). 대조 원본 시험은 파일이 없으면 건너뛴다.
+python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.py' -v
+MYAI_ATTACHMENT_REFERENCE_DIR=/절대경로/data/private/attachments-reference-20261204 \
+TESSDATA_PREFIX=/절대경로/data/private/tessdata \
+python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.py' -v
+```
+
+코드에서는 `read_isolated(path, name=None, seconds=300)`(하위 프로세스)과 `read_attachment(path, name=None, seconds=300)`(현재 프로세스, 시험용)을 쓴다. 운영 경로는 `read_isolated`를 쓴다.
+
+## 출력
+
+```json
+{
+ "reader_version": "attachment-reader-v1",
+ "file": {"name": "주민공고문(남풍저수지).hwpx", "bytes": 1313007, "sha256": "2578…6aaa"},
+ "format": "hwpx", "status": "ok", "reason": null, "flags": [],
+ "stats": {"sections": 1, "paragraph": 15, "table_cells": 11, "empty_table_cells": 2, "table_cell": 9},
+ "form": {"likely_blank": false, "title": null, "empty_cell_ratio": 0.18, "blank_markers": 0},
+ "blocks": [
+  {"kind": "paragraph", "text": "4. 열람 및 의견서 제출 기간: 2026. 11. 28. ~ 2026. 12. 12. (14일간)",
+   "location": {"section": 1, "paragraph": 18}, "numbering": "4.", "outline": ["4."]}
+ ]
+}
+```
+
+- `status`: `ok` 완전 판독, `partial` 일부만 읽음(블록 유지, 사유는 `reason`), `unsupported` 형식·환경 미지원, `encrypted` 암호·보호 문서, `failed` 손상·상한 초과로 블록 없음, `timeout` 시간 상한까지 블록 없음.
+- `reason`(영문 코드): `text_limit`·`expansion_limit`·`entry_size_limit`·`page_limit`·`timeout`·`xml_declaration`·`xml_depth`·`zip_malformed`·`ole_malformed`·`hwp_protected`·`hwpx_password`·`pdf_password`·`office_password`·`hwp_version`·`ocr_model_missing`·`ocr_failed`·`<형식>_unsupported`·`error:<예외 이름>` 등.
+- `flags`(판독은 계속하고 표시만): `active_script`(한글 기본 빈 스크립트가 아닌 스크립트), `macro`, `embedded_executable`, `pdf_javascript`, `encrypted_permissions`(열람 암호 없는 PDF 권한 제한), `extension_mismatch`(첨부 이름 확장자와 실제 형식이 다름). 판독기는 어떤 스크립트도 실행하지 않는다.
+- 블록 `kind`: `paragraph`(HWPX·HWP·DOCX 문단), `table_cell`(표 칸 하나, 칸 안 문단은 줄바꿈으로 이음), `sheet_cell`(XLSX 셀), `line`(PDF 글자층 한 줄), `ocr_line`(OCR 한 줄, `confidence` 0~100 포함).
+- `location`은 모두 1부터 센다.
+
+| 형식 | 위치 키 |
+| --- | --- |
+| HWPX·HWP | `section`, `paragraph`(구역의 최상위 문단 순번, 빈 문단 포함). 표 칸은 거기에 `table`(문서 전체 표 순번)·`row`·`col`·`row_span`·`col_span`을 더한다. 머리말·꼬리말·각주·글상자는 `container`(`header`·`footer`·`footnote`·`endnote`·`shape`)·`container_paragraph`를 더한다. |
+| PDF | `page`, `line`(그 쪽의 빈 줄을 뺀 줄 순번) |
+| OCR(스캔 쪽·그림) | `page`, `line`. 그림 파일은 `page: 1` |
+| DOCX | 문단 `paragraph`(본문 문단 순번), 표 칸 `after_paragraph`·`table`·`row`·`col`·`col_span` |
+| XLSX | `sheet`(시트 이름), `cell`(예: `B3`). 숨은 시트는 `hidden: true` |
+
+- `numbering`: 문단 앞머리의 원문 번호 그대로(`4.`, `가.`, `1)`, `가)`, `(1)`, `(가)`, `①`, `Ⅰ.`). PDF 글자층에서는 머리글 상자의 `5   채용일정`처럼 점 없는 번호도 받는다. 날짜(`2026. 11. 28.`)는 번호가 아니다.
+- `outline`: 그 블록을 감싼 번호들(예: `["5", "가."]`). 같은 형식의 번호가 다시 나오면 그 아래 단계를 닫는다. 표 칸·머리말·글상자는 자기 번호로 바꾸지 않고 표가 놓인 문단의 `outline`을 따른다. 공고문의 "제4항"은 `outline[0] == "4."` 또는 `numbering == "4."`로 찾는다.
+- `auto_number: true`: 한글 문단 머리(번호·개요)나 Word 목록이 번호를 자동으로 매겨 본문 글자에 번호가 없다는 표시. 자동 번호 값은 다시 만들지 않는다.
+- `raw`: XLSX 날짜 서식 셀을 ISO 날짜로 바꿨을 때의 원래 일련번호.
+- 텍스트는 앞뒤 공백만 자른다. 칸 안 띄어쓰기(`응  시  원  서`)는 원문대로 두므로 근거 대조는 공백을 정규화해서 한다.
+
+### 빈 서식 표시 (`form`)
+
+참가신청서·응시원서 같은 빈 서식은 근거로 쓸 값이 거의 없지만 작성요령·동의 문구는 쓸 수 있어 판독은 그대로 하고 표시만 붙인다. `likely_blank`는 앞쪽 15블록의 첫 줄(공백 제거, 40자 이하)이 `신청서·원서·이력서·동의서·서약서·확인서·계획서·소개서·서식·양식`으로 끝나고, 빈 표 칸 비율이 0.2 이상이거나 기입 표시(`서명`·`(인)`·`년  월  일`·`2026.  .  .`·`귀하`)가 2개 이상일 때 참이다. 대조 원본에서 참가신청서(0.22, 7개)·응시원서 HWP(0.41, 70개)는 참, 공고문 3개는 거짓이었다. 서식 이름으로 끝나는 제목이 없는 서식은 놓친다.
+
+## 형식별 지원
+
+| 형식 | 지원 | 범위·한계 |
+| --- | --- | --- |
+| HWPX | 지원 | 구역 XML 문단·표 칸(중첩 표 포함)·머리말/꼬리말·각주·글상자. 숨은 설명 제외. 그림 속 글자는 OCR하지 않음 |
+| HWP 5.x | 지원 | 같은 범위. 압축 본문 해제. 암호·배포용·DRM·인증서 보호는 `encrypted` |
+| HWP 3.x | 미지원 | `unsupported` |
+| PDF(글자층) | 부분 | 쪽·줄 단위(`pdftotext -layout`). 표 칸 구조는 복원하지 않아 표 머리글이 이웃한 줄로 나뉜다 |
+| 스캔 PDF·PNG·JPEG | 부분 | 글자가 없는 쪽만 300dpi OCR(`kor+eng`, psm 6), 줄·신뢰도. 4천만 화소를 넘는 쪽은 해상도를 낮춤 |
+| DOCX | 지원 | 본문 문단·표 칸·내용 컨트롤. 머리말·각주·주석 제외, 스타일로 매긴 목록 번호는 표시 못 함 |
+| XLSX | 지원 | 셀 값(공유·인라인 문자열, 캐시된 수식 결과, 날짜 서식). 병합 범위·수식 재계산 안 함 |
+| DOC·XLS·PPT(이진), PPTX, 일반 ZIP | 미지원 | `unsupported`. 암호 걸린 DOCX·XLSX는 `encrypted` |
+
+## 안전 상한
+
+파일 50,000,000바이트, ZIP 항목 10,000개, 압축 해제 실제 읽기 총 200MiB(선언 크기는 믿지 않음), 항목·OLE 스트림 하나 64MiB, XML 깊이 256·DTD/ENTITY 선언 거부, OLE 저장소 깊이 32·FAT 사슬 순환 거부, HWP 레코드 레벨 128, 블록 텍스트 2MiB, PDF 100쪽, OCR 쪽당 4천만 화소. `read_isolated`는 `python -I` 하위 프로세스를 새 세션으로 띄우고 파일 크기 256MiB·CPU 시간(상한+10초)·(Linux) 주소 공간 4GiB를 제한한다. 판독기는 시간 상한(기본 300초)에 스스로 멈춰 `partial`을 내고, 부모는 5초를 더 기다린 뒤 프로세스 묶음(pdftoppm·tesseract 포함)을 끈다. 블록은 JSON 줄로 흘려보내므로 강제 종료돼도 받은 블록은 남는다.
+
+## ACAREER에서 가져온 것과 바꾼 것
+
+출처: `ACAREER/개발/backend/processing/DocumentWorker.java`·`README.md`, `preview-processing/worker.py`.
+
+- 그대로 옮김: HWPX 섹션 XML `hp:t`만 읽고 미리보기(`Preview/PrvText.txt`)는 쓰지 않음, 구역 숫자 순서, DTD·외부 엔터티 금지와 XML 깊이 256, ZIP 경로(`..`·절대경로·역슬래시)·중복 이름 거부, 항목 수 10,000·실제 해제량 200MiB, 매크로 이름(`vbaProject`·`Macros`·`_VBA_PROJECT_CUR`)·실행 파일 머리(`MZ`·`ELF`)·확장자 검사, HWPX 기본 빈 스크립트(`headerScripts` 별칭·빈 함수 `sourceScripts`) 판정과 `content.hpf` 스크립트 항목 검사, HWP FileHeader 보호 비트(0x516)와 스크립트 비트(0x8)·`DefaultJScript` 4필드 판정, PDF는 글자층 먼저·빈 쪽만 300dpi `tesseract -l kor+eng --psm 6`·100쪽·4천만 화소, 상한에 걸리면 읽은 데까지 `PARTIAL`, 하위 프로세스 묶음 강제 종료(`worker.py`의 `start_new_session`·`killpg`).
+- 바꿈: 업로드 거부기가 아니라 판독기라 스크립트·매크로·실행 파일은 거부하지 않고 `flags`로 남긴다. 평문 대신 위치·원문 번호·`outline`이 있는 블록을 낸다. Tika/POI/PDFBox 대신 표준 라이브러리 ZIP·XML, 직접 만든 CFB 리더, poppler `pdftotext`·`pdftoppm`을 쓴다. Docker 대신 `python -I` 하위 프로세스와 rlimit로 격리한다. OCR은 띄어쓰기 보존(`preserve_interword_spaces=1`)과 줄별 신뢰도를 더했다. ClamAV 검사·HTML 렌더링·미리보기 PNG는 가져오지 않았다.
+
+### 방식 비교
+
+- Docker+Java Tika: colima는 실행 중이라 가능하지만 이미지 빌드(JRE·Tika 3.3.3·tesseract-kor, 수백 MB)와 파일마다 컨테이너·JVM 기동(초 단위)이 든다. Tika `BodyContentHandler`는 위치 없는 평문을 내므로 표 행·열·문단 번호를 다시 만들려면 XHTML 처리기를 따로 짜야 한다. 직접 판독은 대조 원본 HWPX·HWP를 0.01~0.07초에 읽었다. 대신 Docker의 네트워크 차단·읽기 전용 루트·메모리 상한은 없다(남은 문제 참고).
+- HWP 5 OLE: ① pyhwp(AGPL-3.0, 유지보수 멈춤, 무거운 의존성) ② olefile 0.47(BSD, 순수 Python) + 레코드 해석 ③ 최소 CFB 리더 + zlib 레코드 해석. processing은 외부 의존성이 없고 CI가 아무것도 설치하지 않으므로 ③을 골랐다. 확인: 받아 둔 비공개 HWP 19개의 스트림 목록과 내용이 olefile 0.47(기존 python3.9 사용자 설치본, 대조에만 씀)과 바이트 단위로 같았다.
+
+## 외부 도구·모델
+
+새 Python 의존성은 없다. 시스템 도구는 바꾸지 않는다.
+
+- poppler `pdfinfo`·`pdftotext`·`pdftoppm` 25.04.0, `tesseract` 5.5.1(leptonica 1.86.0): Homebrew `/opt/homebrew/bin`. 없으면 PDF는 `failed`, 그 시험은 건너뛴다.
+- 한국어 OCR 모델: 시스템 `/opt/homebrew/share/tessdata`에는 eng만 있어, 공식 [tessdata](https://github.com/tesseract-ocr/tessdata) 태그 4.1.0의 모델을 Git 제외 폴더 `data/private/tessdata/`에 받았다(`SOURCE.txt`에 기록). 판독기는 `TESSDATA_PREFIX`, 없으면 저장소의 `data/private/tessdata`를 본다. kor·eng가 둘 다 없으면 OCR이 필요한 쪽은 `ocr_model_missing`이다.
+
+```sh
+mkdir -p data/private/tessdata && cd data/private/tessdata
+curl -fL -O https://github.com/tesseract-ocr/tessdata/raw/4.1.0/kor.traineddata
+curl -fL -O https://github.com/tesseract-ocr/tessdata/raw/4.1.0/eng.traineddata
+shasum -a 256 kor.traineddata eng.traineddata
+# 9520bfe9e3cfc38d4a808e036b0287c88a1d37fb80b9a0a23928ddccdd20595b  kor.traineddata (15,317,715 bytes)
+# daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047  eng.traineddata (23,466,654 bytes)
+```
+
+kor 모델 설정(`tessedit_load_sublangs chi_tra`) 때문에 tesseract가 `chi_tra.traineddata`를 찾는 경고를 내지만 레거시 엔진용 보조 언어라 기본 LSTM 결과와 종료 코드에는 영향이 없다. 별도 폴더에는 `configs/`가 없으므로 txt·tsv 출력은 `-c tessedit_create_txt=1 -c tessedit_create_tsv=1`로 켠다.
+
+## 대조 원본
+
+`data/private/attachments-reference-20261204/`(Git 제외)에 2026-12-05 공식 게시글에서 직접 받은 원본 5개를 두고 SHA-256을 시험에서 다시 확인한다. 고시·공고 첨부는 `eminwon.anseong.go.kr/emwp/jsp/ofr/FileDown.jsp`(페이지의 `goDownload` encodeURI 규칙), 시청 게시판 첨부는 `/cmm/fms/FileDown.do?atchFileId=…&fileSn=…`로 받았다.
+
+| 파일 | 확인한 발췌와 위치 |
+| --- | --- |
+| 주민공고문(남풍저수지).hwpx | 제3항 `○ 사용개시일로부터 2031년 12월 31일까지`(구역1 문단15, outline `3.`; 원문 표기는 "2031. 12. 31."이 아님), 제4항 문단18 `4.`, 제5항 문단19 `5.`, 제2항 `남풍리 580번지 일원` outline `2.` |
+| 붙임 1. 팀원 채용 공고(제2026-12호).pdf | 3쪽 `10:00 까지 도착분에 한함` outline `5`, 4쪽 `가. 응시원서 1부 (소정양식)` outline `5`·`가.`, 1쪽 표 머리글 `교차 지원`(8줄)·`가능 여부`(10줄) |
+| 붙임 2. 응시원서 및 이력서.hwp | 작성요령 `4. ※ 표시가 되어 있는 응시번호란을 기재하지 않습니다.`(문단9, `4.`), `응시분야 관련 경험 및 경력소개서`, `개인정보 수집 및 이용에 동의함`. 빈 서식 참 |
+| 2026 안성청년 네트워킹 데이 참가자 모집 공고.hwpx | 제1항 `나. 운영일시: 2026. 12. 17.(목) 19:00 ~ 21:00` outline `1.`·`나.`, `다. 운영장소`, 제3항 `※ 모집 결과에 따라 추가모집…` outline `3.`·`가.`, 제4항 표1 2행2열 `혼인관계증명서(상세) 1부` outline `4.` |
+| 2026 안성청년 네트워킹 데이 참가신청서.hwpx | 빈 서식 참(빈 칸 0.22, 기입 표시 7) |
+
+PDF 3쪽을 300dpi 그림으로 바꿔 OCR한 시험에서도 `10:00 까지 도착분에 한함` 줄을 신뢰도 80 이상으로 읽는다. 합성 고정 파일 시험이 실제 공지 전반의 정확도를 보증하지는 않는다.
+
+## 남은 문제
+
+- Docker 격리가 아니라 네트워크 차단·읽기 전용 파일 시스템이 없고, macOS에서는 메모리 상한(RLIMIT_AS)이 걸리지 않는다. 운영 서버(Linux)에서 컨테이너·전용 계정으로 돌릴지는 따로 정한다.
+- `outline`은 읽는 순서로 이어지므로, 한 파일에 공고문 뒤 서식이 붙으면 서식 쪽 블록이 앞 공고의 번호를 물려받는다(응시원서 HWP의 경력소개서가 `5.`·`⑤` 아래로 나옴).
+- PDF 표 구조, 자동 번호 값, 그림 속 글자(HWPX·HWP·DOCX에 넣은 그림), XLSX 병합 범위는 복원하지 않는다.
+- OCR 품질은 원본 해상도·배치에 따라 다르며 psm 6(한 덩어리)은 여러 단 배치에 약하다. 장식 상자를 `폐`·`El` 같은 글자로 읽기도 한다.

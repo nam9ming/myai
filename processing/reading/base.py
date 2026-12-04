@@ -1,0 +1,174 @@
+"""첨부 판독 공통 부분: 상한값, 블록 모음, 원문 번호 체계, 안전한 XML 파싱, 하위 프로세스 실행."""
+import os
+import re
+import signal
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from collections import Counter
+
+READER_VERSION = "attachment-reader-v1"
+MAX_FILE_BYTES = 50_000_000
+EXPANDED_LIMIT = 200 * 1024 * 1024  # ZIP·HWP 압축 해제로 실제 읽은 바이트 총량
+ENTRY_LIMIT = 64 * 1024 * 1024  # 압축 안 항목·OLE 스트림 하나
+TEXT_LIMIT = 2 * 1024 * 1024  # 블록 텍스트 UTF-8 총량
+XML_DEPTH = 256
+MAX_PDF_PAGES = 100
+OCR_MAX_PIXELS = 40_000_000
+
+
+class Stop(Exception):
+    """판독 중단. status가 없으면 읽은 블록 유무로 partial·failed·timeout을 정한다."""
+
+    def __init__(self, reason, status=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.status = status
+
+
+class Budget:
+    """압축 폭탄 방어: 선언된 크기를 믿지 않고 실제로 풀어 읽은 양을 센다."""
+
+    def __init__(self, limit=None):
+        self.left = EXPANDED_LIMIT if limit is None else limit
+
+    def take(self, count):
+        self.left -= count
+        if self.left < 0:
+            raise Stop("expansion_limit")
+
+
+# 원문 번호 체계. 날짜 "2026. 11." 같은 네 자리 숫자는 번호로 보지 않는다.
+_HANGUL = "가나다라마바사아자차카타파하"
+_NUMBERING = [(style, re.compile(pattern)) for style, pattern in (
+    ("(N)", r"\(\d{1,2}\)"),
+    ("(가)", rf"\([{_HANGUL}]\)"),
+    ("N.", r"\d{1,2}\.(?!\d)"),
+    ("가.", rf"[{_HANGUL}]\."),
+    ("N)", r"\d{1,2}\)"),
+    ("가)", rf"[{_HANGUL}]\)"),
+    ("①", r"[①-⑳]"),
+    ("Ⅰ.", r"[Ⅰ-Ⅹ]\.?"),
+)]
+# PDF 머리글 상자 번호처럼 점 없이 숫자 뒤에 넓은 공백이 오는 경우(PDF 글자층에서만 쓴다)
+_BARE = re.compile(r"\d{1,2}(?=\s{2,}\S)")
+
+
+def numbering(text, bare=False):
+    """문단 앞머리의 원문 번호와 그 형식을 돌려준다. 없으면 (None, None)."""
+    text = text.lstrip()
+    for style, pattern in _NUMBERING:
+        match = pattern.match(text)
+        if match:
+            return match.group(), style
+    if bare and (match := _BARE.match(text)):
+        return match.group(), "N"
+    return None, None
+
+
+class Doc:
+    """판독 중인 파일 하나의 블록·표시·통계를 모은다."""
+
+    def __init__(self, deadline, emit=None):
+        self.blocks = []
+        self.size = 0
+        self.outline = []  # (형식, 번호) 쌓기. 같은 형식이 다시 나오면 그 아래를 닫는다.
+        self.flags = set()
+        self.stats = Counter()
+        self.reason = None  # 멈추지 않고 일부만 읽은 사유
+        self.deadline = deadline
+        self.emit = emit
+        self.tables = 0
+
+    def add(self, kind, text, location, *, track=True, bare=False, auto=False, **extra):
+        text = text.strip()
+        if not text:
+            return
+        size = len(text.encode("utf-8"))
+        if self.size + size > TEXT_LIMIT:
+            raise Stop("text_limit")
+        self.size += size
+        marker, style = numbering(text, bare)
+        if marker and track:
+            for index, (seen, _) in enumerate(self.outline):
+                if seen == style:
+                    del self.outline[index:]
+                    break
+            self.outline.append((style, marker))
+        block = {"kind": kind, "text": text, "location": location, "numbering": marker,
+                 "outline": [value for _, value in self.outline], **extra}
+        if auto:
+            block["auto_number"] = True  # 번호가 자동 매김이라 본문 글자에 없다
+        self.blocks.append(block)
+        self.stats[kind] += 1
+        if self.emit:
+            self.emit(block)
+
+    def left(self):
+        return self.deadline - time.monotonic()
+
+    def check_time(self):
+        if self.left() <= 0:
+            raise Stop("timeout")
+
+
+def local(tag):
+    return tag.rpartition("}")[2]
+
+
+def parse_xml(data):
+    """DTD·엔터티 선언을 거부하고 깊이를 제한해 XML을 읽는다."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or re.search(rb"<!(?!--|\[CDATA\[)", data):
+        raise Stop("xml_declaration")
+    parser = ET.XMLPullParser(events=("start", "end"))
+    depth = 0
+    root = None
+    try:
+        for start in range(0, len(data), 1 << 20):
+            parser.feed(data[start:start + (1 << 20)])
+            for event, element in parser.read_events():
+                if event == "start":
+                    depth += 1
+                    root = element if root is None else root
+                    if depth > XML_DEPTH:
+                        raise Stop("xml_depth")
+                else:
+                    depth -= 1
+        parser.close()
+    except ET.ParseError:
+        raise Stop("xml_malformed") from None
+    return root
+
+
+def run(command, seconds, env=None):
+    """새 세션으로 실행하고, 시간이 지나면 손자 프로세스까지 끈다."""
+    if seconds <= 0:
+        raise Stop("timeout")
+    process = subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, start_new_session=True, env=env)
+    try:
+        out, err = process.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise Stop("timeout") from None
+    return process.returncode, out, err
+
+
+_FORM_TITLE = re.compile(r"(신청서|원서|이력서|동의서|서약서|확인서|계획서|소개서|서식|양식)$")
+_BLANK = re.compile(r"서명|\(인\)|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}\.|귀하")
+
+
+def form_signals(blocks, stats):
+    """빈 서식 추정 근거. 제목이 서식 이름이고 빈 칸 비율이나 기입 표시가 있으면 likely_blank."""
+    title = None
+    for block in blocks[:15]:
+        first = re.sub(r"\s+", "", block["text"].split("\n", 1)[0])
+        if len(first) <= 40 and _FORM_TITLE.search(first):
+            title = first
+            break
+    cells = stats.get("table_cells", 0)
+    ratio = round(stats.get("empty_table_cells", 0) / cells, 2) if cells else None
+    markers = sum(len(_BLANK.findall(block["text"])) for block in blocks)
+    return {"likely_blank": bool(title) and ((ratio or 0) >= 0.2 or markers >= 2),
+            "title": title, "empty_cell_ratio": ratio, "blank_markers": markers}
