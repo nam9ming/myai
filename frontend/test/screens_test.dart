@@ -15,6 +15,7 @@ import 'package:yeogi_it/features/notices/list_page.dart';
 import 'package:yeogi_it/data/models.dart';
 
 import 'package:yeogi_it/features/onboarding/korea_regions.dart';
+import 'package:yeogi_it/features/onboarding/region_map.dart';
 
 import 'support.dart';
 
@@ -65,6 +66,13 @@ Future<void> tapText(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+/// 온보딩 지도에서 지역을 고르고 자동 전환(선택 표시 뒤 280ms)까지 기다린다.
+Future<void> choose(WidgetTester tester, String text) async {
+  await tapText(tester, text);
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   test('전국 지도에서 도시 연결선의 끝점은 해당 행정구역 안에 있다', () {
     for (final entry in koreaRegions.entries.where(
@@ -88,16 +96,22 @@ void main() {
       find.ancestor(of: find.text('광주시'), matching: find.byType(FittedBox)),
       findsNothing,
     );
+    // 넘어가기 전에 다시 고르면 마지막 지역으로 넘어간다.
     for (final (label, region) in [
       ('세종시', '세종특별자치시'),
       ('대전시', '대전광역시'),
       ('광주시', '광주광역시'),
     ]) {
-      await tapText(tester, label);
+      await tester.ensureVisible(find.text(label));
+      await tester.pump();
+      await tester.tap(find.text(label));
+      await tester.pump();
       expect(state.onboardingProvinceSelection, region);
     }
-    await tapText(tester, '다음');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
     expect(state.onboarding.province, '광주광역시');
+    expect(find.text('광주광역시의\n어디가 궁금하세요?'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('짧은 휴대폰에서도 전국 지도와 지역명은 화면 폭을 사용한다', (tester) async {
@@ -148,7 +162,7 @@ void main() {
       expect(find.text('가까운 소식'), findsNothing);
     }
   });
-  testWidgets('낮은 노트북 창에서 온보딩 패널 끝과 다음 버튼이 함께 보인다', (tester) async {
+  testWidgets('낮은 노트북 창에서 온보딩 패널 끝과 지도가 함께 보인다', (tester) async {
     final state = await mount(tester, '/start', 1280);
     for (final height in [640.0, 768.0, 960.0]) {
       tester.view.physicalSize = Size(1280, height);
@@ -157,7 +171,7 @@ void main() {
       final story = tester.getRect(
         find.byKey(const ValueKey('onboarding-story')),
       );
-      final next = tester.getRect(find.widgetWithText(UiButton, '다음'));
+      final next = tester.getRect(find.byType(RegionMap));
       final note = tester.getRect(find.text('지역과 관심사는 언제든 바꿀 수 있어요.'));
       expect(story.bottom, greaterThan(next.bottom));
       expect(story.bottom, lessThanOrEqualTo(height));
@@ -451,11 +465,9 @@ void main() {
     expect(find.text('경기도 안성시 소식이 맞으세요?'), findsOneWidget);
     await tapText(tester, '아니오');
     expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
-    await tapText(tester, '경기도');
-    await tapText(tester, '다음');
+    await choose(tester, '경기도');
     expect(find.byTooltip('현재 위치로 찾기'), findsNothing);
-    await tapText(tester, '안성시');
-    await tapText(tester, '다음');
+    await choose(tester, '안성시');
     expect(find.text('거의 다 됐어요!'), findsOneWidget);
     await tapText(tester, '지금 바로 둘러보기');
     expect(state.settings.onboarded, isTrue);
@@ -494,10 +506,8 @@ void main() {
   });
   testWidgets('다른 도시에서는 안성 예시를 해당 도시 소식으로 표시하지 않는다', (tester) async {
     final state = await mount(tester, '/start', 390);
-    await tapText(tester, '서울시');
-    await tapText(tester, '다음');
-    await tapText(tester, '종로구');
-    await tapText(tester, '다음');
+    await choose(tester, '서울시');
+    await choose(tester, '종로구');
     await tapText(tester, '지금 바로 둘러보기');
     expect(state.settings.city, '종로구');
     expect(find.text('종로구 소식은 준비 중이에요.'), findsOneWidget);

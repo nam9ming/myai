@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/features/notices/list_page.dart';
 
-import 'screens_test.dart' show mount, tapText;
+import 'screens_test.dart' show choose, mount, tapText;
 import 'support.dart';
 
 Finder verticalScrollable() => find.byWidgetPredicate(
@@ -216,19 +216,14 @@ void main() {
     expect(tester.widget<AnimatedScale>(province).scale, 1);
     expect(find.text('울릉도'), findsOneWidget);
     expect(find.text('독도'), findsOneWidget);
-    await tapText(tester, '서울시');
+    await choose(tester, '서울시');
     expect(state.onboardingProvinceSelection, '서울특별시');
-    await tapText(tester, '서울시');
-    expect(state.onboardingProvinceSelection, isNull);
-    await tapText(tester, '서울시');
-    await tapText(tester, '다음');
     expect(state.onboarding.province, '서울특별시');
     expect(find.text('서울특별시의\n어디가 궁금하세요?'), findsOneWidget);
   });
   testWidgets('온보딩 이전 단계로 돌아가도 지역 선택을 보존한다', (tester) async {
     final state = await mount(tester, '/start', 390);
-    await tapText(tester, '경기도');
-    await tapText(tester, '다음');
+    await choose(tester, '경기도');
     final labels = find.byWidgetPredicate(
       (widget) =>
           widget is Text &&
@@ -249,23 +244,23 @@ void main() {
     expect(paju.center.dx, lessThan(pocheon.center.dx));
     expect(paju.overlaps(yeoncheon), isFalse);
     expect(yeoncheon.overlaps(pocheon), isFalse);
-    await tapText(tester, '파주시');
+    await tester.tap(find.text('파주시'));
+    await tester.pump();
     expect(state.onboardingCitySelection, '파주시');
-    await tapText(tester, '안성시');
-    expect(state.onboardingCitySelection, '안성시');
-    await tapText(tester, '안성시');
-    expect(state.onboardingCitySelection, isNull);
-    await tapText(tester, '안성시');
-    await tapText(tester, '다음');
+    await choose(tester, '안성시');
+    expect(find.text('거의 다 됐어요!'), findsOneWidget);
     await tapText(tester, '이전');
     expect(state.onboarding.province, '경기도');
     expect(state.onboarding.city, '안성시');
+    expect(state.onboardingCitySelection, '안성시');
     expect(find.text('경기도의\n어디가 궁금하세요?'), findsOneWidget);
+    await tapText(tester, '이전');
+    expect(state.onboardingProvinceSelection, '경기도');
+    expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
   });
   testWidgets('온보딩 지도 호버와 선택에서 지역 이름을 크게 표시한다', (tester) async {
     final state = await mount(tester, '/start', 390);
-    await tapText(tester, '경기도');
-    await tapText(tester, '다음');
+    await choose(tester, '경기도');
     expect(find.text('목록에서 선택'), findsNothing);
     final area = find.byKey(const ValueKey('파주시'));
     final label = find.byKey(const ValueKey('region-label-파주시'));
@@ -282,9 +277,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(highlight, findsNothing);
     await tester.tapAt(tester.getCenter(label));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(state.onboardingCitySelection, '파주시');
     expect(tester.widget<RichText>(highlight).text.toPlainText(), '파주시');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
   });
   testWidgets('포스터 hover는 내부 이미지만 확대한다', (tester) async {
     await mount(tester, '/home', 1440);
@@ -428,5 +425,103 @@ void main() {
       find.byType(TweenAnimationBuilder<double>),
     );
     expect(animations.every((w) => w.duration == Duration.zero), isTrue);
+  });
+  testWidgets('온보딩 지도에서 고르면 다음 버튼 없이 넘어가고 새 제목으로 초점·안내를 옮긴다', (tester) async {
+    final announced = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
+      SystemChannels.accessibility,
+      (message) async {
+        final event = message as Map;
+        if (event['type'] == 'announce')
+          announced.add((event['data'] as Map)['message'] as String);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<dynamic>(
+            SystemChannels.accessibility,
+            null,
+          ),
+    );
+    final state = await mount(tester, '/start', 390);
+    expect(find.widgetWithText(UiButton, '다음'), findsNothing);
+    await tapText(tester, '경기도');
+    // 넘어가기 전 잠깐 선택한 지역을 보여 준다.
+    expect(state.onboardingProvinceSelection, '경기도');
+    expect(announced, ['경기도 선택']);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    const title = '경기도의\n어디가 궁금하세요?';
+    expect(find.text(title), findsOneWidget);
+    final focused = FocusManager.instance.primaryFocus!;
+    expect(focused.debugLabel, '온보딩 단계 제목');
+    expect(
+      find.descendant(
+        of: find.byWidget(focused.context!.widget),
+        matching: find.text(title),
+      ),
+      findsOneWidget,
+    );
+    await choose(tester, '안성시');
+    expect(announced, ['경기도 선택', '안성시 선택']);
+    expect(state.onboarding.city, '안성시');
+    expect(find.text('거의 다 됐어요!'), findsOneWidget);
+  });
+  testWidgets('온보딩 이전 단추는 화살표가 앞에 오고 제목 왼쪽 선에 맞으며 44px 이상이다', (tester) async {
+    await mount(tester, '/start', 390);
+    await choose(tester, '경기도');
+    final back = find.widgetWithText(UiButton, '이전');
+    final size = tester.getSize(back);
+    expect(size.height, greaterThanOrEqualTo(44));
+    expect(size.width, greaterThanOrEqualTo(44));
+    final arrow = find.descendant(of: back, matching: find.byType(UiIcon));
+    expect(tester.widget<UiIcon>(arrow).name, 'back');
+    expect(
+      tester.getCenter(arrow).dx,
+      lessThan(tester.getTopLeft(find.text('이전')).dx),
+    );
+    expect(
+      tester.getTopLeft(back).dx,
+      tester.getTopLeft(find.text('경기도의\n어디가 궁금하세요?')).dx,
+    );
+  });
+  testWidgets('온보딩은 터치로 오른쪽으로 밀면 이전 단계로 돌아가고 선택을 유지한다', (tester) async {
+    final state = await mount(tester, '/start', 390);
+    await choose(tester, '경기도');
+    const title = '경기도의\n어디가 궁금하세요?';
+    // 마우스 끌기는 단계를 바꾸지 않는다.
+    await tester.dragFrom(
+      tester.getCenter(find.text(title)),
+      const Offset(200, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(title), findsOneWidget);
+    // 짧게 민 터치도 단계를 바꾸지 않는다.
+    await tester.dragFrom(
+      tester.getCenter(find.text(title)),
+      const Offset(40, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(title), findsOneWidget);
+    await tester.fling(find.text(title), const Offset(200, 0), 800);
+    await tester.pumpAndSettle();
+    expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
+    expect(state.onboardingProvinceSelection, '경기도');
+  });
+  testWidgets('모션 감소를 켜면 온보딩 자동 전환에 화면 전환 움직임이 없다', (tester) async {
+    tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(
+      tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+    );
+    await mount(tester, '/start', 390);
+    await tapText(tester, '경기도');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    // 이전 단계가 서서히 사라지지 않고 바로 바뀐다.
+    expect(find.text('어느 지역 소식을 만나볼까요?'), findsNothing);
+    expect(find.text('경기도의\n어디가 궁금하세요?'), findsOneWidget);
   });
 }

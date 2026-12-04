@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
@@ -24,8 +26,50 @@ class OnboardingPage extends StatefulWidget {
 }
 
 class _OnboardingPageState extends State<OnboardingPage> {
+  Timer? _advance;
+  // 사용자가 단계를 옮겼으면 새 단계 제목으로 초점을 보낸다(첫 진입은 그대로 둔다).
+  bool _moved = false;
+  double _swipe = 0;
+
+  @override
+  void didUpdateWidget(OnboardingPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.step != widget.step) {
+      _moved = true;
+      _advance?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    _advance?.cancel();
+    super.dispose();
+  }
+
   void _step(int value) =>
       AppContext.of(context).go('/start', {'step': '$value'});
+  void _back(int step) => _step(switch (step) {
+    3 => 1,
+    6 => 0,
+    7 => 6,
+    _ => step - 1,
+  });
+
+  // 지도에서 고르면 '다음' 없이 넘어간다. 고른 지역을 잠깐 보여 주고, 잘못 골랐으면 '이전'·스와이프로 돌아온다.
+  void _choose(String region, VoidCallback next) {
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        '$region 선택',
+        TextDirection.ltr,
+      ),
+    );
+    _advance?.cancel();
+    _advance = Timer(const Duration(milliseconds: 280), () {
+      if (mounted) next();
+    });
+  }
+
   void _finish({bool skipProfile = false}) {
     final env = AppContext.of(context);
     env.state.finishOnboarding(skipProfile: skipProfile);
@@ -93,14 +137,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
           if (step > 0)
             UiButton(
               '이전',
-              quiet: true,
-              icon: 'left',
-              onTap: () => _step(switch (step) {
-                3 => 1,
-                6 => 0,
-                7 => 6,
-                _ => step - 1,
-              }),
+              icon: 'back',
+              iconFirst: true,
+              onTap: () => _back(step),
             ),
           AnimatedSwitcher(
             duration: Duration(milliseconds: reducedMotion(context) ? 0 : 320),
@@ -170,30 +209,22 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         ),
                       ],
                     ),
-                    onSelected: (province) => setState(() {
-                      app.onboardingProvinceSelection =
-                          app.onboardingProvinceSelection == province
-                          ? null
-                          : province;
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                  _primary(
-                    '다음',
-                    app.onboardingProvinceSelection == null
-                        ? null
-                        : () {
-                            final province = app.onboardingProvinceSelection!;
-                            if (province != draft.province) {
-                              app.onboardingCitySelection = null;
-                              app.onboarding = draft.copyWith(
-                                province: province,
-                                city: app.prototype.cities[province]!.first,
-                                district: citywide,
-                              );
-                            }
-                            _step(1);
-                          },
+                    onSelected: (province) {
+                      setState(
+                        () => app.onboardingProvinceSelection = province,
+                      );
+                      _choose(province, () {
+                        if (province != app.onboarding.province) {
+                          app.onboardingCitySelection = null;
+                          app.onboarding = app.onboarding.copyWith(
+                            province: province,
+                            city: app.prototype.cities[province]!.first,
+                            district: citywide,
+                          );
+                        }
+                        _step(1);
+                      });
+                    },
                   ),
                 ] else if (step == 1) ...[
                   _title('${draft.province}의\n어디가 궁금하세요?'),
@@ -202,23 +233,16 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     province: draft.province,
                     regions: app.prototype.cities[draft.province] ?? [],
                     selected: app.onboardingCitySelection,
-                    onSelected: (city) => setState(() {
-                      app.onboardingCitySelection =
-                          app.onboardingCitySelection == city ? null : city;
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                  _primary(
-                    '다음',
-                    app.onboardingCitySelection == null
-                        ? null
-                        : () {
-                            app.onboarding = draft.copyWith(
-                              city: app.onboardingCitySelection!,
-                              district: citywide,
-                            );
-                            _step(3);
-                          },
+                    onSelected: (city) {
+                      setState(() => app.onboardingCitySelection = city);
+                      _choose(city, () {
+                        app.onboarding = app.onboarding.copyWith(
+                          city: city,
+                          district: citywide,
+                        );
+                        _step(3);
+                      });
+                    },
                   ),
                 ] else if (step == 3) ...[
                   _symbol('spark'),
@@ -348,46 +372,59 @@ class _OnboardingPageState extends State<OnboardingPage> {
         ],
       ),
     );
-    return Container(
-      width: double.infinity,
-      color: small ? Colors.white : Palette.background,
-      padding: EdgeInsets.fromLTRB(
-        mobileOverview
-            ? 12
-            : small
-            ? 18
-            : 25,
-        small && !mobileOverview ? 22 : 16,
-        mobileOverview
-            ? 12
-            : small
-            ? 18
-            : 25,
-        50,
-      ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: small ? 410 : 940),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: small ? null : Border.all(color: Palette.line),
-              borderRadius: small ? null : BorderRadius.circular(22),
+    // 터치로 오른쪽으로 밀면 이전 단계로 간다(마우스 끌기는 제외).
+    return GestureDetector(
+      supportedDevices: const {PointerDeviceKind.touch},
+      onHorizontalDragStart: step == 0 ? null : (_) => _swipe = 0,
+      onHorizontalDragUpdate: step == 0
+          ? null
+          : (details) => _swipe += details.delta.dx,
+      onHorizontalDragEnd: step == 0
+          ? null
+          : (_) {
+              if (_swipe > 80) _back(step);
+            },
+      child: Container(
+        width: double.infinity,
+        color: small ? Colors.white : Palette.background,
+        padding: EdgeInsets.fromLTRB(
+          mobileOverview
+              ? 12
+              : small
+              ? 18
+              : 25,
+          small && !mobileOverview ? 22 : 16,
+          mobileOverview
+              ? 12
+              : small
+              ? 18
+              : 25,
+          50,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: small ? 410 : 940),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: small ? null : Border.all(color: Palette.line),
+                borderRadius: small ? null : BorderRadius.circular(22),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: small
+                  ? form
+                  : Table(
+                      columnWidths: const {
+                        0: FlexColumnWidth(0.45),
+                        1: FlexColumnWidth(0.55),
+                      },
+                      defaultVerticalAlignment:
+                          TableCellVerticalAlignment.intrinsicHeight,
+                      children: [
+                        TableRow(children: [_story(), form]),
+                      ],
+                    ),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: small
-                ? form
-                : Table(
-                    columnWidths: const {
-                      0: FlexColumnWidth(0.45),
-                      1: FlexColumnWidth(0.55),
-                    },
-                    defaultVerticalAlignment:
-                        TableCellVerticalAlignment.intrinsicHeight,
-                    children: [
-                      TableRow(children: [_story(), form]),
-                    ],
-                  ),
           ),
         ),
       ),
@@ -396,17 +433,20 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   Widget _title(String text, {bool compact = false}) => Padding(
     padding: const EdgeInsets.only(top: 8),
-    child: Text(
-      text,
-      style: type(
-        compact
-            ? 24
-            : mobile(context)
-            ? 29
-            : 27,
-        weight: FontWeight.w700,
-        height: 1.45,
-        spacing: compact ? -.4 : -1.2,
+    child: _StepTitle(
+      focus: _moved,
+      child: Text(
+        text,
+        style: type(
+          compact
+              ? 24
+              : mobile(context)
+              ? 29
+              : 27,
+          weight: FontWeight.w700,
+          height: 1.45,
+          spacing: compact ? -.4 : -1.2,
+        ),
       ),
     ),
   );
@@ -498,6 +538,40 @@ class _OnboardingPageState extends State<OnboardingPage> {
       ),
     );
   }
+}
+
+/// 단계 제목. 단계를 옮긴 뒤에는 화면 읽기·키보드 초점을 새 제목으로 옮긴다.
+class _StepTitle extends StatefulWidget {
+  final bool focus;
+  final Widget child;
+  const _StepTitle({required this.focus, required this.child});
+  @override
+  State<_StepTitle> createState() => _StepTitleState();
+}
+
+class _StepTitleState extends State<_StepTitle> {
+  final node = FocusNode(debugLabel: '온보딩 단계 제목');
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.focus)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) node.requestFocus();
+      });
+  }
+
+  @override
+  void dispose() {
+    node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    focusNode: node,
+    child: Semantics(header: true, child: widget.child),
+  );
 }
 
 class _StoryCards extends StatelessWidget {
