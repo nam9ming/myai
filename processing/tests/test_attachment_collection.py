@@ -8,13 +8,14 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from processing.collection import attachments
 from processing.collection.attachments import (
     RejectedHost, _check_shown, browser_arguments, checked_url, collect, complete, detect_format, disposition_name,
-    name_format, page_media, read_manifest, summarize,
+    name_format, page_media, read_manifest, summarize, zip_entries,
 )
 from processing.collection.gosi_notices import gosi_detail_url, parse_gosi_attachments
 from processing.collection.official_web import SourceHTTPError, board_detail_url
 from processing.tests.test_board_media import city_notice
 from processing.tests.test_collection_media import ATTACH_ID, FILE_SN, PNG, hwpx
 from processing.tests.test_gosi_notices import detail as gosi_detail
+from processing.tests.test_welfare_api import detail_xml
 
 OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 CITY_URL = board_detail_url("city", "203043")
@@ -60,6 +61,14 @@ class FormatTest(unittest.TestCase):
             with self.subTest(expected=expected, head=raw[:12]):
                 self.assertEqual(detect_format(raw), expected)
 
+    def test_zip_entries_lists_names_without_extracting(self):
+        utf8 = package({"보훈수당 신청서식.hwp": b"synthetic", "b.txt": b"x"})
+        self.assertEqual(zip_entries(utf8), ["보훈수당 신청서식.hwp", "b.txt"])
+        # UTF-8 표시 없이 CP949로 적힌 이름(오래된 압축 도구)은 되돌려 읽는다. 자리 표시 `ab`를 같은 길이의 `가`로 바꾼다.
+        legacy = package({"ab.hwp": b"z"}).replace(b"ab.hwp", "가.hwp".encode("cp949"))
+        self.assertEqual(zip_entries(legacy), ["가.hwp"])
+        self.assertIsNone(zip_entries(b"PK\x03\x04broken"))
+
     def test_reads_extension_from_board_label_and_response_header(self):
         self.assertEqual(name_format("합성안내.HWPX [1 KByte]"), "hwpx")
         self.assertEqual(name_format("포스터.JPG"), "jpeg")
@@ -103,6 +112,18 @@ class PageMediaTest(unittest.TestCase):
         self.assertEqual((parser, failure), ("gosi", None))
         self.assertEqual(items, [{key: item[key] for key in ("kind", "source_url", "label")}
                                  for item in parse_gosi_attachments(gosi_detail(), notice_id="75365")])
+
+    def test_welfare_page_reads_archived_forms(self):
+        form = ("<basfrmList><wlfareInfoDtlCd>040</wlfareInfoDtlCd><wlfareInfoReldNm>신청서식.zip</wlfareInfoReldNm>"
+                "<wlfareInfoReldCn>https://www.bokjiro.go.kr/ssis-tbu/CmmFileUtil/siteQnaInfoDownload.do?"
+                "atcflId=1&amp;atcflSn=1</wlfareInfoReldCn></basfrmList>")
+        url = "https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=WLF00000915"
+        parser, items, _ = page_media(url, detail_xml("WLF00000915", form))
+        self.assertEqual((parser, items), ("welfare-api", [{
+            "kind": "attachment", "label": "신청서식.zip",
+            "source_url": "https://www.bokjiro.go.kr/ssis-tbu/CmmFileUtil/siteQnaInfoDownload.do?atcflId=1&atcflSn=1"}]))
+        with self.assertRaises(ValueError):  # 원문 주소의 서비스 ID와 보관 상세가 다르면 받지 않는다.
+            page_media(url.replace("915", "916"), detail_xml("WLF00000915", form))
 
     def test_event_detail_and_api_rows(self):
         raw = json.dumps({"idx": 1, "attachId": "c" * 64, "attachFileSn": FILE_SN}).encode()

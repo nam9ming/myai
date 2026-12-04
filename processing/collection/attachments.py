@@ -32,14 +32,18 @@ from .gosi_notices import _download_url, parse_gosi_attachments
 from .libraries import parse_board_media, parse_library_media
 from .media import HWPX_MIME, SIGNATURES
 from .official_web import BOARDS, DETAIL_MAX_BYTES, OFFICIAL_ORIGIN, SourceHTTPError, _fetch
+from .welfare_api import parse_detail as parse_welfare_detail
 
 API_URL = "https://noctide.dev/api/v1/citizen/notices"
 PAGE_HOSTS = frozenset({"www.anseong.go.kr", "reservation.anseong.go.kr"})
-FILE_HOSTS = frozenset({"www.anseong.go.kr", "eminwon.anseong.go.kr"})
+# 복지로 상세 화면은 스크립트로 그려지므로 보관한 복지 API 상세의 서식·자료 주소를 첨부로 받는다(2026-12-05 지시).
+WELFARE_HOST = "www.bokjiro.go.kr"
+FILE_HOSTS = frozenset({"www.anseong.go.kr", "eminwon.anseong.go.kr", WELFARE_HOST})
 INTERVAL = 0.8  # 요청 사이 간격(초). 요청은 하나씩 순서대로 보낸다.
 BROWSER_INTERVAL = 1.5  # 브라우저 요청 사이 간격(초). 브라우저도 한 번에 하나만 연다.
 RETRIES = 2
 MAX_BYTES = DETAIL_MAX_BYTES  # 기존 매체 보관 한도(파일당 8MiB)를 따른다.
+ZIP_ENTRY_LIMIT = 500  # manifest에 남길 ZIP 항목 이름 수 한도
 LARGE_MAX_BYTES = 50 * 1024 * 1024  # 8MiB를 넘은 첨부만 보완 단계에서 이 한도로 다시 받는다(2026-12-05 지시).
 EVENT_API_PATH = "/api/v1/event/program/list.do"
 _KINDS = {
@@ -236,6 +240,14 @@ def _event_detail(raw: bytes) -> list[dict]:
     return [{"kind": "attachment", "source_url": url, "label": None}]
 
 
+def _welfare_detail(raw: bytes, url: str) -> list[dict]:
+    """보관한 복지 API 상세의 서식·자료(basfrmList)를 첨부로 본다. 원문 주소의 서비스 ID와 상세가 같아야 한다."""
+    service = parse_qs(urlsplit(url).query).get("wlfareInfoId", [""])[0]
+    entries = parse_welfare_detail(raw, service_id=service)["related"]["basfrmList"]
+    return [{"kind": "attachment", "source_url": entry["fields"]["wlfareInfoReldCn"],
+             "label": entry["fields"]["wlfareInfoReldNm"]} for entry in entries]
+
+
 def _same(a: object, b: object) -> bool:
     return isinstance(a, str) and isinstance(b, str) and " ".join(a.split()) == " ".join(b.split())
 
@@ -269,6 +281,8 @@ def page_media(url: str, raw: bytes, *, title: str | None = None,
         return kind, _event_api(raw, title, list(event_rows)), None
     if kind == "event-detail":
         return kind, _event_detail(raw), None
+    if kind == WELFARE_HOST:
+        return "welfare-api", _welfare_detail(raw, url), None
     text, _ = decode_input(raw, "원문 페이지")
     strict = _strict_parser(kind, {key: values[0] for key, values in parse_qs(urlsplit(url).query).items()})
     failure = None
@@ -383,10 +397,31 @@ def _result(method: str, limit: int) -> dict:
             "format_by_header": None}
 
 
+def zip_entries(raw: bytes) -> list[str] | None:
+    """압축을 풀지 않고 항목 이름만 읽는다. UTF-8 표시가 없는 이름은 cp437로 읽힌 CP949로 보고 되돌린다."""
+    try:
+        with ZipFile(BytesIO(raw)) as package:
+            infos = package.infolist()
+    except (BadZipFile, ValueError, EOFError, OSError):
+        return None
+    names = []
+    for info in infos[:ZIP_ENTRY_LIMIT]:
+        name = info.filename
+        if not info.flag_bits & 0x800:
+            try:
+                name = name.encode("cp437").decode("cp949")
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                pass
+        names.append(name)
+    return names
+
+
 def _store(out: Path, raw: bytes, result: dict) -> dict:
     digest = hashlib.sha256(raw).hexdigest()
     fmt = detect_format(raw)
     result.update(sha256=digest, bytes=len(raw), format_by_header=fmt)
+    if fmt == "zip":
+        result["zip_entries"] = zip_entries(raw)
     if fmt in ("html", "empty"):
         result["reason"] = "첨부 대신 HTML 화면을 받았습니다." if fmt == "html" else "빈 응답입니다."
         return result
@@ -414,6 +449,7 @@ def _download(fetch, url: str, out: Path, sleep, limit: int = MAX_BYTES) -> dict
     finally:
         result["server_filename"] = disposition_name(received.get("content-disposition"))
         result["content_type"] = received.get("content-type")
+    result["final_url"] = checked_url(url, FILE_HOSTS)  # 리디렉션을 따르지 않으므로 요청 주소가 최종 주소다.
     return _store(out, raw, result)
 
 
@@ -453,7 +489,8 @@ def _outcome_fields(label: str | None, outcome: dict) -> dict:
             "sha256": outcome.get("sha256"), "server_filename": server_name, "content_type": outcome.get("content_type"),
             "format_by_extension": by_name, "format_by_header": by_header,
             "format_match": None if by_name is None or by_header is None else by_name == by_header,
-            "final_url": outcome.get("final_url"), "collected_at": outcome.get("collected_at")}
+            "final_url": outcome.get("final_url"), "zip_entries": outcome.get("zip_entries"),
+            "collected_at": outcome.get("collected_at")}
 
 
 # --- 수집 ---
@@ -480,15 +517,25 @@ def _event_archive(directory: Path) -> tuple[dict[int, Path], list[dict]]:
     return pages, rows
 
 
-def _archive_path(url: str, event_pages: dict[int, Path]) -> Path | None:
-    """행사 API 원문 주소는 apiKey 없이 응답하지 않으므로 공개본을 만든 보관 쪽 원본을 읽는다."""
-    number = parse_qs(urlsplit(url).query).get("currentPage", [""])[0]
-    return event_pages.get(int(number)) if number.isdigit() else None
+def _archive_path(kind: str, url: str, event_pages: dict[int, Path], welfare_archive: Path | None) -> Path | None:
+    """apiKey가 필요하거나 스크립트로 그려지는 원문은 공개본을 만든 보관 원본(행사 API 쪽·복지 API 상세)을 읽는다."""
+    query = parse_qs(urlsplit(url).query)
+    if kind == "event-api":
+        number = query.get("currentPage", [""])[0]
+        return event_pages.get(int(number)) if number.isdigit() else None
+    service = query.get("wlfareInfoId", [""])[0]
+    if welfare_archive is None or re.fullmatch(r"WLF[0-9]{8}", service) is None:
+        return None
+    path = welfare_archive / f"detail-{service}.xml"
+    return path if path.is_file() else None
 
 
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
+    """다른 작업이 읽는 중에도 반쯤 쓴 파일이 보이지 않게 임시 파일에 쓴 뒤 바꿔 넣는다."""
+    temporary = path.with_name(path.name + ".tmp")
+    with open(temporary, "w", encoding="utf-8") as handle:
         handle.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+    temporary.replace(path)
 
 
 def read_manifest(out: Path) -> list[dict]:
@@ -557,8 +604,8 @@ def _archived_page(url: str, kind: str, path: Path | None) -> dict:
     return page
 
 
-def collect(out: Path, document_raw: bytes, *, event_archive: Path, extra_urls: list[str] = (),
-            fetch=fetch_url, sleep=time.sleep, log=lambda message: None) -> dict:
+def collect(out: Path, document_raw: bytes, *, event_archive: Path, welfare_archive: Path | None = None,
+            extra_urls: list[str] = (), fetch=fetch_url, sleep=time.sleep, log=lambda message: None) -> dict:
     document = json.loads(document_raw)
     for name in ("", "pages", "files"):
         (out / name).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -571,8 +618,8 @@ def collect(out: Path, document_raw: bytes, *, event_archive: Path, extra_urls: 
     pages: dict[str, dict] = {}
     for url in dict.fromkeys(entry["official_url"] for entry in entries):
         kind, host = page_kind(url), urlsplit(url).hostname
-        if kind == "event-api":
-            pages[url] = _archived_page(url, kind, _archive_path(url, archive_pages))
+        if kind in ("event-api", WELFARE_HOST):
+            pages[url] = _archived_page(url, kind, _archive_path(kind, url, archive_pages, welfare_archive))
             continue
         page = {"official_url": url, "board": kind, "status": None, "reason": None, "file": None, "sha256": None,
                 "fetched_at": None}
@@ -610,7 +657,8 @@ def collect(out: Path, document_raw: bytes, *, event_archive: Path, extra_urls: 
                "attachment_urls": len(downloads), "status": dict(Counter(row["status"] for row in rows)),
                "settings": {"interval_seconds": INTERVAL, "retries": RETRIES, "max_bytes": MAX_BYTES,
                             "page_hosts": sorted(PAGE_HOSTS), "file_hosts": sorted(FILE_HOSTS),
-                            "event_archive": str(event_archive)}}
+                            "event_archive": str(event_archive),
+                            "welfare_archive": str(welfare_archive) if welfare_archive else None}}
     (out / "collect.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return summary
 
@@ -921,6 +969,8 @@ def main() -> int:
     run.add_argument("--out", required=True, type=Path, help="Git 제외 개인 자료 폴더(data/private/…)")
     run.add_argument("--event-archive", required=True, type=Path,
                      help="행사 API 보관 묶음 폴더(page-N.json). 공개 API 원문 주소는 apiKey 없이 응답하지 않는다.")
+    run.add_argument("--welfare-archive", type=Path,
+                     help="복지 API 보관 묶음 폴더(detail-WLF….xml). 복지로 상세 화면은 스크립트로 그려진다.")
     run.add_argument("--extra-url", action="append", default=[], help="공개본 밖에서 함께 받을 원문 주소(반복 가능)")
     supplement = commands.add_parser("complete", help="받지 못한 첨부를 브라우저·링크 누르기·50MiB 한도로 보완한다.")
     supplement.add_argument("--out", required=True, type=Path)
@@ -932,7 +982,8 @@ def main() -> int:
     try:
         if args.action == "collect":
             document_raw = _request(fetch_url, API_URL, {}, lambda _: None)
-            result = collect(args.out, document_raw, event_archive=args.event_archive, extra_urls=args.extra_url,
+            result = collect(args.out, document_raw, event_archive=args.event_archive,
+                             welfare_archive=args.welfare_archive, extra_urls=args.extra_url,
                              log=log)
         elif args.action == "complete":
             result = complete(args.out, browser_factory=ChromeDownloader, log=log)
