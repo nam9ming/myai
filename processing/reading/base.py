@@ -57,6 +57,7 @@ _NUMBERING = [(style, re.compile(pattern)) for style, pattern in (
     ("제N조", r"제\s?\d{1,3}\s?조(?:의\s?\d{1,2})?(?=\s*\([^()]{1,40}\)(?:\s|$))"),
     ("(N)", r"\(\d{1,2}\)"),
     ("(가)", rf"\([{_HANGUL}]\)"),
+    ("N-N.", r"\d{1,2}-\d{1,2}\.?(?=\s)"),  # "1-1. 사업개요", "3-2 운영"(전화번호 "031-…"는 아님)
     ("N.", r"\d{1,2}\.(?!\d)"),
     ("가.", rf"[{_HANGUL}]\."),
     ("N)", r"\d{1,2}\)"),
@@ -75,7 +76,8 @@ def numbering(text, bare=False):
         if match:
             if style == "N." and _DATE.match(text):
                 return None, None, None
-            value = int(re.search(r"\d+", match.group())[0]) if style == "제N조" else _ordinal(match.group())
+            numbers = re.findall(r"\d+", match.group())
+            value = int(numbers[0]) if style == "제N조" else int(numbers[-1]) if style == "N-N." else _ordinal(match.group())
             return match.group(), style, value
     if bare:
         # PDF 머리글 상자 번호 "5   채용일정": 넓은 공백으로 나눈 조각이 숫자와 제목 둘뿐일 때만
@@ -394,8 +396,9 @@ def box_heading(doc, cells):
     if not cells or any(row != 1 for row, _, _ in cells):
         return False
     texts = [text.strip() for _, _, text in sorted(cells, key=lambda cell: cell[1] or 0)]
-    if len(texts) >= 2 and _BOX_NUMBER.fullmatch(texts[0]) and texts[1] and "\n" not in texts[1] and len(texts[1]) <= 40:
-        return doc.heading(f"{texts[0].strip().rstrip('.')}   {texts[1]}")
+    filled = [text for text in texts if text]  # "1 | (간격용 빈 칸) | 공급대상"의 빈 칸은 건너뛴다
+    if len(filled) >= 2 and _BOX_NUMBER.fullmatch(filled[0]) and "\n" not in filled[1] and len(filled[1]) <= 40:
+        return doc.heading(f"{filled[0].rstrip('.')}   {filled[1]}")
     if len(texts) == 1 and texts[0] and "\n" not in texts[0] and len(re.sub(r"\s+", "", texts[0])) <= 30:
         return doc.heading(texts[0])
     return False

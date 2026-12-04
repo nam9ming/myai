@@ -452,6 +452,17 @@ class NumberingTest(unittest.TestCase):
         self.assertEqual([(b["outline"], b.get("form")) for b in doc.blocks],
                          [(["5."], None), (["5."], None), (["6."], None), ([], "네트워킹데이「우리사이,플러스+」참가신청서")])
 
+    def test_hyphen_numbers_and_spaced_header_boxes(self):
+        self.assertEqual(base.numbering("1-1. 법인 설립 목적"), ("1-1.", "N-N.", 1))
+        self.assertEqual(base.numbering("3-2 독서문화프로그램"), ("3-2", "N-N.", 2))
+        self.assertEqual(base.numbering("031-678-1234 문의"), (None, None, None))
+        doc = base.Doc(time.monotonic() + 10)
+        base.box_heading(doc, [(1, 1, "1"), (1, 2, ""), (1, 3, "공급대상")])  # 번호와 제목 사이 간격용 빈 칸
+        doc.add("paragraph", "■ 단지명", {"paragraph": 1})
+        base.box_heading(doc, [(1, 1, "2"), (1, 2, ""), (1, 3, "")])  # 번호만 있는 행은 머리글이 아니다
+        doc.add("paragraph", "■ 공급위치", {"paragraph": 2})
+        self.assertEqual([b["outline"] for b in doc.blocks], [["1"], ["1"]])
+
     def test_form_signals(self):
         form = [{"text": "응  시  원  서\n인사위원장 귀하"}, {"text": "년   월   일 (서명)"}]
         self.assertTrue(form_signals(form, {"table_cells": 10, "empty_table_cells": 1})["likely_blank"])
