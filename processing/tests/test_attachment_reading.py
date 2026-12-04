@@ -16,7 +16,7 @@ from unittest import mock
 
 from processing import reading
 from processing.reading import base, pdf, read_attachment, read_isolated
-from processing.reading.base import form_signals, numbering
+from processing.reading.base import boundary, form_signals, numbering
 from processing.reading.office import ALIASES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -227,6 +227,18 @@ class NumberingTest(unittest.TestCase):
         self.assertIsNone(numbering("5       채용일정 및 접수")[0])
         self.assertIsNone(numbering("1 Overview", bare=True)[0])
 
+    def test_form_boundaries(self):
+        for title in ("응시분야 관련 경험 및 경력소개서", "자  기  소  개  서", "[별지 제1호서식] 수탁신청서", "<서식 3>",
+                      "별첨 4", "개인정보 수집·이용 동의서\n수집 항목"):
+            self.assertTrue(boundary(title, None), title)
+        for item in ("· 참가신청서 및 동의서 1부", "□ 참가신청서", "※ 신청서 제출", "서식은 누리집에서 받습니다", ""):
+            self.assertFalse(boundary(item, None), item)
+        self.assertFalse(boundary("가. 참가신청서", "가."))
+        # PDF -layout 줄: 넓은 공백으로 여러 칸이 섞인 표 행은 경계가 아니고, 글자를 띄운 제목은 경계다.
+        self.assertFalse(boundary("운영 전문성          15       사업계획서", None, layout=True))
+        self.assertFalse(boundary("별지   1. 지원서 1부.        2. 자격증 사본", None, layout=True))
+        self.assertTrue(boundary("서       약           서", None, layout=True))
+
     def test_form_signals(self):
         form = [{"text": "응  시  원  서\n인사위원장 귀하"}, {"text": "년   월   일 (서명)"}]
         self.assertTrue(form_signals(form, {"table_cells": 10, "empty_table_cells": 1})["likely_blank"])
@@ -254,6 +266,23 @@ class HwpxTest(ReadingCase):
         self.assertFalse(any("숨은 설명" in b["text"] for b in result["blocks"]))
         self.assertEqual((result["stats"]["table_cells"], result["stats"]["empty_table_cells"]), (6, 2))
         self.assertEqual(result["file"]["sha256"], hashlib.sha256(_hwpx()).hexdigest())
+
+    def test_outline_resets_at_form_section_and_file_boundaries(self):
+        """뒤에 붙은 서식·새 구역은 앞 공고의 번호를 물려받지 않는다(근거 위치 오연결 방지)."""
+        section = (f"<hs:sec {HS}>" + _p("5. 제출서류") + _p("⑤ 기타") + _p("가. 참가신청서") + _p("□ 참가신청서")
+                   + _p("응시분야 관련 경험 및 경력소개서") + _p("※ 서술해 주십시오") + _p("6. 다음")
+                   + _p("", inner=_table([["개인정보 수집·이용 동의서"], ["수집 항목"]])) + _p("작성 안내") + "</hs:sec>")
+        second = f"<hs:sec {HS}>" + _p("추가 안내") + "</hs:sec>"
+        result = self.read(_hwpx(section=section, extra={"Contents/section1.xml": second}), "a.hwpx")
+        outlines = {b["text"]: b["outline"] for b in result["blocks"]}
+        self.assertEqual(outlines["가. 참가신청서"], ["5.", "⑤", "가."])  # 번호 붙은 목록 항목은 경계가 아님
+        self.assertEqual(outlines["□ 참가신청서"], ["5.", "⑤", "가."])  # 글머리 항목도 경계가 아님
+        for text in ("응시분야 관련 경험 및 경력소개서", "※ 서술해 주십시오", "개인정보 수집·이용 동의서", "수집 항목", "작성 안내"):
+            self.assertEqual(outlines[text], [], text)
+        self.assertEqual(outlines["6. 다음"], ["6."])
+        self.assertEqual(self.block(result, "추가 안내")["location"]["section"], 2)
+        self.assertEqual(outlines["추가 안내"], [])  # 새 구역
+        self.assertEqual(self.read(_hwpx(), "b.hwpx")["blocks"][0]["outline"], [])  # 파일마다 새로 시작
 
     def test_scripts_and_executables_are_flagged_not_run(self):
         inert = {"Scripts/headerScripts": ALIASES.replace("var", "var ").encode("utf-16-le"),
@@ -512,8 +541,10 @@ class ReferenceExcerptTest(unittest.TestCase):
         result = self.load("붙임 2. 응시원서 및 이력서.hwp")
         guide = self.find(result, "4. ※ 표시가 되어 있는 응시번호란을 기재하지 않습니다.")
         self.assertEqual((guide["kind"], guide["numbering"], guide["location"]), ("paragraph", "4.", {"section": 1, "paragraph": 9}))
-        self.find(result, "응시분야 관련 경험 및 경력소개서")
-        self.find(result, "개인정보 수집 및 이용에 동의함")
+        self.assertEqual(guide["outline"], ["4."])
+        # 작성요령의 "5."·"⑤"를 뒤에 붙은 서식들이 물려받지 않는다.
+        self.assertEqual(self.find(result, "응시분야 관련 경험 및 경력소개서")["outline"], [])
+        self.assertEqual(self.find(result, "개인정보 수집 및 이용에 동의함")["outline"], [])
         self.assertTrue(result["form"]["likely_blank"])
         self.assertEqual(result["form"]["title"], "응시원서")
 

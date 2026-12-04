@@ -163,6 +163,7 @@ def read_hwp(cfb, doc, budget):
     for number, (_, path) in enumerate(sections, 1):
         doc.check_time()
         doc.stats["sections"] += 1
+        doc.outline.clear()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
         ordinal = 0
         for node in _tree(_records(_inflate(cfb.read(path, budget), compressed, budget))):
             if node[0] != PARA_HEADER:

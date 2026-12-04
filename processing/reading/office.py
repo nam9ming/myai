@@ -121,6 +121,7 @@ def read_hwpx(archive, names, doc, budget):
     for number, (_, name) in enumerate(sections, 1):
         doc.check_time()
         doc.stats["sections"] += 1
+        doc.outline.clear()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
         ordinal = 0
         for paragraph in parse_xml(read_entry(archive, name, budget)):
             if paragraph.tag != HP + "p":
