@@ -150,4 +150,48 @@ void main() {
     expect(find.text('원문 미제공'), findsOneWidget);
     expect(browser.openedUrls, isEmpty);
   });
+  const detailPath =
+      '/detail?id=20000000-0000-4000-8000-000000000004&snapshot_id=30000000-0000-4000-8000-000000000001';
+  double left(WidgetTester tester, String text) =>
+      tester.getTopLeft(find.text(text).first).dx;
+  testWidgets('모바일 상세는 뒤로 단추·상자 안 글자·하단 단추를 같은 세로선에 맞춘다', (tester) async {
+    await mount(tester, detailPath, 390, browser: FakeBrowser(), mode: 'api');
+    const gutter = 22.0, inner = gutter + 18;
+    final back = find.widgetWithText(UiButton, '목록으로');
+    expect(tester.getTopLeft(back).dx, gutter);
+    expect(tester.getSize(back).height, greaterThanOrEqualTo(44));
+    final arrow = find.descendant(of: back, matching: find.byType(UiIcon));
+    expect(tester.widget<UiIcon>(arrow).name, 'back');
+    expect(tester.getCenter(arrow).dx, lessThan(left(tester, '목록으로')));
+    expect(left(tester, '합성 시민 공지 😀'), gutter);
+    // 요약·사실·미기재·출처 상자와 글자 단추의 안쪽 글자 선이 같다.
+    for (final text in [
+      '한눈에 보기',
+      '공지에서 확인한 내용',
+      '확인한 자료에 기재되지 않은 항목',
+      '게시일',
+      '예시 출처 안내',
+    ])
+      expect(left(tester, text), inner, reason: text);
+    expect(tester.getCenter(find.text('1')).dx, inner + 12);
+    // 아래 고정 줄도 본문 좌우 여백을 따른다.
+    final open = find.widgetWithText(UiButton, '원문 보기').last;
+    expect(tester.getTopRight(open).dx, 390 - gutter);
+    expect(tester.getTopLeft(find.byType(SaveButton).last).dx, gutter);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('데스크톱 상세의 왼쪽 열 상자들은 안쪽 글자 선이 같다', (tester) async {
+    await mount(tester, detailPath, 1280, browser: FakeBrowser(), mode: 'api');
+    final edge = left(tester, '합성 시민 공지 😀'), inner = edge + 22;
+    expect(tester.getTopLeft(find.widgetWithText(UiButton, '목록으로')).dx, edge);
+    for (final text in ['공지에서 확인한 내용', '확인한 자료에 기재되지 않은 항목', '게시일', '예시 출처 안내'])
+      expect(left(tester, text), inner, reason: text);
+    expect(tester.getCenter(find.text('1')).dx, inner + 12);
+    // 오른쪽 요약 상자도 안쪽 22px.
+    expect(
+      left(tester, '한눈에 보기'),
+      tester.getTopLeft(find.byType(SaveButton).first).dx,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

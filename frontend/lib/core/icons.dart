@@ -18,6 +18,8 @@ const iconPaths = <String, String>{
   "clock": "M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
   "calendar": "M4 5h16v16H4zM7 2v6m10-6v6M4 10h16",
   "arrow": "M5 12h14m-5-5 5 5-5 5",
+  // 뒤로 가기: 시제품 arrow를 좌우로 뒤집은 모양(새로 추가).
+  "back": "M19 12H5m5-5-5 5 5 5",
   "external": "M14 3h7v7m0-7L10 14M10 3H3v18h18v-7",
   "close": "m6 6 12 12M18 6 6 18",
   "check": "m5 12 4 4L19 6",

@@ -80,6 +80,13 @@ class _NoPageTransitions extends PageTransitionsBuilder {
 
 bool mobile(BuildContext c) => MediaQuery.sizeOf(c).width <= 760;
 bool reducedMotion(BuildContext c) => MediaQuery.disableAnimationsOf(c);
+
+/// 본문 좌우 여백. 화면 아래 고정 줄도 같은 값을 써서 본문과 가장자리를 맞춘다.
+double pageGutter(BuildContext c) =>
+    mobile(c) ? (MediaQuery.sizeOf(c).width <= 370 ? 17 : 22) : 32;
+
+/// 상세 상자의 가장자리에서 안쪽 글자까지 거리. 테두리가 있으면 1px을 빼서 넣는다.
+double boxInset(BuildContext c) => mobile(c) ? 18 : 22;
 TextStyle type(
   double size, {
   Color? color,
@@ -237,7 +244,7 @@ class _PressableState extends State<Pressable> {
 class UiButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
-  final bool primary, green, quiet, selected, leftAligned;
+  final bool primary, green, quiet, selected, leftAligned, iconFirst;
   final String? icon, hint;
   final BorderRadius radius;
   const UiButton(
@@ -252,6 +259,7 @@ class UiButton extends StatelessWidget {
     this.hint,
     this.radius = const BorderRadius.all(Radius.circular(9)),
     this.icon,
+    this.iconFirst = false,
   });
   @override
   Widget build(BuildContext context) {
@@ -273,7 +281,13 @@ class UiButton extends StatelessWidget {
       borderRadius: radius,
       child: Container(
         constraints: const BoxConstraints(minHeight: 46),
-        padding: EdgeInsets.symmetric(horizontal: quiet ? 6 : 16, vertical: 11),
+        // 왼쪽 정렬한 글자 단추는 앞 여백 없이 본문 글자 선에 맞춘다.
+        padding: EdgeInsets.fromLTRB(
+          quiet ? (leftAligned ? 0 : 6) : 16,
+          11,
+          quiet ? 6 : 16,
+          11,
+        ),
         decoration: BoxDecoration(
           color: onTap == null
               ? const Color(0xffe3e3dc)
@@ -293,6 +307,10 @@ class UiButton extends StatelessWidget {
               ? MainAxisAlignment.start
               : MainAxisAlignment.center,
           children: [
+            if (icon != null && iconFirst) ...[
+              UiIcon(icon!, size: 16, color: color),
+              const SizedBox(width: 6),
+            ],
             Flexible(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -316,7 +334,7 @@ class UiButton extends StatelessWidget {
                 ],
               ),
             ),
-            if (icon != null) ...[
+            if (icon != null && !iconFirst) ...[
               const SizedBox(width: 6),
               UiIcon(icon!, size: 16, color: color),
             ],
@@ -463,12 +481,7 @@ class PageWidth extends StatelessWidget {
       ),
       child: Padding(
         padding:
-            padding ??
-            EdgeInsets.symmetric(
-              horizontal: mobile(context)
-                  ? (MediaQuery.sizeOf(context).width <= 370 ? 17 : 22)
-                  : 32,
-            ),
+            padding ?? EdgeInsets.symmetric(horizontal: pageGutter(context)),
         child: child,
       ),
     ),
@@ -490,7 +503,7 @@ class DetailSection extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     margin: const EdgeInsets.only(top: 16),
-    padding: EdgeInsets.all(mobile(context) ? 16 : 22),
+    padding: EdgeInsets.all(boxInset(context) - 1),
     decoration: BoxDecoration(
       color: Palette.paper,
       border: Border.all(color: highlight ? Palette.marigold : Palette.line),

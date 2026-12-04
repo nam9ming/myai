@@ -247,7 +247,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        UiButton('목록으로', quiet: true, icon: 'left', onTap: env.back),
+        // 화살표를 글자 앞에 둔 테두리 단추로, 상자 왼쪽 선을 본문 왼쪽 선에 맞춘다.
+        UiButton('목록으로', icon: 'back', iconFirst: true, onTap: env.back),
         const SizedBox(height: 18),
         FutureBuilder<Notice?>(
           future: pending,
@@ -386,7 +387,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final small = mobile(context);
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(small ? 18 : 22),
+      padding: EdgeInsets.all(boxInset(context) - (small ? 0 : 1)),
       decoration: BoxDecoration(
         color: small ? Palette.background : Palette.paper,
         border: small ? null : Border.all(color: Palette.line),
@@ -444,6 +445,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                   UiButton(
                     '저장 정보 갱신',
                     quiet: true,
+                    leftAligned: true,
                     onTap: () {
                       env.state.refreshSaved(n);
                       env.toast('현재 공개본으로 저장 정보를 갱신했어요.');
@@ -467,6 +469,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             UiButton(
               '원문 주소 확인·복사',
               quiet: true,
+              leftAligned: true,
               icon: 'external',
               onTap: () => unawaited(showSource(context, n, addressOnly: true)),
             ),
@@ -700,7 +703,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             Container(
               width: double.infinity,
               margin: const EdgeInsets.only(bottom: 14),
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(boxInset(context) - 1),
               decoration: BoxDecoration(
                 border: Border.all(color: Palette.line),
                 borderRadius: BorderRadius.circular(9),
@@ -737,6 +740,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                   UiButton(
                     fixtureSource(n, s) ? '예시 출처 안내' : '원문 보기',
                     quiet: true,
+                    leftAligned: true,
                     icon: 'external',
                     onTap: () => unawaited(showSource(context, n, source: s)),
                   ),
@@ -776,6 +780,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                   UiButton(
                     '이전 근거 출처',
                     quiet: true,
+                    leftAligned: true,
                     icon: 'external',
                     onTap: () => unawaited(
                       showSource(
@@ -799,6 +804,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                   UiButton(
                     '변경 근거 출처',
                     quiet: true,
+                    leftAligned: true,
                     icon: 'external',
                     onTap: () => unawaited(
                       showSource(
@@ -884,7 +890,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         Container(
           width: double.infinity,
           margin: const EdgeInsets.only(top: 20),
-          padding: const EdgeInsets.all(18),
+          padding: EdgeInsets.all(boxInset(context)),
           decoration: BoxDecoration(
             color: Palette.background,
             borderRadius: BorderRadius.circular(12),
@@ -1035,7 +1041,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
       duration: const Duration(milliseconds: 250),
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.fromLTRB(16, 16, 18, 16),
+      // 강조용 테두리(평소 투명) 1px만큼 뺀다.
+      padding: EdgeInsets.fromLTRB(boxInset(context) - 1, 16, 18, 16),
       decoration: BoxDecoration(
         color: active ? Palette.soft : Palette.background,
         borderRadius: BorderRadius.circular(10),
@@ -1242,7 +1249,10 @@ class DetailActions extends StatelessWidget {
           child: SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              padding: EdgeInsets.symmetric(
+                horizontal: pageGutter(context),
+                vertical: 12,
+              ),
               child: _actions(context, result.data!),
             ),
           ),
