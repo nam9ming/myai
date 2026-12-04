@@ -284,6 +284,39 @@ void main() {
     }
   });
 
+  testWidgets('목록에서 연 상세를 새로고침해도 목록으로는 보던 동네·정렬·검색·지난 소식 보기·마감 조회로 돌아간다', (
+    tester,
+  ) async {
+    for (final path in [
+      '/list?q=마감&district=공도읍&sort=deadline&past=1',
+      '/list?district=$citywide&past=only',
+      '/search?district=$citywide&due=7d',
+      // 동네 없이 들어와 관심 동네(안성시 전체)가 주소에 적힌 뒤 연 상세.
+      '/list?cat=education&sort=relevant',
+    ]) {
+      await home(tester, 390);
+      await browserTo(tester, path);
+      final before = listQuery(tester).params;
+      expect(before['district'], isNotNull, reason: path);
+      await tapFirst(tester, find.byType(NoticeCard));
+      expect(find.byType(NoticeDetailPage), findsOneWidget, reason: path);
+      final uri = routerOf(tester).route.uri.toString();
+      // 새로고침: 앱을 내리고 같은 주소로 다시 연다(앱 안 기록 없음).
+      await tester.pumpWidget(const SizedBox());
+      await mount(tester, uri, 390, browser: homeBrowser(), mode: 'api');
+      await tester.tap(
+        find.descendant(
+          of: find.byType(DetailActions),
+          matching: navButton('목록으로'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(routerOf(tester).route.path, Uri.parse(path).path, reason: path);
+      expect(listQuery(tester).params, before, reason: path);
+      await tester.pump(AppRouter.backTimeout);
+    }
+  });
+
   testWidgets('요일별 합·머리줄 건수·연결된 목록 건수가 동네마다 같다', (tester) async {
     final state = await home(tester, 390);
     for (final district in [citywide, '공도읍', '대덕면']) {
