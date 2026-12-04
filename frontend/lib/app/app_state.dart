@@ -21,8 +21,8 @@ class AppState extends ChangeNotifier {
   Map<String, Map<String, dynamic>> saved = {};
   // 시민 API의 최근 변경(홈 '달라진 소식'). 지금 목록에 있는 공지의 바뀜·다시 공개만 담는다(visibleChanges).
   List<Map<String, dynamic>> changes = const [];
-  // 변경 피드 조회 상태. window는 비교한 공개본 범위, limited는 kinds를 모르는 서버의 대체 응답이
-  // 한도(100건)에 차서 그 앞의 변경이 잘렸을 수 있다는 뜻이다.
+  // 변경 피드 조회 상태. window는 비교한 공개본 범위, limited는 받은 응답이 한도(100건)에 차서
+  // 그 앞의 변경이 잘렸을 수 있다는 뜻이다(kinds로 걸러 받아도 지난 소식을 빼면 모자랄 수 있다).
   Map<String, dynamic>? changesWindow;
   bool changesLimited = false, changesLoading = false;
   ApiFailure? changesError;
@@ -213,15 +213,12 @@ class AppState extends ChangeNotifier {
       // 공개 목록에서 빠진 공지(withdrawn)는 열 수 없고 시민이 할 일이 없어 홈에 띄우지 않는다.
       // 서버가 종류를 먼저 거른 뒤 개수를 자른다(kinds). kinds를 모르는 서버(422)면 100건을 받아 거른다.
       Map<String, dynamic> data;
-      var limited = false;
       try {
         data = await repo.changes(limit: 100, kinds: 'changed,restored');
       } on ApiFailure catch (e) {
         // kinds를 모르는 예전 서버는 조회 조건(query) 오류 422를 낸다. 그때만 종류 없이 받아 거른다.
         if (e.status != 422 || !e.fieldErrors.containsKey('query')) rethrow;
         data = await repo.changes(limit: 100);
-        // 철회까지 섞인 100건이 꽉 찼으면 그보다 앞선 바뀜·다시 공개가 잘렸을 수 있다.
-        limited = (data['changes'] as List).length >= 100;
       }
       if (generation != _generation) return;
       // 지난 소식을 뺀 뒤 화면이 앞에서부터 자른다(currentChanges). 여기서 먼저 자르지 않는다.
@@ -229,7 +226,8 @@ class AppState extends ChangeNotifier {
       changesWindow = data['window'] is Map
           ? Map<String, dynamic>.from(data['window'] as Map)
           : null;
-      changesLimited = limited;
+      // 100건이 꽉 찼으면 그보다 앞선 변경이 잘렸을 수 있다. 철회(대체 응답)·지난 소식이 한도를 채운 경우다.
+      changesLimited = (data['changes'] as List).length >= 100;
     } catch (e) {
       if (generation != _generation) return;
       changes = const [];

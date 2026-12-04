@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/changes.dart';
 
 import 'screens_test.dart' show mount, tapText;
@@ -89,6 +92,72 @@ final withdrawn = [
     ),
   change('changed', version: 1, fields: [costField]),
 ];
+
+String otherId(int i) =>
+    '20000000-0000-4000-8000-${(1000 + i).toString().padLeft(12, '0')}';
+
+/// 시험 목록에 [current] 공지와 끝난 공지 [ended]를 더한다.
+/// 끝난 공지는 일정·신청이 2026-10-01~02라 시험 기준일(2026-11-15)에 이미 지났다.
+Map<String, dynamic> listWith(
+  Iterable<String> current, [
+  Iterable<String> ended = const [],
+]) {
+  final list = fixture('citizen-list-response.json');
+  final notices = (list['data'] as Map)['notices'] as List;
+  final base = jsonEncode(notices.single);
+  for (final (id, past) in [
+    for (final id in current) (id, false),
+    for (final id in ended) (id, true),
+  ]) {
+    final notice = jsonDecode(base) as Map<String, dynamic>..['event_id'] = id;
+    if (past)
+      for (final key in const ['occurrences', 'application_period'])
+        (notice[key] as Map)['value'] = '2026-10-01~2026-10-02';
+    notices.add(notice);
+  }
+  return list;
+}
+
+/// 현재 공지 [current]건과 끝난 공지 100건의 최근 변경 뒤에, 시험 공지의 오래된 비용 변경(7,000원)이 있다.
+/// kinds를 지원해도 100건 한도에서 시험 공지 변경이 잘린다.
+FakeBrowser crowded(int current) {
+  final ids = [for (var i = 0; i < current + 100; i++) otherId(i)];
+  return server(
+    [
+      for (final (i, id) in ids.indexed)
+        change(
+          'changed',
+          id: id,
+          version: i < current ? 4 : 3,
+          fields: [costField],
+        ),
+      change(
+        'changed',
+        version: 1,
+        fields: [
+          {'field': 'cost', 'before': null, 'after': '7,000원'},
+        ],
+      ),
+    ],
+    override: (url) async => isList(url)
+        ? HttpResult(
+            200,
+            jsonEncode(listWith(ids.take(current), ids.skip(current))),
+          )
+        : null,
+  );
+}
+
+/// 지금 초점이 [text]를 담은 누르기 영역(Pressable)에 있는지.
+bool focusedOn(String text) {
+  final pressable = FocusManager.instance.primaryFocus?.context
+      ?.findAncestorWidgetOfExactType<Pressable>();
+  return pressable != null &&
+      find
+          .descendant(of: find.byWidget(pressable), matching: find.text(text))
+          .evaluate()
+          .isNotEmpty;
+}
 
 int count(FakeBrowser browser, bool Function(String url) test) =>
     browser.requests.where((r) => test(r.url)).length;
@@ -380,6 +449,79 @@ void main() {
       expect(find.text('공개 목록에서 제외'), findsNothing);
     });
 
+    testWidgets('kinds 응답도 한도에 찼고 지난 소식을 빼서 모자라면 0건 대신 조회 범위 제한을 알린다', (
+      tester,
+    ) async {
+      final state = await mount(
+        tester,
+        '/home',
+        390,
+        browser: crowded(0),
+        mode: 'api',
+      );
+      expect(state.currentChanges, isEmpty);
+      expect(
+        find.textContaining('조회 범위 제한', skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(
+        find.text('최근 공개본에서 확인된 변경이 없어요.', skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('한도에 찼어도 보이는 변경이 화면 수를 채우면 조회 범위 제한을 띄우지 않는다', (tester) async {
+      await mount(tester, '/home', 390, browser: crowded(3), mode: 'api');
+      expect(find.text('비용: 5,000원', skipOffstage: false), findsNWidgets(3));
+      expect(
+        find.textContaining('조회 범위 제한', skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('키보드로 다시 시도해도 초점이 구역에 남고 결과를 화면 읽기에 알린다', (tester) async {
+      var fail = true;
+      final browser = server(
+        [
+          change('changed', fields: [costField]),
+        ],
+        override: (url) async => isChanges(url) && fail
+            ? HttpResult(503, error('DATABASE_UNAVAILABLE', retryable: true))
+            : null,
+      );
+      await mount(tester, '/home', 390, browser: browser, mode: 'api');
+      const failed = '변경 내용을 불러오지 못했어요. 공지 목록은 그대로 볼 수 있어요.';
+      bool live(String text) => find
+          .ancestor(
+            of: find.text(text),
+            matching: find.byWidgetPredicate(
+              (w) => w is Semantics && w.properties.liveRegion == true,
+            ),
+          )
+          .evaluate()
+          .isNotEmpty;
+      expect(live(failed), isTrue);
+      Future<void> retryByKeyboard() async {
+        final retry = find.text('다시 시도');
+        await tester.ensureVisible(retry);
+        Focus.of(tester.element(retry)).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+
+      // 다시 실패하면 초점이 페이지 맨 위로 떨어지지 않고 새로 그린 다시 시도로 돌아온다.
+      await retryByKeyboard();
+      expect(count(browser, isChanges), 2);
+      expect(focusedOn('다시 시도'), isTrue);
+      expect(live(failed), isTrue);
+      // 성공해 버튼이 사라지면 받은 변경으로 옮긴다.
+      fail = false;
+      await retryByKeyboard();
+      expect(find.text('비용: 5,000원'), findsOneWidget);
+      expect(focusedOn('비용: 5,000원'), isTrue);
+    });
+
     testWidgets('320px·200% 글자에서도 변경 구역이 넘치지 않는다', (tester) async {
       await mount(
         tester,
@@ -454,7 +596,9 @@ void main() {
       },
     };
 
-    testWidgets('목록에서 사라진 저장 공지는 철회로 단정하지 않고 최신 공개본에서 확인한다', (tester) async {
+    testWidgets('목록에서 사라진 저장 공지는 철회로 단정하지 않고 최신 목록을 다시 받아 확인한다', (
+      tester,
+    ) async {
       final browser = savedBrowser(goneItems);
       await mount(tester, '/saved', 1200, browser: browser, mode: 'api');
       expect(find.text('지금 공개 목록에 없는 저장 소식'), findsOneWidget);
@@ -462,10 +606,48 @@ void main() {
       expect(find.textContaining('취소'), findsNothing);
       expect(find.text('공개 목록에서 제외'), findsNothing);
       await tapText(tester, '최신 공개본에서 확인');
+      // 같은 공개본에 상세를 물으면 404가 정해져 있으니 최신 목록부터 다시 받는다.
+      expect(count(browser, isList), 2);
+      expect(browser.requests.where((r) => r.url.contains(gone)), isEmpty);
+      expect(find.text('최신 공개본에도 없는 소식이에요.'), findsOneWidget);
+      expect(find.text('내려간 합성 공지'), findsOneWidget);
+    });
+
+    testWidgets('최신 목록에 다시 나온 저장 공지는 그 공개본으로 상세를 연다', (tester) async {
+      final browser = savedBrowser(goneItems);
+      final inner = browser.responder!;
+      var lists = 0;
+      browser.responder = (url, method, body) async =>
+          isList(url) && ++lists > 1
+          ? HttpResult(200, jsonEncode(listWith([gone])))
+          : inner(url, method, body);
+      await mount(tester, '/saved', 1200, browser: browser, mode: 'api');
+      await tapText(tester, '최신 공개본에서 확인');
       expect(
-        browser.requests.map((r) => r.url),
-        contains(endsWith('/citizen/notices/$gone?snapshot_id=$snapshotId')),
+        browser.requests.last.url,
+        endsWith('/citizen/notices/$gone?snapshot_id=$snapshotId'),
       );
+      expect(find.text('최신 공개본에도 없는 소식이에요.'), findsNothing);
+    });
+
+    testWidgets('변경 소식 카드는 44px 이상 누르기 영역으로 상세를 연다', (tester) async {
+      await mount(
+        tester,
+        '/saved?changed=1',
+        390,
+        browser: savedBrowser({
+          noticeId: {'snapshot_id': 'old-snapshot', 'revision_id': 'saved-rev'},
+        }, detail: detailWithSavedRevision()),
+        mode: 'api',
+      );
+      final open = find
+          .ancestor(
+            of: find.text('합성 시민 공지 😀'),
+            matching: find.byType(Pressable),
+          )
+          .first;
+      expect(tester.getSize(open).height, greaterThanOrEqualTo(44));
+      expect(tester.widget<Pressable>(open).label, '합성 시민 공지 😀, 상세 보기');
     });
 
     testWidgets('목록에서 사라진 저장 공지를 관심정보에서 해제한다', (tester) async {
@@ -481,6 +663,40 @@ void main() {
       expect(state.saved, isEmpty);
       expect(jsonDecode(browser.read('yeogi-saved-v2-api')!)['items'], isEmpty);
       expect(find.text('내려간 합성 공지'), findsNothing);
+    });
+
+    testWidgets('저장 비교를 다시 시도해도 초점이 다시 시도로 돌아온다', (tester) async {
+      final browser = savedBrowser({
+        noticeId: {'snapshot_id': 'old-snapshot', 'revision_id': 'saved-rev'},
+      }, detail: detailWithSavedRevision());
+      final inner = browser.responder!;
+      var fail = true;
+      browser.responder = (url, method, body) async =>
+          fail && url.contains('/citizen/notices/$noticeId?')
+          ? HttpResult(503, error('DATABASE_UNAVAILABLE', retryable: true))
+          : inner(url, method, body);
+      await mount(
+        tester,
+        '/saved?changed=1',
+        390,
+        browser: browser,
+        mode: 'api',
+      );
+      expect(find.text('달라진 점을 불러오지 못했어요.'), findsOneWidget);
+      Future<void> retryByKeyboard() async {
+        Focus.of(tester.element(find.text('다시 시도'))).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+
+      await retryByKeyboard();
+      expect(find.text('달라진 점을 불러오지 못했어요.'), findsOneWidget);
+      expect(focusedOn('다시 시도'), isTrue);
+      fail = false;
+      await retryByKeyboard();
+      expect(find.text('신청 기간'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('320px 좁은 화면에서도 저장 비교와 해제 경로가 넘치지 않는다', (tester) async {
@@ -512,6 +728,13 @@ void main() {
       );
       expect(find.text('공개 목록을 불러오지 못했어요.'), findsOneWidget);
       expect(find.text('지금 공개 목록에 없는 저장 소식'), findsNothing);
+      // 키보드로 다시 시도해 또 실패해도 초점이 새로 그린 다시 시도로 돌아온다.
+      Focus.of(tester.element(find.text('다시 시도'))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('공개 목록을 불러오지 못했어요.'), findsOneWidget);
+      expect(focusedOn('다시 시도'), isTrue);
     });
   });
 }

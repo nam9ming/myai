@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
+import '../../core/keep_focus.dart';
 import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
@@ -658,66 +659,81 @@ class _CitizenChanges extends StatelessWidget {
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
     final changes = app.currentChanges;
+    final shown = mobile(context) ? 3 : 6;
     final error = app.changesError;
     final publications = app.changesWindow?['publications'];
+    // 확인 중·실패·0건 같은 상태 문구는 화면 읽기에 바로 알린다.
     Widget note(String text, {Color color = Palette.sub}) => Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: Text(text, style: type(12, color: color)),
-    );
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Palette.mist,
-        borderRadius: BorderRadius.circular(12),
+      child: Semantics(
+        liveRegion: true,
+        child: Text(text, style: type(12, color: color)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    );
+    // 다시 시도를 누르면 기다리는 동안 버튼이 사라진다. 초점은 이 구역이 지킨다(keepFocus).
+    return Focus(
+      skipTraversal: true,
+      child: Builder(
+        builder: (area) => Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Palette.mist,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const UiIcon('bell', size: 17, color: Palette.green),
-              const SizedBox(width: 8),
-              Text('달라진 소식', style: type(16, weight: FontWeight.w600)),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            publications is int
-                ? '최근 공개본 $publications개를 차례로 비교한 변경이에요. 신청 전 원문을 확인해주세요.'
-                : '최근 공개본끼리 비교한 변경이에요. 신청 전 원문을 확인해주세요.',
-            style: type(11, color: Palette.sub),
-          ),
-          if (app.changesLoading)
-            note('변경 내용을 확인하는 중이에요.')
-          else if (error != null) ...[
-            note(
-              error.code == 'SNAPSHOT_RETIRED'
-                  ? '새 공개본이 나와 지금 목록과 변경 내용을 맞춰 볼 수 없어요.'
-                  : '변경 내용을 불러오지 못했어요. 공지 목록은 그대로 볼 수 있어요.',
-            ),
-            const SizedBox(height: 10),
-            error.code == 'SNAPSHOT_RETIRED'
-                ? UiButton(
-                    '새 공개본으로 다시 보기',
-                    onTap: () => unawaited(app.reload()),
+              Row(
+                children: [
+                  const UiIcon('bell', size: 17, color: Palette.green),
+                  const SizedBox(width: 8),
+                  Text('달라진 소식', style: type(16, weight: FontWeight.w600)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                publications is int
+                    ? '최근 공개본 $publications개를 차례로 비교한 변경이에요. 신청 전 원문을 확인해주세요.'
+                    : '최근 공개본끼리 비교한 변경이에요. 신청 전 원문을 확인해주세요.',
+                style: type(11, color: Palette.sub),
+              ),
+              if (app.changesLoading)
+                note('변경 내용을 확인하는 중이에요.')
+              else if (error != null) ...[
+                note(
+                  error.code == 'SNAPSHOT_RETIRED'
+                      ? '새 공개본이 나와 지금 목록과 변경 내용을 맞춰 볼 수 없어요.'
+                      : '변경 내용을 불러오지 못했어요. 공지 목록은 그대로 볼 수 있어요.',
+                ),
+                const SizedBox(height: 10),
+                error.code == 'SNAPSHOT_RETIRED'
+                    ? UiButton(
+                        '새 공개본으로 다시 보기',
+                        onTap: () => unawaited(app.reload()),
+                      )
+                    : UiButton(
+                        '다시 시도',
+                        onTap: () =>
+                            unawaited(keepFocus(area, app.loadChanges())),
+                      ),
+              ] else ...[
+                // 한도에 찼어도 보일 변경이 화면 수만큼 있으면 잘린 것은 그보다 오래돼 어차피 보이지 않는다.
+                if (app.changesLimited && changes.length < shown)
+                  note(
+                    '조회 범위 제한 · 최근 변경 100건까지만 확인했어요. 그보다 앞선 변경은 빠졌을 수 있어요.',
+                    color: Palette.red,
                   )
-                : UiButton('다시 시도', onTap: () => unawaited(app.loadChanges())),
-          ] else ...[
-            if (app.changesLimited)
-              note(
-                '조회 범위 제한 · 서버가 종류별 조회를 지원하지 않아 최근 변경 100건까지만 확인했어요. 그보다 앞선 변경은 빠졌을 수 있어요.',
-                color: Palette.red,
-              )
-            else if (changes.isEmpty) ...[
-              note('최근 공개본에서 확인된 변경이 없어요.', color: Palette.ink),
-              note('처음 공개된 소식은 변경으로 세지 않아요.'),
+                else if (changes.isEmpty) ...[
+                  note('최근 공개본에서 확인된 변경이 없어요.', color: Palette.ink),
+                  note('처음 공개된 소식은 변경으로 세지 않아요.'),
+                ],
+              ],
+              if (!app.changesLoading && error == null)
+                for (final c in changes.take(shown)) _item(env, c),
             ],
-          ],
-          if (!app.changesLoading && error == null)
-            for (final c in changes.take(mobile(context) ? 3 : 6))
-              _item(env, c),
-        ],
+          ),
+        ),
       ),
     );
   }
