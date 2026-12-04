@@ -183,7 +183,8 @@ class CitizenAttachmentEvidenceTest {
             "namphung,period_without_purpose,other_periods", "namphung,period_not_stated,other_periods",
             "namphung,check_note_on_unknown,field_value.check_note", "partial,duplicate_position,attachments.position",
             "partial,status_reason_missing,attachments.status_reason", "partial,read_status_unknown,attachments.read_status",
-            "namphung,unknown_revision_key,events.revision", "namphung,unknown_attachment_key,attachments"})
+            "namphung,unknown_revision_key,events.revision", "namphung,unknown_attachment_key,attachments",
+            "namphung,empty_link_key,events.document_links", "namphung,empty_document_key,documents"})
     void reviewInputRejectsInvalidOptionalKeys(String name, String change, String field) throws Exception {
         var input = examples.input(examples.example(name), "synthetic", 0);
         var revision = (ObjectNode) input.path("events").get(0).path("revision");
@@ -218,6 +219,9 @@ class CitizenAttachmentEvidenceTest {
             case "status_reason_missing" -> attachment(attachments, 0).putNull("status_reason");
             case "read_status_unknown" -> attachment(attachments, 2).put("read_status", "pending");
             case "unknown_revision_key" -> revision.put("attachment_notes", "비공개 메모");
+            // 선택 키가 없는 객체는 이름이 빈 키도 받지 않는다(문서 연결은 공개본에 통째로 실린다).
+            case "empty_link_key" -> ((ObjectNode) input.path("events").get(0).path("document_links").get(0)).put("", "합성 내부 메모");
+            case "empty_document_key" -> ((ObjectNode) input.path("documents").get(0)).put("", "합성 내부 메모");
             default -> attachment(attachments, 0).put("raw_asset_path", "private/file.hwpx");
         }
         examples.writeSources(input, root);
@@ -329,7 +333,8 @@ class CitizenAttachmentEvidenceTest {
             "restricted_with_hash,attachments.disclosure", "restricted_with_version,attachments.document_version_id",
             "public_without_name,attachments.file_name", "attachment_user_info,attachments.official_url", "attachment_scheme_case,attachments.official_url",
             "locator_item,evidence.locator.item", "locator_missing,evidence.locator", "pair_code,locations.place_purposes",
-            "pairs_null,locations.place_purposes", "period_knowledge,other_periods", "periods_object,other_periods", "attached_role,document_links.role"})
+            "pairs_null,locations.place_purposes", "period_knowledge,other_periods", "periods_object,other_periods", "attached_role,document_links.role",
+            "empty_root_key,snapshot", "empty_source_key,sources", "empty_check_key,sources.checks", "empty_link_key,document_links"})
     void lookupStillRejectsBrokenStructureOrReferencesOfOptionalKeys(String change, String field) throws Exception {
         JsonNode example = examples.example("partial");
         Instant at = Instant.parse(example.path("created_at").asText());
@@ -359,6 +364,11 @@ class CitizenAttachmentEvidenceTest {
                 case "period_knowledge" -> ((ObjectNode) notice.path("other_periods").get(0)).putNull("value").put("knowledge", "not_applicable")
                         .put("reason", "합성").putArray("evidence_ids");
                 case "periods_object" -> notice.putObject("other_periods");
+                // 선택 키가 없는 객체는 이름이 빈 키도 정확 비교에서 걸린다.
+                case "empty_root_key" -> json.put("", "합성 내부 메모");
+                case "empty_source_key" -> ((ObjectNode) json.path("sources").get(0)).put("", "합성 내부 메모");
+                case "empty_check_key" -> ((ObjectNode) json.path("sources").get(0).path("checks").get(0)).put("", "합성 내부 메모");
+                case "empty_link_key" -> ((ObjectNode) notice.path("document_links").get(0)).put("", "합성 내부 메모");
                 default -> ((ObjectNode) notice.path("document_links").get(1)).put("role", "correction");
             }
         });

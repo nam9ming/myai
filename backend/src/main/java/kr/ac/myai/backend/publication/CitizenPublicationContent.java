@@ -293,7 +293,8 @@ public class CitizenPublicationContent {
         check(node != null && node.isObject(), path);
         var actual = new HashSet<String>();
         node.fieldNames().forEachRemaining(actual::add);
-        actual.removeAll(List.of(optional.split(" ")));
+        // 선택 키가 없으면 정확히 비교한다. "".split(" ")은 [""]라서 그대로 지우면 이름이 빈 키가 통과한다.
+        if (!optional.isEmpty()) actual.removeAll(List.of(optional.split(" ")));
         check(actual.equals(Set.of(fields.split(" "))), path);
     }
 
