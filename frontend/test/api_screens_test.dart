@@ -8,6 +8,11 @@ import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/features/notices/detail_page.dart';
 import 'package:yeogi_it/features/home/page.dart';
+import 'package:yeogi_it/features/notices/list_page.dart';
+import 'package:yeogi_it/core/maintenance.dart';
+import 'package:yeogi_it/core/skeleton.dart';
+import 'package:yeogi_it/app/app_state.dart';
+import 'package:yeogi_it/main.dart';
 
 import 'screens_test.dart' show mount, tapText;
 import 'support.dart';
@@ -194,5 +199,150 @@ void main() {
       tester.getTopLeft(find.byType(SaveButton).first).dx,
     );
     expect(tester.takeException(), isNull);
+  });
+  Finder bar(String label) => find.descendant(
+    of: find.byType(DetailActions),
+    matching: find.widgetWithText(UiButton, label),
+  );
+  const detailId = '20000000-0000-4000-8000-000000000004',
+      oldSnap = '30000000-0000-4000-8000-000000000001',
+      newSnap = '30000000-0000-4000-8000-000000000009';
+  final fallback = FakeBrowser();
+  // 옛 공개본으로 연 상세는 409(교체됨), 새 공개본 상세는 정상으로 답한다.
+  FakeBrowser retiring() => FakeBrowser()
+    ..responder = (url, method, body) async {
+      if (url.contains('/citizen/notices/$detailId') && url.contains(oldSnap))
+        return HttpResult(
+          409,
+          jsonEncode({
+            'error': {
+              'code': 'SNAPSHOT_RETIRED',
+              'message': '교체됨',
+              'field_errors': [],
+              'retryable': false,
+            },
+            'request_id': 'r9',
+            'current_snapshot_id': newSnap,
+          }),
+        );
+      if (url.contains('/citizen/notices/$detailId') && url.contains(newSnap))
+        return HttpResult(
+          200,
+          jsonEncode(
+            fixture('citizen-detail-response.json')..['snapshot_id'] = newSnap,
+          ),
+        );
+      return fallback.request(url, method: method, body: body);
+    };
+  testWidgets('모바일 API 상세를 기다리는 동안에도 아래 줄 목록으로가 보이고 목록으로 간다', (tester) async {
+    // 스켈레톤이 움직이지 않게 해 응답을 붙잡은 채 화면을 확인한다.
+    tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(
+      tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue,
+    );
+    final hold = Completer<void>();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (url.contains('/citizen/notices/$detailId')) await hold.future;
+        return fallback.request(url, method: method, body: body);
+      };
+    await mount(tester, detailPath, 390, browser: browser, mode: 'api');
+    expect(find.byType(DetailSkeleton), findsOneWidget);
+    expect(bar('목록으로'), findsOneWidget);
+    expect(bar('원문 보기'), findsNothing);
+    await tester.tap(bar('목록으로'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeListPage), findsOneWidget);
+    hold.complete();
+    await tester.pumpAndSettle();
+  });
+  testWidgets('모바일 API 목록부터 기다리는 동안에도 아래 줄 목록으로가 보인다', (tester) async {
+    final hold = Completer<void>();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (url.endsWith('/citizen/notices')) await hold.future;
+        return fallback.request(url, method: method, body: body);
+      };
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    tester.binding.platformDispatcher.defaultRouteNameTestValue =
+        '/detail?id=$detailId';
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.binding.platformDispatcher.clearDefaultRouteNameTestValue();
+    });
+    final state = AppState(prototype(), browser, mode: 'api');
+    unawaited(state.reload());
+    await tester.pumpWidget(YeogiApp(state: state));
+    await tester.pump();
+    await tester.pump(Skeleton.delay);
+    expect(state.loading, isTrue);
+    expect(bar('목록으로'), findsOneWidget);
+    hold.complete();
+    await tester.pumpAndSettle();
+    expect(bar('원문 보기'), findsOneWidget);
+  });
+  testWidgets('409 공개본 교체 상태에서 아래 뒤로는 목록으로 간다', (tester) async {
+    await mount(
+      tester,
+      '/detail?id=$detailId&snapshot_id=$oldSnap',
+      390,
+      browser: retiring(),
+      mode: 'api',
+    );
+    expect(find.text('새로운 공개본이 있어요.'), findsOneWidget);
+    expect(bar('원문 보기'), findsNothing);
+    await tester.tap(bar('목록으로'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeListPage), findsOneWidget);
+  });
+  testWidgets('409 공개본 교체에서 새 공개본으로 다시 보면 새 상세와 아래 원문 보기가 보인다', (tester) async {
+    await mount(
+      tester,
+      '/detail?id=$detailId&snapshot_id=$oldSnap',
+      390,
+      browser: retiring(),
+      mode: 'api',
+    );
+    await tapText(tester, '새 공개본으로 다시 보기');
+    expect(
+      tester.widget<NoticeDetailPage>(find.byType(NoticeDetailPage)).snapshot,
+      newSnap,
+    );
+    expect(find.text('공지에서 확인한 내용'), findsOneWidget);
+    expect(bar('원문 보기'), findsOneWidget);
+  });
+  testWidgets('상세 업데이트 안내(503)에서 다시 불러오면 아래 원문 보기도 돌아오고 눌린다', (tester) async {
+    var updating = true;
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        if (updating && url.contains('/citizen/notices/$detailId'))
+          return HttpResult(
+            503,
+            jsonEncode({
+              'error': {
+                'code': 'MAINTENANCE',
+                'message': '업데이트 중',
+                'retryable': true,
+              },
+            }),
+          );
+        return fallback.request(url, method: method, body: body);
+      };
+    MaintenancePanel.reset();
+    await mount(tester, detailPath, 390, browser: browser, mode: 'api');
+    expect(find.byType(MaintenancePanel), findsOneWidget);
+    expect(bar('목록으로'), findsOneWidget);
+    expect(bar('원문 보기'), findsNothing);
+    updating = false;
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pumpAndSettle();
+    expect(find.byType(MaintenancePanel), findsNothing);
+    expect(bar('원문 보기'), findsOneWidget);
+    await tester.tap(bar('원문 보기'));
+    await tester.pumpAndSettle();
+    expect(find.text('예시 소식 안내'), findsOneWidget);
   });
 }

@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/browser_stub.dart';
 import 'package:yeogi_it/data/repositories.dart';
@@ -30,6 +34,8 @@ class FakeBrowser extends MemoryBrowserServices {
   bool failWrites = false;
   bool locationAllowed = false;
   int locationRequests = 0;
+  // 정하면 위치 응답을 이것이 끝날 때까지 늦춘다.
+  Completer<bool>? locationReply;
   @override
   void write(String key, String value) {
     if (failWrites) throw StateError('blocked');
@@ -39,7 +45,7 @@ class FakeBrowser extends MemoryBrowserServices {
   @override
   Future<bool> requestLocation() async {
     locationRequests++;
-    return locationAllowed;
+    return locationReply?.future ?? locationAllowed;
   }
 
   @override
@@ -83,4 +89,65 @@ class FakeBrowser extends MemoryBrowserServices {
       return HttpResult(200, jsonEncode(fixture('matches-response.json')));
     return HttpResult(200, jsonEncode(fixture('event-response.json')));
   }
+}
+
+PlatformRouteInformationProvider routeProvider(WidgetTester tester) =>
+    tester
+            .widgetList<Router<dynamic>>(
+              find.byWidgetPredicate((w) => w is Router<dynamic>),
+            )
+            .first
+            .routeInformationProvider!
+        as PlatformRouteInformationProvider;
+
+/// 브라우저 기록 흉내. 라우터가 엔진에 알린 항목(주소·상태·교체 여부)을 실제 브라우저처럼 쌓고,
+/// 뒤로·앞으로는 그 항목을 상태째 돌려준다. 앱 뒤로(history.back)는 [attach]의 delay 뒤에 알린다.
+class FakeHistory {
+  final entries = <RouteInformation>[];
+  var index = -1, backs = 0;
+  late PlatformRouteInformationProvider provider;
+  FakeHistory(WidgetTester tester) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.navigation, (call) async {
+      if (call.method != 'routeInformationUpdated') return null;
+      final args = call.arguments as Map;
+      final info = RouteInformation(
+        uri: Uri.parse(args['uri'] as String),
+        state: args['state'],
+      );
+      if (args['replace'] == true && index >= 0) {
+        entries[index] = info;
+      } else {
+        entries.removeRange(index + 1, entries.length);
+        entries.add(info);
+        index++;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.navigation, null),
+    );
+  }
+
+  /// 앱을 띄운 뒤 부른다. respond가 false면 브라우저가 history.back을 받고도 알리지 않는다.
+  void attach(
+    WidgetTester tester,
+    FakeBrowser browser, {
+    Duration delay = const Duration(milliseconds: 5),
+    bool respond = true,
+  }) {
+    provider = routeProvider(tester);
+    browser.onBack = () {
+      backs++;
+      if (respond) Timer(delay, () => unawaited(go(-1)));
+    };
+  }
+
+  Future<void> go(int delta) async {
+    if (index + delta < 0 || index + delta >= entries.length) return;
+    index += delta;
+    await provider.didPushRouteInformation(entries[index]);
+  }
+
+  String get uri => entries[index].uri.toString();
 }

@@ -318,6 +318,8 @@ class AppState extends ChangeNotifier {
 
   void retryDetail(String id, {String? snapshot}) {
     _details.remove('$id:${snapshot ?? repository.snapshot}');
+    // 본문과 아래 고정 줄이 같은 새 조회를 보게 다시 그린다.
+    notifyListeners();
   }
 
   void refreshSaved(Notice notice) {

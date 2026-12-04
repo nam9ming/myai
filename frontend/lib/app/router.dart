@@ -8,10 +8,14 @@ import '../data/models.dart';
 
 class AppRoute {
   final Uri uri;
-  const AppRoute(this.uri);
+  // 이 탭에서 앱이 쌓은 브라우저 기록 속 위치. 기록 상태(state)에 적어 두어 뒤로·앞으로 때 그대로 돌아온다.
+  final int? at;
+  const AppRoute(this.uri, {this.at});
   String get path => uri.path;
   Map<String, String> get params => uri.queryParameters;
-  factory AppRoute.parse(Uri input) {
+  bool get isList => path == '/list' || path == '/search';
+  AppRoute withAt(int value) => AppRoute(uri, at: value);
+  factory AppRoute.parse(Uri input, {int? at}) {
     var uri = input;
     if (uri.fragment.startsWith('/')) uri = Uri.parse(uri.fragment);
     final path = uri.path.isEmpty ? '/' : uri.path;
@@ -28,17 +32,27 @@ class AppRoute {
     }
     return AppRoute(
       Uri(path: path, queryParameters: params.isEmpty ? null : params),
+      at: at,
     );
   }
 }
 
 class AppRouteParser extends RouteInformationParser<AppRoute> {
   @override
-  Future<AppRoute> parseRouteInformation(RouteInformation information) async =>
-      AppRoute.parse(information.uri);
+  Future<AppRoute> parseRouteInformation(RouteInformation information) async {
+    final state = information.state;
+    final at = state is Map && state['at'] is num
+        ? (state['at'] as num).toInt()
+        : null;
+    return AppRoute.parse(information.uri, at: at);
+  }
+
   @override
   RouteInformation restoreRouteInformation(AppRoute configuration) =>
-      RouteInformation(uri: configuration.uri);
+      RouteInformation(
+        uri: configuration.uri,
+        state: configuration.at == null ? null : {'at': configuration.at},
+      );
 }
 
 class AppRouter extends RouterDelegate<AppRoute>
@@ -47,18 +61,23 @@ class AppRouter extends RouterDelegate<AppRoute>
   @override
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
   AppRoute route = AppRoute(Uri(path: '/'));
-  final List<AppRoute> history = [];
   final Map<String, double> scrollOffsets = {};
-  // 상세로 떠난 화면 주소 → 연 공지. 돌아오면 그 카드로 초점을 돌려준다.
-  final Map<String, String> openedFrom = {};
-  // 브라우저가 이전 화면을 알려 주기 전 앱 뒤로를 또 눌러도 두 번 가지 않게 잠근다.
-  // 알림이 오지 않아도 잠시 뒤 저절로 풀려 앱 뒤로가 멈추지 않는다(타이머가 살아 있는 동안만 잠금).
-  static const backLock = Duration(milliseconds: 800);
-  Timer? _leaving;
-  void _unlock() {
-    _leaving?.cancel();
-    _leaving = null;
-  }
+  // 위치(at)별 화면과, 그 화면에서 상세를 열 때 누른 요소(Pressable.returnTag).
+  final Map<int, AppRoute> _entries = {};
+  final Map<int, String> _tapped = {};
+  String? _tap;
+
+  /// 뒤로·앞으로로 돌아온 화면이면 그 화면에서 상세를 열 때 누른 요소. 그 요소로 초점을 돌려준다.
+  String? returnFocus;
+
+  // 앱 뒤로·목록으로를 누른 뒤 잠깐 다른 이동을 받지 않는다. 바뀐 화면의 같은 자리(아래 탭 '홈')를
+  // 이어 누르거나 시스템 뒤로가 겹쳐도 한 번만 움직인다.
+  static const backSettle = Duration(milliseconds: 350);
+  // 브라우저가 이 시간 안에 이전 화면을 알리지 않으면 앱이 같은 목표로 직접 옮긴다. 그동안 앱 뒤로를 다시 보내지 않는다.
+  static const backTimeout = Duration(seconds: 1);
+  Timer? _settle, _waiting;
+  bool get _busy =>
+      (_settle?.isActive ?? false) || (_waiting?.isActive ?? false);
 
   final toastMessage = ValueNotifier<String?>(null);
   Timer? _toastTimer;
@@ -76,56 +95,125 @@ class AppRouter extends RouterDelegate<AppRoute>
   @override
   void dispose() {
     _toastTimer?.cancel();
-    _unlock();
+    _settle?.cancel();
+    _waiting?.cancel();
     toastMessage.dispose();
     super.dispose();
   }
 
   @override
   AppRoute get currentConfiguration => route;
+  int get _at => route.at ?? 0;
+
+  /// 앱 안에 돌아갈 이전 화면이 있는지. 없으면(링크 직접 진입·새로고침) 뒤로 가기는 목록으로 간다.
+  bool get canGoBack => _at > 0;
+
+  /// 상세를 여는 요소를 누를 때 부른다. 다음 이동이 그 요소를 이 화면 기록에 붙인다.
+  void markReturn(String tag) => _tap = tag;
+
   void go(String path, [Map<String, String> params = const {}]) {
-    final next = AppRoute.parse(
-      Uri(path: path, queryParameters: params.isEmpty ? null : params),
+    if (_settle?.isActive ?? false) {
+      _tap = null;
+      return;
+    }
+    _push(
+      AppRoute.parse(
+        Uri(path: path, queryParameters: params.isEmpty ? null : params),
+      ),
     );
+  }
+
+  void _push(AppRoute next, {String? focus}) {
+    final tapped = _tap;
+    _tap = null;
     if (next.uri == route.uri) return;
-    if (next.path == '/detail' && next.params['id'] != null)
-      openedFrom[route.uri.toString()] = next.params['id']!;
-    _unlock();
-    if (history.isEmpty) history.add(route);
-    history.add(next);
-    route = next;
+    // 목록·검색에서 연 상세는 그 목록 주소를 함께 적는다. 새로고침 뒤 '목록으로'가 같은 보기·조건으로 간다.
+    final from = route.path == '/detail' ? route.params['from'] : null;
+    if (next.path == '/detail' && next.params['from'] == null) {
+      final origin = route.isList ? route.uri.toString() : from;
+      if (origin != null)
+        next = AppRoute(
+          next.uri.replace(queryParameters: {...next.params, 'from': origin}),
+        );
+    }
+    final at = _at + 1;
+    if (tapped != null) {
+      _tapped[_at] = tapped;
+    } else {
+      _tapped.remove(_at);
+    }
+    // 브라우저처럼 새 기록을 쌓으면 그 뒤(앞으로 가기) 기록은 버린다.
+    _entries.removeWhere((key, _) => key >= at);
+    _tapped.removeWhere((key, _) => key >= at);
+    route = next.withAt(at);
+    _entries[at] = route;
+    returnFocus = focus;
     notifyListeners();
   }
 
-  /// 앱 안에 돌아갈 이전 화면이 있는지. 없으면(링크 직접 진입·새로고침) 뒤로 가기는 목록으로 간다.
-  bool get canGoBack => history.length > 1;
+  // 기록이 없을 때 '목록으로'가 갈 곳: 상세 주소에 적힌 목록·검색, 없거나 다른 곳이면 전체 목록.
+  AppRoute _listFor(AppRoute current) {
+    final from = Uri.tryParse(current.params['from'] ?? '');
+    final origin = from == null || from.path.isEmpty
+        ? null
+        : AppRoute.parse(from);
+    return origin != null && origin.isList
+        ? origin
+        : AppRoute(Uri(path: '/list'));
+  }
 
   void back() {
-    if (_leaving?.isActive ?? false) return;
-    if (canGoBack) {
-      _leaving = Timer(backLock, () {});
-      state.browser.back();
-    } else {
-      go('/list');
-    }
+    if (_busy) return;
+    _settle = Timer(backSettle, () {});
+    if (!canGoBack) return _push(_listFor(route));
+    final from = _at, target = _entries[from - 1];
+    _waiting = Timer(backTimeout, () {
+      if (_at != from) return;
+      _push(
+        target ?? _listFor(route),
+        focus: target == null ? null : _tapped[from - 1],
+      );
+    });
+    state.browser.back();
+  }
+
+  /// 정해진 이전 단계로 돌아갈 때(온보딩). 바로 앞 기록이 그 단계면 브라우저 뒤로로 되감고,
+  /// 아니면(단계 주소로 바로 들어온 경우 등) 지금 기록을 그 단계로 바꿔 쓴다(Router.neglect로 감싸 부른다).
+  void backTo(String path, Map<String, String> params) {
+    final target = AppRoute.parse(Uri(path: path, queryParameters: params));
+    if (_entries[_at - 1]?.uri == target.uri) return back();
+    if (_busy) return;
+    _settle = Timer(backSettle, () {});
+    route = target.withAt(_at);
+    _entries[_at] = route;
+    returnFocus = null;
+    notifyListeners();
   }
 
   @override
   Future<void> setNewRoutePath(AppRoute configuration) async {
-    _unlock();
-    if (configuration.path == '/') {
-      route = AppRoute(
-        Uri(path: state.settings.onboarded ? '/home' : '/start'),
-      );
-    } else {
-      route = configuration;
+    _waiting?.cancel();
+    final next = configuration.path == '/'
+        ? AppRoute(Uri(path: state.settings.onboarded ? '/home' : '/start'))
+        : configuration;
+    // 브라우저가 돌려준 위치를 따른다. 위치가 없으면(첫 화면·주소창 입력) 바로 앞뒤 기록과 견주어 정한다.
+    final at =
+        configuration.at ??
+        (route.path == '/' || next.uri == route.uri
+            ? _at
+            : _entries[_at - 1]?.uri == next.uri
+            ? _at - 1
+            : _entries[_at + 1]?.uri == next.uri
+            ? _at + 1
+            : _at + 1);
+    final known = _entries[at]?.uri == next.uri;
+    if (!known) {
+      _entries.removeWhere((key, _) => key > at);
+      _tapped.removeWhere((key, _) => key >= at);
     }
-    final existing = history.lastIndexWhere((r) => r.uri == route.uri);
-    if (existing >= 0) {
-      history.removeRange(existing + 1, history.length);
-    } else {
-      history.add(route);
-    }
+    returnFocus = known ? _tapped[at] : null;
+    route = next.withAt(at);
+    _entries[at] = route;
   }
 
   @override

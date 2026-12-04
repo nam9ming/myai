@@ -462,7 +462,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               ),
             ),
           const SizedBox(height: 15),
-          // 모바일은 아래 고정 줄을 뒤로 가기에 쓰므로 저장만 요약 안(첫 화면 아래쪽, 엄지가 닿는 곳)에 둔다.
+          // 모바일은 아래 고정 줄을 뒤로 가기에 쓰므로 저장만 요약 안(엄지가 닿는 화면 아래쪽)에 둔다.
+          // 높이 약 720px 이상이면 첫 화면에 보이고, 그보다 낮으면 조금 내려야 보인다.
           small ? SaveButton(n, labeled: true) : _actions(context, n),
           const SizedBox(height: 13),
           Text(
