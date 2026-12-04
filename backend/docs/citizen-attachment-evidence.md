@@ -46,7 +46,7 @@
 | --- | --- | --- |
 | 휴대전화·주민번호·전자우편 패턴 | 사실 `reason`·`purpose`·`check_note`, 첨부 `status_reason`·`file_name`, 관계 `reason`, 첨부 인용 | `field_value.*`, `attachments.*`, `relations.reason`, `evidence.quote` |
 | 길이(code point) | 첨부 인용 300, 공지별 첨부 인용 합 2,000, `status_reason`·`check_note` 200, `purpose` 100, `file_name` 255 | 위와 같음 |
-| 링크 정책 | `sources[].official_url`, `attachments[].official_url`의 경로 매개변수(`;jsessionid`)와 세션·서명·일회성 query 키 | `sources.official_url`, `attachments.official_url` |
+| 링크 정책 | `sources[].official_url`, `attachments[].official_url`의 경로 매개변수(`;jsessionid`, `%3B`로 적은 것 포함)와 세션·서명·일회성 query 키 | `sources.official_url`, `attachments.official_url` |
 | 접수처·제출처 용도 쌍 | 첨부를 확인한 공지에서, 확정한(`known`) 장소의 근거 인용에 '제출·접수·열람'이 있는데 쌍이 없는 경우 | `locations.place_purposes` |
 
 - 기존 revision도 새 공개본에 들어가면 개인정보 패턴과 링크 정책을 받는다. 그래서 운영에서 처음 발행하기 전에 `preview`로 먼저 확인한다.

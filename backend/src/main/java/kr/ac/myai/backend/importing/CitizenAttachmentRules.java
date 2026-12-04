@@ -311,7 +311,8 @@ public final class CitizenAttachmentRules {
     public static boolean publishUrl(String url) {
         try {
             URI uri = URI.create(url);
-            if (uri.getRawPath() != null && uri.getRawPath().contains(";")) return false;
+            // 풀어 쓴 경로로 본다. %3B로 적은 세미콜론도 서버가 풀어 해석할 수 있고 세션 값이 글자로 남는다.
+            if (uri.getPath() != null && uri.getPath().contains(";")) return false;
             if (uri.getRawQuery() == null) return true;
             for (String part : uri.getRawQuery().split("&")) {
                 String key = part.contains("=") ? part.substring(0, part.indexOf('=')) : part;

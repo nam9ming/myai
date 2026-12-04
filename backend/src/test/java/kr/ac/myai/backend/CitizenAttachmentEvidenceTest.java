@@ -409,6 +409,10 @@ class CitizenAttachmentEvidenceTest {
         }
         // 새 발행 정책은 인코딩한 키 이름도 풀어서 본다.
         assertThat(CitizenAttachmentRules.publishUrl("https://example.org/file?%74oken=1")).isFalse();
+        // 인코딩한 세미콜론도 경로 매개변수로 본다. query 키와 같은 기준이다.
+        for (String encoded : List.of("%3Bjsessionid=1", "%3bjsessionid=1")) {
+            assertThat(CitizenAttachmentRules.publishUrl("https://example.org/file" + encoded)).as(encoded).isFalse();
+        }
         assertThat(CitizenAttachmentRules.publishUrl("https://example.org/file?mId=0501&bIdx=1&currentPage=2&searchKeyword=%EA%B0%80")).isTrue();
     }
 
