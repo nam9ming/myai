@@ -212,8 +212,8 @@ python3.13 -B -m processing.collection.media store \
 ### 공개 공지 전체 첨부 일괄 수집·형식 판정
 
 운영 공개 API(`https://noctide.dev/api/v1/citizen/notices`)의 공지마다 원문(`sources[].official_url`)을 받아 첨부를 내려받고 공지·원문·첨부 연결 목록을 만든다. 위 `media inspect/store`의 운영자 확인 절차를 대신하지 않는 조사용 수집이다.
-- 출력은 이 저장소의 `data/private` 바로 아래 폴더에만 쓴다.
-- worktree에서는 같은 저장소 본 작업 트리(`git rev-parse --git-common-dir`의 부모)의 `data/private`만 `--private-root`로 받는다.
+- 출력은 같은 저장소 본 작업 트리(`git rev-parse --git-common-dir`의 부모)의 `data/private` 바로 아래 폴더에만 쓴다. 승인하는 루트는 이 하나뿐이다.
+- worktree에서 실행하면 `--out`에 본 저장소 쪽 절대 경로를 준다(worktree의 `data/private`는 받지 않는다).
 
 ```sh
 python3.13 -B -m processing.collection.attachments collect \
@@ -244,23 +244,25 @@ Chrome 차단 설정의 수동 확인(2026-12-05, Chrome 158.0.8127.108): `Chrom
 - Chrome을 바꾸면 이 확인을 다시 한다.
 
 - 첨부 후보는 원문 종류별 기존 파서로 읽는다. 시청·도서관·안성배움e·읍면동·문화도시·축제포털은 `parse_board_media`/`parse_library_media`, 고시·공고는 목록 행 대조를 뺀 `parse_gosi_attachments`, 안성배움e 강좌는 `parse_course_detail`을 쓴다.
-  - 기존 파서가 없는 페이지나, 형식 차이로 기존 파서가 거부한 페이지는 범용 추출로 대신하고 거부 사유를 `parser_error`에 남긴다. 범용 추출 대상은 내려받기 스크립트(`fn_egov_downFile`·`goDownload`)·`FileDown.do` 링크, 같은 누리집의 직접 파일 링크·본문 이미지다. 직접 링크는 브라우저처럼 공백·한글을 UTF-8 퍼센트 인코딩한다. 사이트 장식(`/img/`·`/images/`·`KOGL` 경로, 로고·아이콘·버튼·배너 이름)과 외부 지도·CDN은 뺀다.
-  - 다른 게시물·다른 게시판·없는 게시물(번호 불일치, 빈 제목 등)이면 범용 추출로 넘기지 않고 `parse_failed`로 둔다. 범용 추출로 후보가 0건이면 첨부 유무를 확정할 수 없으므로 `no_candidates`, 기존 파서가 0건을 확인하면 `no_attachments`다.
-  - 고시 `goDownload` 링크의 주소는 원문 HTML의 인자로 페이지 스크립트와 같은 `encodeURI` 규칙으로 만든다(`url_source=script_arguments`). 브라우저가 javascript: 주소를 실행하며 바꾸는 글자(`%`·역슬래시·제어 문자)가 있으면 만들지 않는다.
+  - 기존 파서가 있는 원문은 그 파서만 쓴다. 다른 게시물·다른 게시판·없는 게시물(번호 불일치, 빈 제목 등)이든 형식 변경이든 기존 파서가 거부하면 `parse_failed`로 둔다. 번호·게시판을 마크업과 따로 확인할 수 없어 범용 추출로 대신하지 않는다(2026-12-05 자료에서 이렇게 대신한 원문은 0건이었다).
+  - 범용 추출은 기존 파서가 없는 원문에만 쓴다. 대상은 내려받기 스크립트(`fn_egov_downFile`·`goDownload`)·`FileDown.do` 링크, 같은 누리집의 직접 파일 링크·본문 이미지다. 사이트 머리·꼬리·메뉴 영역(`header`·`footer`·`nav` 요소, `header`·`footer`·`gnb`·`lnb` 등의 id·class)은 보지 않는다. 직접 링크는 브라우저처럼 공백·한글을 UTF-8 퍼센트 인코딩한다. 이미지와 이미지 링크에서는 사이트 장식(`/img/`·`/images/`·`KOGL` 경로, 로고·아이콘·버튼·배너 이름)을 빼고, 문서 링크(PDF·HWP 등)에는 이 규칙을 쓰지 않는다. 외부 지도·CDN은 뺀다. 후보가 0건이면 첨부 유무를 확정할 수 없으므로 `no_candidates`, 기존 파서가 0건을 확인하면 `no_attachments`다.
+  - 기존 고시 파서가 좁은 글자 집합 밖(`@` 등)이라 주소를 만들지 않은 링크는 그 링크 자신의 `goDownload` 인자로 페이지 스크립트와 같은 `encodeURI` 규칙의 주소를 만든다(`url_source=script_arguments`, 표시 이름으로 대조하지 않음). 브라우저가 javascript: 주소를 실행하며 바꾸는 글자(`%`·역슬래시·제어 문자)가 있으면 만들지 않는다.
   - 행사 팝업 상세 JSON은 기존 `parse_event_detail`로 요청한 `idx`와 응답의 `idx`·제목을 대조한 뒤 `attachId`·`attachFileSn`을 읽는다.
   - 행사 API 목록은 apiKey 없이 응답하지 않으므로 `--event-archive` 보관 원본에서 제목이 같은 행의 `THUMBNAIL`을 첨부로 본다. 보관 전체에 같은 제목이면서 첨부가 다른 행이 있으면 고르지 않는다.
   - 복지로 상세는 `--welfare-archive`의 복지 API 상세(`welfare_api.parse_detail`)의 서식·자료(`basfrmList`) 주소를 첨부로 본다.
 - 원문 페이지는 `www.anseong.go.kr`·`reservation.anseong.go.kr`, 첨부는 `www.anseong.go.kr`·`eminwon.anseong.go.kr`·`reservation.anseong.go.kr`·`www.bokjiro.go.kr`만 요청하고 그 밖은 목록에만 남긴다.
   - 주소에 역슬래시·공백·제어 문자·ASCII 밖 글자·사용자 정보·포트가 있으면 받지 않는다(`rejected_url`). 검사한 https 호스트·경로·질의로 다시 조립한다.
   - HTTP는 이름 해석 결과가 모두 공인 IP일 때만, 확인한 그 IP의 443으로 연결한다(SNI는 호스트 이름). 리디렉션은 따르지 않는다.
-  - 한 번의 전송(연결·머리·본문)은 한도에 비례한 마감 시각(8MiB 약 114초, 50MiB 약 554초)을 넘지 않는다(`_fetch(deadline=…)`, 기존 수집기는 그대로).
+  - 한 번의 전송은 한도에 비례한 마감 시각(8MiB 약 114초, 50MiB 약 554초)에 감시 타이머가 소켓을 닫아, 머리·본문이 조금씩 계속 와도 그때 끝난다. 끊겨 짧아진 본문은 받지 않는다. 연결은 남은 시간 안의 대기로 제한하며 이름 해석(getaddrinfo)만 마감 밖이다(`_fetch(deadline=…)`, 기존 수집기는 그대로).
   - 요청은 하나씩, 0.8초와 robots.txt `Crawl-delay` 중 긴 간격으로 보낸다. 연결 실패·시간 초과·HTTP 5xx만 2회 다시 요청한다. 파일당 한도는 기존 매체 보관과 같은 8MiB다.
-- robots.txt는 `robots.py`와 같은 기준으로 다룬다. 원문을 받지 못하면(HTTP 200 밖·연결 실패·시간 초과) 규칙 없이 진행하고(`unavailable`, 2026-11-29 결정), HTTP 200인데 읽거나 해석하지 못하면 멈춘다. robots가 막은 원문 페이지는 요청하지 않는다(`page_skipped_robots`).
+- robots.txt는 `robots.py`와 같은 기준으로 다룬다. 원문을 받지 못하면(HTTP 200 밖·연결 실패·시간 초과) 규칙 없이 진행하고(`unavailable`, 2026-11-29 결정), HTTP 200인데 읽거나 해석하지 못하면 멈춘다. robots가 막은 원문 페이지는 요청하지 않는다(`page_skipped_robots`). 받지 못한 조회도 `robots/<호스트>.txt`를 빈 파일로 바꿔 남겨, 보관 규칙을 읽는 `collect --reuse-pages`·`complete`가 예전 규칙으로 되돌아가지 않는다.
 - `complete`는 받지 못한 항목을 차례로 보완한다. 받는 방법은 요청마다 지금의 robots 판정으로 정한다(막힌 주소는 브라우저, 그 밖은 원래 방법).
   - robots가 막은 주소와 HTTP 401·403·오류 응답(HTML·JSON)은 헤드리스 Chrome으로 받는다(`fetch_method=browser`).
   - 8MiB를 넘은 첨부는 50MiB까지 다시 받는다(`size_limit`).
-  - 일시 오류(연결 실패·시간 초과·5xx·브라우저 오류)는 다음 실행에서 모두 3회까지 다시 시도한다(`retryable`·`attempts`). 다운로드 한 건의 예외는 그 줄의 일시 실패로 남기고 다음 항목으로 넘어간다. 같은 실행에서 브라우저 오류가 세 번 이어지면 멈춘다.
-  - 예전 방식(화면 이동·내려받기 관리자)으로 받은 브라우저 항목 가운데 응답 주소가 요청과 다르거나 서로 다른 주소가 같은 SHA-256인 줄은 `recheck_pending`을 붙여, 고친 방식으로 받을 때까지 다시 확인한다.
+  - 일시 오류(연결 실패·시간 초과·5xx·브라우저 오류)는 다음 실행에서 모두 3회까지 다시 시도한다(`retryable`·`attempts`, `collect --reuse-pages`도 횟수를 옮긴다). 다운로드 한 건의 예외는 그 줄의 일시 실패로 남기고 다음 항목으로 넘어간다.
+  - 브라우저 세션·드라이버·DevTools 오류만 세션을 버리고 센다. 같은 실행에서 세 번 이어지면 세 번째 결과까지 줄에 적고 멈춘다. 서버 5xx·시간 초과는 세션을 그대로 쓴다.
+  - 브라우저를 띄우지 못하면(selenium 미설치·드라이버 없음 등) 줄을 바꾸지 않고 멈춘다. 띄우는 중 설정 단계에서 실패해도 띄운 Chrome과 프로필을 정리한다.
+  - 저장한 줄은 다시 받지 않는다. 예전 방식(화면 이동·내려받기 관리자)으로 받은 브라우저 저장 줄의 재확인은 2026-12-05에 끝냈다. 응답 주소가 요청과 다르거나 서로 다른 주소가 같은 해시인 줄 43줄과 링크 누르기 2줄을 다시 받아 해시가 바뀐 줄은 0건이었고, 예전 방식 브라우저 저장 148줄 가운데 그 조건에 걸리는 줄은 더 없다. 그래서 그 장치(`recheck_pending`·`fetch_version` 등)와 저장 파일 다시 판정은 지웠다.
 - 브라우저는 첨부·원문을 화면으로 열지 않고, 내려받기 관리자는 거부로 둔다.
   - DevTools(`Fetch.requestPaused`)로 모든 문서 탐색을 가로챈다. 수집기가 직접 응답하는 같은 출처 빈 문서(`https://<호스트>/__yeogi_it_context__`, `text/plain`)만 열고, 다른 문서 요청은 네트워크로 보내지 않고 막는다.
   - 첨부는 그 문서에서 `fetch(요청 주소, redirect: "manual")`로 받는다. 스트림은 한도+1바이트에서 취소하고, 전송 시간이 다하면 `AbortController`로 요청을 취소한다. 응답 주소가 요청 주소와 정확히 같을 때만 저장한다(`final_url`).
@@ -271,7 +273,7 @@ Chrome 차단 설정의 수동 확인(2026-12-05, Chrome 158.0.8127.108): `Chrom
   - 부모 원문은 `pages/<내용 SHA-256>.html`이라 다시 받아도 이전 원문을 덮어쓰지 않는다.
 - manifest는 줄을 지우지 않는다.
   - 같은 공지·원문의 저장 줄이 새 결과에 없으면(원문 실패·점검 화면·첨부 삭제) `absent_since`를 붙여 남긴다. 다시 받다 실패한 첨부는 전에 저장한 줄을 남긴다.
-  - 이번 공지 목록에 없는 공지·원문의 줄은 수집이 중단 없이 끝났을 때만 `stale`을 붙인다. `complete`는 그 줄을 건너뛰고 `report`는 따로 센다.
+  - 이번 공지 목록에 없는 공지·원문의 줄은 수집이 중단 없이 끝났을 때만 `stale`을 붙인다. `complete`는 그 줄을 건너뛰고 `report`는 따로 센다. 다시 목록에 들어온 공지의 줄은 `stale`을 뗀다(원문 실패로 `absent_since`를 붙일 때도). `--extra-url`로 받은 줄도 다음 수집에서 그 옵션을 빼면 `stale`이 된다.
   - 바꾸기 전 내용은 `manifest.prev.jsonl`에 둔다. 읽을 때는 `\n`으로만 나눈다(제목의 U+2028 등).
 - 같은 첨부 주소는 한 번만 요청하고 파일은 `files/<SHA-256>.<판정 형식>`으로 한 번만 저장한다. robots.txt는 `robots/`, 공개 API 응답은 `notices.json`에 둔다. `manifest.jsonl`에는 공지×첨부마다(첨부가 없거나 원문 실패면 공지당 한 줄) 다음을 남긴다.
   - 원문 주소·게시판 종류·첨부 순번·게시판 표기 이름
@@ -285,7 +287,8 @@ Chrome 차단 설정의 수동 확인(2026-12-05, Chrome 158.0.8127.108): `Chrom
   - HTML 조각·스크립트만 있는 오류·JSON·빈 응답은 저장하지 않고 `failed`로 둔다. 평문·판정 불가는 저장하되 `saved_unverified`로 둔다.
 - 고시·공고 첨부에는 공시송달 명단 같은 개인정보가 있을 수 있다.
   - 고시·공고 첨부는 기본으로 `personal_data_suspected=true`이다. 그 밖에는 파일 이름·게시판 표기·원문 제목·ZIP 항목 이름에 `공시송달`·`명단`·`명부`·`체납`·`수급자` 등이 보이면(공백 무시) 표시한다. 내용은 열지 않는다.
-  - 표시는 최종 파일 이름이 정해진 뒤 다시 판정한다. `report`는 저장된 표시와 지금 재판정 가운데 하나라도 참이면 건수만 센다. 그런 줄은 표기 이름·주소·파일 경로·자유 형식 사유를 어떤 출력에도 싣지 않는다(대조 해시도 저장 줄 수만 낸다).
+  - 표시는 최종 파일 이름이 정해진 뒤 다시 판정하고, 한 번 붙은 표시는 `collect`·`complete`가 다시 만든 줄에서도 지우지 않는다.
+  - `report`는 저장된 표시와 지금 재판정 가운데 하나라도 참인 줄을 모든 집계 전에 떼어, 상태·종류별 건수와 형식 불일치·실패 건수만 낸다. 그런 줄의 표기 이름·주소·파일 경로·자유 형식 사유·호스트 이름·크기는 어떤 출력에도 싣지 않는다. 공지·원문 수와 대조 해시의 저장 줄 수만 전체 줄로 센다.
   - 파일은 `data/private` 밖으로 옮기지 않는다.
 - `report`는 단계별 저장 건수(`saved_items_by_stage`)와 끝내 받지 못한 항목의 사유별 건수(`unresolved_by_reason`)를 낸다.
 

@@ -425,8 +425,12 @@ def _parsed_detail(text: str, notice_id: str) -> _GosiParser:
 
 
 def parse_gosi_attachments(text: str, *, notice_id: str) -> list[dict]:
-    """목록 행 대조 없이 상세의 첨부 후보만 읽는다(공개 공지 전체 첨부 수집용). 구조 검사는 상세 파서와 같다."""
-    return _parsed_detail(text, notice_id).attachments
+    """목록 행 대조 없이 상세의 첨부 후보만 읽는다(공개 공지 전체 첨부 수집용). 구조 검사는 상세 파서와 같다.
+
+    `arguments`는 그 링크의 goDownload 인자다(주소를 만들지 못한 링크를 수집기가 같은 자리의 인자로 다시 만든다).
+    """
+    parser = _parsed_detail(text, notice_id)
+    return [{**item, "arguments": arguments} for item, arguments in zip(parser.attachments, parser.downloads)]
 
 
 def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:

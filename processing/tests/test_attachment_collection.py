@@ -9,6 +9,7 @@ import socket
 import subprocess
 from tempfile import TemporaryDirectory
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -16,7 +17,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from processing.collection import attachments, official_web
 from processing.collection.attachments import (
     CONTEXT_PATH, BrowserError, ChromeDownloader, DevToolsSocket, OutputDir, PinnedHTTPSConnection, RejectedHost,
-    _plan, approved_private_roots, browser_arguments, checked_url, collect, complete, detect_format,
+    _plan, browser_arguments, checked_url, collect, complete, detect_format, main_private_root,
     disposition_name, go_download_url, name_format, page_media, public_address, read_manifest, summarize,
     write_manifest, zip_entries,
 )
@@ -81,7 +82,7 @@ def private_root(temporary: str) -> Path:
 
 def output(test: unittest.TestCase) -> tuple[Path, OutputDir]:
     root = private_root(test.enterContext(TemporaryDirectory()))
-    return root, test.enterContext(OutputDir(root / "out", root, approved=[root]))
+    return root, test.enterContext(OutputDir(root / "out", root))
 
 
 class FakeWeb:
@@ -164,7 +165,7 @@ class FakeDriver:
         return result
 
     def quit(self):
-        pass
+        self.quits = getattr(self, "quits", 0) + 1
 
 
 class FakeDevTools:
@@ -200,8 +201,7 @@ class FakeDevTools:
 
 
 def chrome(driver: FakeDriver, devtools: FakeDevTools | None = None) -> ChromeDownloader:
-    return ChromeDownloader(driver=driver, devtools=devtools or FakeDevTools(driver), error=DriverError,
-                            sleep=lambda _: None)
+    return ChromeDownloader(Path("unused"), driver=driver, devtools=devtools or FakeDevTools(driver))
 
 
 def fetched(url: str, body: bytes, **extra) -> dict:
@@ -295,17 +295,13 @@ class PageMediaTest(unittest.TestCase):
                          [("image", None), ("attachment", "합성안내.hwpx [1 KByte]")])
         self.assertEqual(items[1]["source_url"], CITY_FILE)
 
-    def test_format_rejection_falls_back_to_generic_but_other_notice_does_not(self):
+    def test_rejection_by_an_existing_parser_is_never_replaced_by_generic_extraction(self):
+        # 형식 차이·다른 게시물·다른 게시판 모두 예외(parse_failed)다. 번호를 마크업과 따로 확인할 수 없어 대신 뽑지 않는다.
         drifted = city_notice().replace(b'<div class="view_cont">', b'<div class="view_cont"><svg></svg>')
-        parser, items, failure = page_media(CITY_URL, drifted)  # 허용 목록 밖 표기(형식 차이)
-        self.assertEqual(parser, "generic")
-        self.assertIn("숨김", failure)
-        self.assertEqual([(item["kind"], item["source_url"]) for item in items][1], ("attachment", CITY_FILE))
-        # 다른 게시물(번호 불일치)·다른 게시판은 범용 추출로 넘기지 않는다.
-        with self.assertRaisesRegex(ValueError, "번호가 요청과 일치하지 않습니다"):
-            page_media(board_detail_url("city", "203044"), city_notice())
-        with self.assertRaisesRegex(ValueError, "게시판이 요청과 일치하지 않습니다"):
-            page_media(CITY_URL, city_notice(view=None))
+        for url, raw in ((CITY_URL, drifted), (board_detail_url("city", "203044"), city_notice()),
+                         (CITY_URL, city_notice(view=None)), (GOSI_URL, gosi_detail(body="<em>합성</em>").encode())):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                page_media(url, raw)
 
     def test_generic_links_use_edu_context_and_gosi_download_script(self):
         html = (f"<a href=\"#\" onclick=\"fn_egov_downFile('{ATTACH_ID}', '{FILE_SN}'); return false;\">가.pdf</a>"
@@ -329,12 +325,14 @@ class PageMediaTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(go_download_url((bad, "x", "/y")))
 
-    def test_gosi_link_outside_strict_charset_is_resolved_from_page_arguments(self):
-        page = gosi_detail(files=(("모집 공고.hwpx", "모집 공고_qU@ADe_1.hwpx", "/up"),))
-        parser, items, _ = page_media(GOSI_URL, page.encode())
+    def test_gosi_link_outside_strict_charset_is_resolved_from_its_own_arguments(self):
+        # 같은 표시 이름의 두 링크도 각자 자기 인자로 주소를 만든다(이름으로 대조하지 않는다).
+        files = (("안내.hwpx", "a@2026.hwpx", "/up"), ("안내.hwpx", "b@2026.hwpx", "/up"), ("공고.hwpx", "공고_1.hwpx", "/up"))
+        parser, items, _ = page_media(GOSI_URL, gosi_detail(files=files).encode())
         self.assertEqual(parser, "gosi")
-        self.assertEqual(items[0]["source_url"], go_download_url(("모집 공고.hwpx", "모집 공고_qU@ADe_1.hwpx", "/up")))
-        self.assertEqual(items[0]["url_source"], "script_arguments")
+        self.assertEqual([(item["source_url"], item.get("url_source")) for item in items], [
+            (go_download_url(files[0]), "script_arguments"), (go_download_url(files[1]), "script_arguments"),
+            (parse_gosi_attachments(gosi_detail(files=files), notice_id="75365")[2]["source_url"], None)])
 
     def test_gosi_page_without_title_is_not_zero_attachments(self):
         parser, items, failure = page_media(GOSI_URL, gosi_detail().encode())
@@ -383,17 +381,25 @@ class PageMediaTest(unittest.TestCase):
 
     def test_generic_page_finds_direct_images_and_file_links_but_not_decorations(self):
         page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"
-        html = ("<img src='/images/website/main/ans_logo2.png'><img src='https://map0.daumcdn.net/map_2d/1/2.png'>"
+        html = ("<header><img src='/data/logo_main.png'><a href='/docs/site_guide.pdf'>이용 안내</a></header>"
+                "<div id='gnb'><ul><li><a href='/docs/menu.pdf'>메뉴</a></li></ul></div><img class='nav' src='/images/x.gif'>"
+                "<img src='/images/website/main/ans_logo2.png'><img src='https://map0.daumcdn.net/map_2d/1/2.png'>"
                 "<img src='/common/img/common/btn_twitter.png'><img src='/common/img/KOGL/new_img_opentype04.png'>"
-                "<img src='/data/upload/board/notice/20261103/poster_12월 예약.jpg' alt='12월 이용 예약'>"
+                "<div class='board'><img src='/data/upload/board/notice/20261103/poster_12월 예약.jpg' alt='12월 이용 예약'>"
                 "<a href='/data/upload/board/notice/guide.pdf'>이용 안내.pdf</a><a href='/notice/list.do'>목록</a>"
-                "<a href='https://other.example/a.pdf'>외부</a><img src='https://[bad/x.png'>").encode()
+                "<a href='/upload/images/notice.pdf'>공고문.pdf</a><a href='/upload/images/btn_more.png'>더보기</a>"
+                "<a href='https://other.example/a.pdf'>외부</a><img src='https://[bad/x.png'></div>"
+                "<div class='footer'><div><a href='/docs/site_policy.pdf'>개인정보처리방침</a></div></div>"
+                "<a href='/data/upload/after.hwp'>붙임.hwp</a>").encode()
         parser, items, _ = page_media(page, html)
         self.assertEqual(parser, "generic")
+        # 머리·메뉴·꼬리 영역은 보지 않고, 문서 링크에는 이미지 장식 규칙(/images/ 폴더 등)을 쓰지 않는다.
         self.assertEqual([(item["kind"], item["source_url"], item["label"]) for item in items], [
             ("image", "https://reservation.anseong.go.kr/data/upload/board/notice/20261103/poster_12%EC%9B%94%20%EC%98%88"
                       "%EC%95%BD.jpg", "12월 이용 예약"),
-            ("attachment", "https://reservation.anseong.go.kr/data/upload/board/notice/guide.pdf", "이용 안내.pdf")])
+            ("attachment", "https://reservation.anseong.go.kr/data/upload/board/notice/guide.pdf", "이용 안내.pdf"),
+            ("attachment", "https://reservation.anseong.go.kr/upload/images/notice.pdf", "공고문.pdf"),
+            ("attachment", "https://reservation.anseong.go.kr/data/upload/after.hwp", "붙임.hwp")])
 
 
 def document(*sources) -> bytes:
@@ -464,7 +470,8 @@ class CollectTest(unittest.TestCase):
             ("disallowed", None), ("allowed", "http"), ("disallowed", None), ("allowed", "http"),
             ("unavailable", "http")])  # eminwon robots.txt를 받지 못하면 규칙 없이 받는다.
         self.assertEqual(rows[4]["personal_data_suspected"], True)  # 고시·공고 첨부는 기본으로 의심
-        self.assertEqual(report["saved_items_by_stage"], {"http": 2})
+        self.assertEqual(report["saved_items_by_stage"], {"http": 1})  # 고시 첨부(의심)는 건수로만 따로 센다.
+        self.assertEqual(report["personal_file_rows_by_kind_status"], {"attachment:saved": 1, "attachment:too_large": 1})
         self.assertEqual(report["expected"], {hashlib.sha256(same_bytes).hexdigest(): 3, "0" * 64: 0})
 
     def test_rerun_keeps_saved_rows_when_the_page_or_file_fails_and_marks_them_absent(self):
@@ -485,6 +492,12 @@ class CollectTest(unittest.TestCase):
         # 부모 원문은 내용 해시 이름이라 점검 화면이 이전 원문을 덮어쓰지 않는다.
         self.assertTrue(first_pages < set((self.root / "out" / "pages").iterdir()))
         self.assertTrue((self.root / "out" / "manifest.prev.jsonl").exists())
+        # 원문이 돌아왔는데 첨부만 일시 오류면 전에 저장한 줄을 현재 줄로 되살린다(absent_since·stale 없음).
+        web.responses.update({CITY_URL: city_notice(), CITY_FILE: SourceHTTPError(503)})
+        rows = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
+        city = [row for row in rows if row["event_id"] == "e0"]
+        self.assertEqual([(row["status"], row.get("absent_since"), row.get("stale")) for row in city],
+                         [("failed", None, None), ("saved", None, None)])  # robots.txt 없음: 이미지는 HTTP 404
 
     def test_finished_run_marks_notices_missing_from_the_new_list_as_stale(self):
         web = FakeWeb({CITY_URL: city_notice(), CITY_FILE: JPEG, GOSI_URL: gosi_detail().encode()})
@@ -495,8 +508,22 @@ class CollectTest(unittest.TestCase):
         self.assertTrue(all(_plan(row) is None for row in gosi))
         report = summarize(rows)
         self.assertEqual((report["notices"], report["stale_rows"]), (1, len(gosi)))
+        # stale 줄은 받을 계획이 있는 상태(skipped_robots)여도 보완하지 않는다.
+        waiting = {**gosi[0], "status": "skipped_robots", "file": None}
+        self.assertEqual((_plan(waiting), _plan({**waiting, "stale": False})), (None, ("http", SMALL)))
         rows = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))  # 다시 공개되면 현재 줄로 돌아온다.
         self.assertFalse(any(row.get("stale") for row in rows))
+
+    def test_saved_row_of_a_returning_notice_whose_page_fails_is_absent_not_stale(self):
+        web = FakeWeb({CITY_URL: city_notice(), CITY_FILE: JPEG, GOSI_URL: gosi_detail().encode()})
+        self.run_collect(web, (GOSI_URL, "v2"), (CITY_URL, "v1"))
+        self.run_collect(web, (GOSI_URL, "v2"))  # 공지 e1(시청)이 목록에서 빠져 stale
+        web.responses[CITY_URL] = SourceHTTPError(503)
+        rows = self.run_collect(web, (GOSI_URL, "v2"), (CITY_URL, "v1"))  # 다시 공개됐지만 원문 실패
+        saved = [row for row in rows if row["official_url"] == CITY_URL and row["status"] == "saved"]
+        self.assertEqual([(bool(row.get("absent_since")), row.get("stale")) for row in saved], [(True, None)])
+        report = summarize(rows)
+        self.assertEqual((report["stale_rows"], report["absent_rows"]), (0, 1))
 
     def test_one_bad_item_does_not_stop_collection_and_rows_survive_interruption(self):
         web = FakeWeb({CITY_URL: city_notice(), CITY_FILE: JPEG, GOSI_URL: gosi_detail().encode()})
@@ -564,13 +591,33 @@ class CollectTest(unittest.TestCase):
         rows = read_manifest(self.out)
         self.assertEqual([row["status"] for row in rows], ["failed", "skipped_robots", "saved"])
 
-    def test_reuse_pages_requests_only_new_candidates(self):
+    def test_reuse_pages_requests_only_new_candidates_and_keeps_attempts(self):
         web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
         self.run_collect(web, (CITY_URL, "v1"))
         web.calls.clear()
         rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)
         self.assertEqual(web.calls, [])  # 원문·robots·이미 받은 첨부를 다시 요청하지 않는다.
         self.assertEqual([row["status"] for row in rows], ["skipped_robots", "saved"])
+        # 일시 실패로 시도 횟수를 다 쓴 첨부는 재사용 수집 뒤에도 횟수가 남아 다시 계획되지 않는다.
+        exhausted = {**rows[1], "status": "failed", "retryable": True, "file": None, "attempts": attachments.MAX_ATTEMPTS}
+        write_manifest(self.out, [rows[0], exhausted])
+        rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)
+        self.assertEqual((web.calls, rows[1]["attempts"], _plan(rows[1])), ([], attachments.MAX_ATTEMPTS, None))
+        # 전에 붙은 개인정보 의심 표시는 다시 만든 줄에서도 남는다(지금 낱말 규칙에 걸리지 않아도).
+        write_manifest(self.out, [rows[0], {**rows[1], "personal_data_suspected": True}])
+        rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)
+        self.assertEqual([row["personal_data_suspected"] for row in rows], [False, True])
+
+    def test_robots_verdict_follows_the_last_lookup_even_when_it_failed(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS + b"Crawl-delay: 7\n",
+                       CITY_URL: city_notice(), CITY_FILE: JPEG})
+        rows = self.run_collect(web, (CITY_URL, "v1"))
+        self.assertEqual(rows[0]["robots"], "disallowed")
+        web.responses["https://www.anseong.go.kr/robots.txt"] = SourceHTTPError(404)  # 이번 조회는 받지 못함
+        self.run_collect(web, (CITY_URL, "v1"))
+        rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)  # 보관 규칙을 읽는 단계도 마지막 조회를 따른다.
+        self.assertEqual([row["robots"] for row in rows], ["unavailable", "unavailable"])
+        self.assertIsNone(attachments._saved_robots(self.out, "www.anseong.go.kr"))  # complete도 같은 기록을 읽는다.
 
 
     def test_reuse_pages_rejudges_local_decisions_and_reservation_images_are_collected(self):
@@ -600,29 +647,39 @@ class CollectTest(unittest.TestCase):
 
 
 class OutputDirTest(unittest.TestCase):
-    def test_output_must_sit_directly_under_an_approved_private_root(self):
+    def test_output_must_sit_directly_under_the_main_private_root(self):
         with TemporaryDirectory() as temporary:
             root = private_root(temporary)
-            for out, base in ((Path(temporary).resolve() / "elsewhere", root), (root / "a" / "b", root),
-                              (Path(temporary).resolve() / "x", Path(temporary).resolve())):
+            for out in (Path(temporary).resolve() / "elsewhere", root / "a" / "b", Path(temporary).resolve() / "x"):
                 with self.subTest(out=out), self.assertRaises(ValueError):
-                    OutputDir(out, base, approved=[root])
-            # 이름이 data/private여도 이 저장소의 것이 아니면 받지 않는다.
-            other = Path(temporary).resolve() / "other" / "data" / "private"
+                    OutputDir(out, root)
+            # 이름이 data/private여도 본 저장소의 것이 아니면 받지 않는다(worktree 쪽 data/private 포함).
+            other = Path(temporary).resolve() / "worktree" / "data" / "private"
             other.mkdir(parents=True, mode=0o700)
-            with self.assertRaisesRegex(ValueError, "이 저장소"):
-                OutputDir(other / "out", other, approved=[root])
+            with self.assertRaisesRegex(ValueError, "본 작업 트리"):
+                OutputDir(other / "out", root)
             (root / "out").mkdir(mode=0o700)
             os.symlink(Path(temporary).resolve(), root / "out" / "files")
             with self.assertRaises(ValueError):
-                OutputDir(root / "out", root, approved=[root])
+                OutputDir(root / "out", root)
+            os.unlink(root / "out" / "files")
+            # 확인 중에 루트가 바뀌면(열어 둔 fd와 경로의 대상이 다르면) 받지 않는다.
+            with patch.object(attachments.os.path, "samestat", return_value=False), \
+                    self.assertRaisesRegex(ValueError, "바뀌었거나"):
+                OutputDir(root / "out", root)
 
-    def test_approved_roots_are_this_checkout_and_its_main_worktree(self):
-        self.assertEqual(approved_private_roots()[0], attachments.PRIVATE_ROOT)
+    def test_main_private_root_is_the_single_main_checkout_one(self):
         result = subprocess.CompletedProcess([], 0, stdout="/repo/main/.git\n")
         with patch.object(attachments.subprocess, "run", return_value=result) as run:
-            self.assertEqual(approved_private_roots(), [attachments.PRIVATE_ROOT, Path("/repo/main/data/private")])
+            self.assertEqual(main_private_root(), Path("/repo/main/data/private"))
         self.assertIn("--git-common-dir", run.call_args.args[0])
+        with patch.object(attachments.subprocess, "run", side_effect=OSError("git 없음")), \
+                self.assertRaisesRegex(ValueError, "Git 저장소"):
+            OutputDir(Path("/repo/main/data/private/out"))
+        # 실제 저장소에서도 한 경로이고, 그것은 Git 공용 디렉터리의 부모 아래다.
+        common = subprocess.run(["git", "-C", str(Path(__file__).parent), "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(main_private_root(), Path(common).parent / "data" / "private")
 
     def test_store_repairs_partial_larger_or_linked_files_and_keeps_identical_one(self):
         root, out = output(self)
@@ -772,7 +829,27 @@ class CompleteTest(unittest.TestCase):
         self.assertNotIn("홍길동", text)
         self.assertNotIn("files/", text)
         self.assertEqual(report["personal_data_suspected_rows"], 1)
-        self.assertEqual(report["unresolved_by_reason"], {"attachment:failed:http:개인정보 의심(세부 생략)": 1})
+        self.assertEqual((report["unresolved_by_reason"], report["personal_rows_by_status"]), ({}, {"failed": 1}))
+
+    def test_stored_personal_flag_survives_complete_and_flagged_rows_leave_no_names_hosts_or_sizes(self):
+        rows = [{**self.base, "attachment_index": 1, "kind": "attachment", "label": "안내.pdf", "source_url": CITY_FILE,
+                 "status": "failed", "reason": "HTTP 403", "fetch_method": "http", "format_by_header": None,
+                 "personal_data_suspected": True},  # 지금 낱말 규칙에는 걸리지 않지만 전에 표시된 줄
+                {**self.base, "event_id": "e2", "official_url": "https://secret-host.example/x",
+                 "board": "secret-host.example", "source_title": "명단 공고", "attachment_index": None,
+                 "status": "page_skipped_host"}]
+        raw = JPEG + b"x" * 12345
+        browser = FakeBrowser({CITY_FILE: {"raw": raw, "disposition": 'attachment; filename="비밀파일.png"',
+                                           "final_url": CITY_FILE}})
+        updated, _ = self.run_complete(rows, browser)
+        self.assertEqual((updated[0]["status"], updated[0]["personal_data_suspected"]), ("saved", True))
+        report = summarize(updated)
+        text = json.dumps(report, ensure_ascii=False)
+        for secret in ("비밀파일", "secret-host", "files/", str(len(raw))):
+            self.assertNotIn(secret, text)
+        self.assertEqual((report["personal_data_suspected_rows"], report["personal_data_suspected_files"],
+                          report["mismatches_personal"], report["formats"], report["pages_by_board"]), (2, 1, 1, {}, {}))
+        self.assertEqual(report["official_urls"], 2)  # 공지·원문 수는 개수만 전체로 센다.
 
     def test_one_failing_download_does_not_stop_the_rest_and_quit_errors_keep_the_manifest(self):
         second = CITY_IMAGE.replace(ATTACH_ID, "f" * 64)
@@ -798,25 +875,56 @@ class CompleteTest(unittest.TestCase):
         _, result = self.run_complete([exhausted], FakeBrowser({}))
         self.assertEqual(result["requested"], 0)
 
-    def test_recheck_of_old_browser_rows_persists_until_it_succeeds(self):
-        second = CITY_IMAGE.replace(ATTACH_ID, "f" * 64)
+    def test_saved_rows_are_never_requested_again(self):
+        # 예전 방식의 브라우저 저장 줄(같은 해시가 두 주소, 파일 없음 포함)도 보완 단계는 다시 받거나 바꾸지 않는다.
         digest = hashlib.sha256(PNG).hexdigest()
-        self.out.store(f"{digest}.png", PNG)
+        second = CITY_IMAGE.replace(ATTACH_ID, "f" * 64)
         old = {**self.base, "kind": "image", "label": None, "status": "saved", "fetch_method": "browser",
                "size_limit": SMALL, "file": f"files/{digest}.png", "sha256": digest, "bytes": len(PNG),
                "format_by_header": "png"}
         rows = [{**old, "attachment_index": 1, "source_url": CITY_IMAGE, "final_url": CITY_IMAGE},
                 {**old, "attachment_index": 2, "source_url": second, "final_url": second}]
-        # A는 새 해시로 정정되고 B는 일시 오류다. 두 번째 실행에서는 공유 해시가 사라져도 B를 다시 확인한다.
-        browser = FakeBrowser({CITY_IMAGE: {"raw": JPEG, "final_url": CITY_IMAGE},
-                               second: [BrowserError("브라우저 오류: TimeoutException"), {"raw": PNG, "final_url": second}]})
+        browser = FakeBrowser({})
+        updated, result = self.run_complete(rows, browser)
+        self.assertEqual((result["requested"], browser.calls, self.roots), (0, [], []))
+        self.assertEqual([(row["status"], row["file"], row["sha256"]) for row in updated],
+                         [(row["status"], row["file"], row["sha256"]) for row in rows])
+
+    def test_only_session_errors_count_and_the_third_is_recorded_before_stopping(self):
+        urls = [CITY_IMAGE.replace(ATTACH_ID, letter * 64) for letter in "abcd"]
+        rows = [{**self.base, "attachment_index": number, "kind": "image", "label": None, "source_url": url,
+                 "status": "skipped_robots"} for number, url in enumerate(urls, 1)]
+        # 서버 5xx·시간 초과는 세션을 버리지 않고 그 줄의 일시 실패로만 남는다.
+        browser = FakeBrowser({urls[0]: SourceHTTPError(503, "브라우저"),
+                               urls[1]: ValueError("브라우저 응답의 대기 시간을 초과했습니다."),
+                               urls[2]: SourceHTTPError(500, "브라우저"), urls[3]: {"raw": PNG, "final_url": urls[3]}})
         updated, _ = self.run_complete(rows, browser)
-        self.assertEqual((updated[0]["format_by_header"], updated[0].get("recheck_pending")), ("jpeg", None))
-        self.assertEqual((updated[1]["status"], updated[1]["recheck_pending"]), ("saved", True))
-        updated, _ = self.run_complete(updated, browser)
-        self.assertEqual((updated[1]["fetch_version"], updated[1].get("recheck_pending")),
-                         (attachments.FETCH_VERSION, None))
-        self.assertEqual([call[1] for call in browser.calls], [CITY_IMAGE, second, second])
+        self.assertEqual([(row["status"], row.get("retryable")) for row in updated],
+                         [("failed", True), ("failed", True), ("failed", True), ("saved", False)])
+        self.assertEqual((browser.closed, len(self.roots)), (1, 1))
+        # 세션 오류가 세 번 이어지면 세 번째 결과·방법·횟수까지 적고 멈춘다. 뒤 줄은 그대로다.
+        sessions = [FakeBrowser({url: BrowserError("브라우저 오류: WebDriverException") for url in urls})
+                    for _ in range(3)]
+        started = iter(sessions)
+        write_manifest(self.out, rows)
+        with self.assertRaisesRegex(BrowserError, "거듭"):
+            complete(self.out, browser_factory=lambda root: next(started), fetch=FakeWeb({}), sleep=lambda _: None)
+        self.assertEqual([(row["status"], row["fetch_method"], row.get("attempts")) for row in read_manifest(self.out)], [
+            ("failed", "browser", 2), ("failed", "browser", 2), ("failed", "browser", 2), ("skipped_robots", None, None)])
+        self.assertEqual([session.closed for session in sessions], [1, 1, 1])
+
+    def test_browser_that_cannot_start_stops_without_touching_rows(self):
+        rows = [{**self.base, "attachment_index": 1, "kind": "image", "label": None, "source_url": CITY_IMAGE,
+                 "status": "skipped_robots"}]
+        write_manifest(self.out, rows)
+
+        def cannot_start(root):
+            raise BrowserError("브라우저를 띄울 수 없습니다: ModuleNotFoundError: No module named 'selenium'")
+
+        with self.assertRaisesRegex(BrowserError, "띄울 수 없습니다"):
+            complete(self.out, browser_factory=cannot_start, fetch=FakeWeb({}), sleep=lambda _: None)
+        row = read_manifest(self.out)[0]
+        self.assertEqual((row["status"], row.get("attempts"), row.get("reason")), ("skipped_robots", None, None))
 
 
 class ChromeDownloaderTest(unittest.TestCase):
@@ -871,11 +979,39 @@ class ChromeDownloaderTest(unittest.TestCase):
             def pump(self, on_event, until, timeout):
                 raise BrowserError("DevTools 응답을 기다리다 시간을 초과했습니다.")
 
-        driver = FakeDriver()
-        with self.assertRaises(BrowserError):
-            chrome(driver, SlowDevTools(driver)).download(CITY_IMAGE, SMALL)
+        class ClosedDevTools(FakeDevTools):
+            def call(self, method, params=None, on_event=lambda message: None):
+                if method == "Page.navigate":
+                    raise ValueError("DevTools 연결이 끊겼습니다.")
+                return super().call(method, params, on_event)
+
+        for tools in (SlowDevTools, ClosedDevTools):  # 빈 문서·DevTools 오류는 모두 세션 오류다.
+            driver = FakeDriver()
+            with self.subTest(tools.__name__), self.assertRaises(BrowserError):
+                chrome(driver, tools(driver)).download(CITY_IMAGE, SMALL)
         with self.assertRaises(ValueError):
             chrome(FakeDriver()).download("https://www.anseong.go.kr:8443/x", SMALL)
+
+    def test_setup_failure_closes_the_started_browser(self):
+        class BrokenDevTools(FakeDevTools):
+            def call(self, method, params=None, on_event=lambda message: None):
+                if method == "Fetch.enable":
+                    raise ValueError("DevTools Fetch.enable 오류")
+                return super().call(method, params, on_event)
+
+        driver = FakeDriver()
+        with self.assertRaisesRegex(ValueError, "Fetch.enable"):
+            chrome(driver, BrokenDevTools(driver))
+        self.assertEqual(driver.quits, 1)
+
+        class BrokenDriver(FakeDriver):
+            def execute_cdp_cmd(self, name, params):
+                raise DriverError("세션 없음")
+
+        driver = BrokenDriver()
+        with self.assertRaisesRegex(BrowserError, "띄울 수 없습니다: DriverError"):  # main이 실패로 알릴 수 있는 오류
+            chrome(driver)
+        self.assertEqual(driver.quits, 1)
 
     def test_quit_removes_only_its_own_profile(self):
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -892,7 +1028,7 @@ class ChromeDownloaderTest(unittest.TestCase):
 
         with patch.dict(os.environ, {}, clear=False), patch.object(attachments, "public_address", side_effect=Stop):
             os.environ.pop("SE_OFFLINE", None)
-            with self.assertRaises((Stop, ImportError)):
+            with self.assertRaises(BrowserError):  # selenium이 없거나(시스템 Python) 이름 해석에서 멈춘다.
                 ChromeDownloader(Path(self.enterContext(TemporaryDirectory())))
             self.assertEqual((os.environ.get("SE_OFFLINE"), os.environ.get("SE_AVOID_STATS")), ("true", "true"))
 
@@ -984,53 +1120,52 @@ class DevToolsSocketTest(unittest.TestCase):
             DevToolsSocket("ws://example.com:9/devtools/page/x")
 
 
+def dripping_connection(response: bytes, interval: float):
+    """응답을 interval마다 1바이트씩 보내는 로컬 소켓 쌍에 붙는 연결(네트워크 없음)."""
+    client, server = socket.socketpair()
+
+    def serve():
+        with server:
+            server.recv(65536)  # 요청
+            try:
+                for byte in response:
+                    server.sendall(bytes([byte]))
+                    threading.Event().wait(interval)
+            except OSError:  # 수집기가 끊음
+                pass
+
+    threading.Thread(target=serve, daemon=True).start()
+
+    class Connection(official_web.HTTPSConnection):
+        def connect(self):
+            self.sock = client
+
+    return Connection
+
+
 class TransferDeadlineTest(unittest.TestCase):
-    def test_http_body_dripping_forever_stops_at_the_deadline(self):
-        clock = iter(range(0, 10_000))
+    def fetch(self, response: bytes, interval: float, seconds: float):
+        started = time.monotonic()
+        try:
+            return official_web._fetch("GET", "/x", None, SMALL, source="합성", connection_class=dripping_connection(
+                response, interval), deadline=time.monotonic() + seconds)
+        finally:
+            self.elapsed = time.monotonic() - started
 
-        class Response:
-            status = 200
+    def test_slow_headers_or_body_stop_at_the_deadline(self):
+        head = b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 400 + b"\r\nContent-Length: 4\r\n\r\nbody"
+        chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + b"1\r\nx\r\n" * 400 + b"0\r\n\r\n"
+        declared = b"HTTP/1.1 200 OK\r\nContent-Length: 400\r\n\r\n" + b"x" * 400
+        until_close = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + b"x" * 400  # 끊기면 짧은 본문이 정상처럼 끝난다.
+        for name, response in (("머리", head), ("청크 본문", chunked), ("길이 있는 본문", declared),
+                               ("길이 없는 본문", until_close)):
+            with self.subTest(name), patch.object(official_web, "_TIMEOUT", 5):
+                with self.assertRaisesRegex(ValueError, "대기 시간을 초과했습니다"):
+                    self.fetch(response, 0.02, 0.5)  # 다 오려면 8초 넘게 걸린다.
+                self.assertLess(self.elapsed, 2)
 
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_):
-                pass
-
-            def getheaders(self):
-                return []
-
-            def getheader(self, name, default=None):
-                return default
-
-            def read1(self, size):
-                return b"x"  # 조금씩 끝없이 온다.
-
-        class Sock:
-            closed = False
-
-            def settimeout(self, value):
-                if self.closed:  # 실제 SSLSocket처럼 닫힌 뒤 설정을 바꾸면 EBADF
-                    raise OSError(9, "Bad file descriptor")
-
-        class Connection:
-            def __init__(self, host, timeout):
-                self.sock = Sock()
-
-            def request(self, *args, **kwargs):
-                pass
-
-            def getresponse(self):
-                # 실제 http.client는 Connection: close 응답 뒤 연결을 닫아 소켓을 놓는다(본문은 응답이 계속 읽는다).
-                self.sock.closed, self.sock = True, None
-                return Response()
-
-            def close(self):
-                pass
-
-        with patch.object(official_web.time, "monotonic", side_effect=lambda: next(clock)):
-            with self.assertRaisesRegex(ValueError, "대기 시간을 초과했습니다"):
-                official_web._fetch("GET", "/x", None, SMALL, connection_class=Connection, deadline=50)
+    def test_complete_response_within_the_deadline_is_returned(self):
+        self.assertEqual(self.fetch(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", 0.001, 10), b"ok")
 
     def test_attachment_fetch_passes_a_limit_proportional_deadline(self):
         with patch.object(attachments, "_fetch", return_value=b"ok") as fetch, \
@@ -1085,7 +1220,11 @@ class ConnectionSafetyTest(unittest.TestCase):
             PinnedHTTPSConnection("www.anseong.go.kr", 8443, context=Context()).connect()
 
     def test_browser_arguments_pin_addresses_and_block_other_ports_and_names(self):
-        arguments = browser_arguments({"a.example": "8.8.8.8", "b.example": "2001:4860:4860::8888"})
+        profile = Path("/out/.chrome-x")
+        arguments = browser_arguments({"a.example": "8.8.8.8", "b.example": "2001:4860:4860::8888"}, profile)
+        # 프로필·디스크 캐시는 출력 폴더 아래 임시 폴더에 둔다.
+        self.assertIn("--user-data-dir=/out/.chrome-x", arguments)
+        self.assertIn("--disk-cache-dir=/out/.chrome-x/cache", arguments)
         self.assertIn("--host-resolver-rules=MAP a.example 8.8.8.8, MAP b.example [2001:4860:4860::8888], "
                       "MAP * ~NOTFOUND", arguments)
         self.assertIn("--proxy-bypass-list=https://a.example:443;https://b.example:443;<-loopback>", arguments)
