@@ -81,10 +81,57 @@ void main() {
       await mount(tester, '/nearby', 390, browser: browser, mode: 'api');
       expect(find.text('장소 정보를 받지 못했어요'), findsOneWidget);
       expect(find.text('이 지역에는 소식이 없어요. 지도를 이동해보세요.'), findsNothing);
+      // 핀이 없을 뿐 소식이 0건인 것은 아니다. 누를 소식도 없으니 누르라는 안내도 숨긴다.
+      expect(find.text('이 지역 소식 0건'), findsNothing);
+      expect(find.text('내 주변 소식'), findsOneWidget);
+      expect(find.text('소식을 누르면 자세한 내용을 볼 수 있어요.'), findsNothing);
+      // 관심 동네를 고른 홈에서는 소식을 볼 수 없으므로 실제로 보이는 곳(목록의 안성시 전체)만 말한다.
+      expect(find.textContaining('홈과 목록에서는'), findsNothing);
+      expect(find.textContaining('목록에서 안성시 전체로 볼 수 있어요'), findsOneWidget);
       placesDown = false;
       await tapText(tester, '다시 조회');
       expect(find.text('장소 정보를 받지 못했어요'), findsNothing);
       expect(find.text('이 지역 소식 1건'), findsOneWidget);
+    });
+
+    const placeDetail =
+        '/nearby/detail?id=50000000-0000-4000-8000-000000000001';
+    testWidgets('지도 상세 주소로 바로 들어와도 배포 중이면 업데이트 안내를 보이고 스스로 다시 확인한다', (
+      tester,
+    ) async {
+      var updating = true;
+      final fallback = FakeBrowser();
+      final browser = FakeBrowser()
+        ..responder = (url, method, body) async => updating && isList(url)
+            ? maintenance()
+            : fallback.request(url, method: method, body: body);
+      MaintenancePanel.reset();
+      await mount(tester, placeDetail, 390, browser: browser, mode: 'api');
+      expect(find.byType(MaintenancePanel), findsOneWidget);
+      expect(find.text('소식을 불러오지 못했어요'), findsNothing);
+      updating = false;
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pumpAndSettle();
+      expect(find.byType(MaintenancePanel), findsNothing);
+      expect(find.text('장소와 일정'), findsOneWidget);
+    });
+
+    testWidgets('지도 상세 주소로 바로 들어왔는데 장소만 받지 못하면 없는 소식 대신 장소 실패와 다시 조회를 보인다', (
+      tester,
+    ) async {
+      var placesDown = true;
+      final fallback = FakeBrowser();
+      final browser = FakeBrowser()
+        ..responder = (url, method, body) async => placesDown && isPlaces(url)
+            ? const HttpResult(500, '{}')
+            : fallback.request(url, method: method, body: body);
+      await mount(tester, placeDetail, 390, browser: browser, mode: 'api');
+      expect(find.text('장소 정보를 받지 못했어요'), findsOneWidget);
+      expect(find.text('소식을 찾을 수 없어요'), findsNothing);
+      placesDown = false;
+      await tapText(tester, '다시 조회');
+      expect(find.text('장소 정보를 받지 못했어요'), findsNothing);
+      expect(find.text('장소와 일정'), findsOneWidget);
     });
 
     testWidgets('320px·200% 글자에서도 지도 업데이트 안내가 넘치지 않는다', (tester) async {
@@ -137,6 +184,9 @@ void main() {
         mode: 'api',
       );
       expect(find.text(notice), findsOneWidget);
+      // 소식이 있는데 '결과 없음'으로 단정하지 않는다.
+      expect(find.text('현재 불러온 0건 내 결과'), findsNothing);
+      expect(find.text('조건에 맞는 소식이 없어요.'), findsNothing);
       browser.responder = null;
       await tapText(tester, '동네 정보 다시 받기');
       expect(find.text(notice), findsNothing);
@@ -169,6 +219,8 @@ void main() {
         });
       await mount(tester, '/home', 390, browser: browser, mode: 'api');
       expect(find.text(notice), findsOneWidget);
+      expect(find.text('현재 이 지역의 공개 공지가 없어요.'), findsNothing);
+      expect(find.textContaining('우리 동네 공개 공지'), findsNothing);
       await tapText(tester, '동네 정보 다시 받기');
       expect(find.text('동네 정보를 아직 받지 못했어요. 잠시 뒤 다시 시도해주세요.'), findsOneWidget);
       expect(find.text(notice), findsOneWidget);

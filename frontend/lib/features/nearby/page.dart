@@ -274,8 +274,8 @@ class _NearbyPageState extends State<NearbyPage> {
                             child: Text(
                               selected != null
                                   ? selected.title
-                                  // 받기 전·실패 때는 0건으로 보이지 않게 한다.
-                                  : feed == null
+                                  // 받기 전·실패·장소 실패 때는 0건으로 보이지 않게 한다.
+                                  : feed == null || placesMissing
                                   ? '내 주변 소식'
                                   : '이 지역 소식 ${shown.length}건',
                               maxLines: 2,
@@ -316,7 +316,7 @@ class _NearbyPageState extends State<NearbyPage> {
                           onTap: load,
                         ),
                       if (selected != null) _card(selected, highlighted: true),
-                      if (selected == null && feed != null)
+                      if (selected == null && feed != null && !placesMissing)
                         Text(
                           '소식을 누르면 자세한 내용을 볼 수 있어요.',
                           style: type(12, color: Palette.sub),
@@ -326,7 +326,7 @@ class _NearbyPageState extends State<NearbyPage> {
                       if (feed != null && placesMissing)
                         EmptyPanel(
                           '장소 정보를 받지 못했어요',
-                          '공지 목록은 받았지만 장소(좌표)를 받지 못해 지도에 표시할 수 없어요. 홈과 목록에서는 그대로 볼 수 있어요.',
+                          '공지 목록은 받았지만 장소(좌표)를 받지 못해 지도에 표시할 수 없어요. 목록에서 안성시 전체로 볼 수 있어요.',
                           action: '다시 조회',
                           onTap: load,
                         )

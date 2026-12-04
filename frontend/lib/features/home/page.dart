@@ -69,9 +69,13 @@ class FeedGate extends StatelessWidget {
     final area = district ?? (home ? app.settings.district : citywide);
     // 장소만 못 받으면 동네로 거른 결과가 비므로 '결과 없음'과 구분해 알린다(시 전체는 그대로 보인다).
     if (area == citywide || !app.placesMissing) return child;
+    // 목록은 동네로 거른 결과뿐이라 '0건·결과 없음' 대신 안내만 둔다. 홈은 동네와 무관한 묶음이 있어 남기고 빈 띠만 숨긴다.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [_PlacesMissing(area), const SizedBox(height: 20), child],
+      children: [
+        _PlacesMissing(area),
+        if (home) ...[const SizedBox(height: 20), child],
+      ],
     );
   }
 }
@@ -178,7 +182,11 @@ class HomePage extends StatelessWidget {
             action: '관심 분야 바꾸기',
             onTap: () => env.go('/settings'),
           ),
-          if (closing != null || app.mode == 'api') ...[
+          // 장소를 못 받아 동네 공지를 고를 수 없으면 '0건·없어요' 띠 대신 위 안내(FeedGate)만 둔다.
+          if (closing != null ||
+              (app.mode == 'api' &&
+                  (app.settings.district == citywide ||
+                      !app.placesMissing))) ...[
             _HomeNoticeStrip(
               notices: closing ?? local,
               showDeadlines: closing != null,
