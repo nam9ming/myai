@@ -88,9 +88,12 @@ public final class HumanReviewChanges {
         for (JsonNode change : records.getOrDefault(path, List.of())) {
             if (matches(change, before, after, reviewer, at)) return;
         }
-        if (before.isObject() && after.isObject() && before.size() == after.size()) {
-            before.fieldNames().forEachRemaining(name ->
-                    covered(before.path(name), after.path(name), path + "." + name, records, reviewer, at));
+        if (before.isObject() && after.isObject()) {
+            // 한쪽에만 있는 하위 키(선택 키를 더하거나 뺀 수정)도 그 경로의 기록으로 대조한다.
+            var names = new LinkedHashSet<String>();
+            before.fieldNames().forEachRemaining(names::add);
+            after.fieldNames().forEachRemaining(names::add);
+            for (String name : names) covered(field(before, name), field(after, name), path + "." + name, records, reviewer, at);
             return;
         }
         throw conflict();
@@ -124,15 +127,15 @@ public final class HumanReviewChanges {
         String local = path.startsWith("event.") ? path.substring(6) : path;
         if (!path.startsWith("event.") && !local.contains(".")) return field(value, local);
         for (String name : local.split("\\.", -1)) {
-            if (!value.isObject() || !value.has(name)) throw conflict();
-            value = value.path(name);
+            if (!value.isObject() && !value.isNull()) throw conflict();
+            value = field(value, name);
         }
         return value;
     }
 
-    /** 감사 대상 최상위 필드. 선택 키는 생략과 null이 같은 뜻이라 없는 키를 null로 읽어 전후를 비교한다. */
-    private static JsonNode field(JsonNode revision, String name) {
-        JsonNode value = revision.get(name);
+    /** 감사 대상 필드와 그 하위 키. 선택 키는 생략과 null이 같은 뜻이라 없는 키를 null로 읽어 전후를 비교한다. */
+    private static JsonNode field(JsonNode parent, String name) {
+        JsonNode value = parent.get(name);
         return value == null ? com.fasterxml.jackson.databind.node.NullNode.instance : value;
     }
 

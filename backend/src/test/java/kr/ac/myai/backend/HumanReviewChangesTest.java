@@ -71,6 +71,34 @@ class HumanReviewChangesTest {
     }
 
     @Test
+    void optionalSubKeyIsAuditedAtItsOwnPathAndAnOmittedKeyReadsAsNull() throws Exception {
+        var fields = kr.ac.myai.backend.importing.ReviewedImportReader.CITIZEN_FIELDS;
+        var before = payload();
+        before.withObject("revision").set("application_period", mapper.readTree(
+                "{\"value\":\"2026. 11. 28. ~ 2026. 12. 12.\",\"knowledge\":\"known\",\"evidence_ids\":[\"e1\"],\"reason\":null}"));
+        var after = before.deepCopy();
+        ((ObjectNode) after.path("revision").path("application_period")).put("purpose", "열람 및 의견서 제출 기간");
+        // 기존 사실에 용도 이름만 더한 수정도 기록이 있어야 하고, 그 기록은 새 키의 경로에 before=null로 적는다.
+        assertThatThrownBy(() -> HumanReviewChanges.validate(before, after, false, fields)).isInstanceOf(ImportException.class);
+        var change = record(after, "application_period.purpose", "다른 이전값", "열람 및 의견서 제출 기간");
+        assertThatThrownBy(() -> HumanReviewChanges.validate(before, after, false, fields)).isInstanceOf(ImportException.class);
+        change.putNull("before");
+        assertThatCode(() -> HumanReviewChanges.validate(before, after, false, fields)).doesNotThrowAnyException();
+        // 키를 다시 빼는 수정은 after=null로 적는다.
+        var removed = before.deepCopy();
+        assertThatThrownBy(() -> HumanReviewChanges.validate(after, removed, false, fields)).isInstanceOf(ImportException.class);
+        removed.withObject("revision").set("human_overrides", after.path("revision").path("human_overrides").deepCopy());
+        record(removed, "application_period.purpose", "열람 및 의견서 제출 기간", null);
+        assertThatCode(() -> HumanReviewChanges.validate(after, removed, false, fields)).doesNotThrowAnyException();
+        // 생략과 null은 같은 뜻이라 서로 바꿔도 변경이 아니다. 어느 쪽에도 없는 키의 기록은 받지 않는다.
+        var explicit = before.deepCopy();
+        ((ObjectNode) explicit.path("revision").path("application_period")).putNull("purpose").putNull("check_note");
+        assertThatCode(() -> HumanReviewChanges.validate(before, explicit, false, fields)).doesNotThrowAnyException();
+        record(explicit, "application_period.check_note", null, null);
+        assertThatThrownBy(() -> HumanReviewChanges.validate(before, explicit, false, fields)).isInstanceOf(ImportException.class);
+    }
+
+    @Test
     void citizenRecordingKeepsRemovedEvidenceAndHistoricalPrefix() {
         var fields = java.util.List.of("title", "categories", "cost");
         var before = payload();
