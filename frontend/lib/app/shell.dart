@@ -373,7 +373,11 @@ class _AppShellState extends State<AppShell> {
       'life': 'home',
     };
     final env = AppContext.of(context),
-        selected = widget.route.params['cat'] ?? 'all';
+        selected = widget.route.params['cat'] ?? 'all',
+        // 목록·검색의 지난 소식 보기(past)는 분야를 바꿔도 그대로 둔다.
+        past = ['/list', '/search'].contains(widget.route.path)
+            ? widget.route.params['past']
+            : null;
     return PageWidth(
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -386,8 +390,10 @@ class _AppShellState extends State<AppShell> {
                   label: e.value,
                   icon: icons[e.key]!,
                   selected: selected == e.key,
-                  onTap: () =>
-                      env.go('/list', e.key == 'all' ? {} : {'cat': e.key}),
+                  onTap: () => env.go('/list', {
+                    if (e.key != 'all') 'cat': e.key,
+                    'past': ?past,
+                  }),
                 ),
               ),
           ],

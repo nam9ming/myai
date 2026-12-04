@@ -36,9 +36,11 @@ class _NoticeListPageState extends State<NoticeListPage> {
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
-    final f = app.districts.contains(widget.query.district)
-        ? widget.query
-        : widget.query.copyWith(district: citywide);
+    final f = widget.query.copyWith(
+      district: app.districts.contains(widget.query.district) ? null : citywide,
+      // 지난 소식은 시민 API 자료에만 있으므로 다른 모드는 past를 기본 보기로 본다.
+      past: app.mode == 'api' ? null : '',
+    );
     // 지난 소식만(only)은 최근에 끝난 순, 함께 보기(1)는 고른 정렬로 지금 소식 뒤에 붙인다.
     final only = f.past == 'only';
     final ended = only
@@ -50,10 +52,10 @@ class _NoticeListPageState extends State<NoticeListPage> {
       if (!only) ...filterNotices(app.current, f, app.settings, app.day),
       ...ended,
     ];
-    // 지난 소식만 보기는 검색어가 없어도 추천 대신 목록을 보인다.
+    // 지난 소식을 보는 중이면 검색어가 없어도 추천 대신 목록을 보인다.
     final beforeSearch =
         widget.search &&
-        !only &&
+        f.past.isEmpty &&
         f.q.isEmpty &&
         !f.free &&
         !f.open &&
@@ -63,8 +65,12 @@ class _NoticeListPageState extends State<NoticeListPage> {
     // 시민 API(api 모드)는 5개 분야·글자 검색·지역을 받은 목록 안에서 처리한다.
     // 무료·모집 중·기간·마감순은 원문 해석이 필요해 판정 기준 합의 전까지 제공하지 않는다.
     // 홈 일정표가 여는 마감 조회(due)만 받은 목록에서 거른다(근거가 분명한 마감일만 읽은 값).
+    // 지난 소식만 보기는 정렬을 쓰지 않으므로 주소에 남은 정렬로 막지 않는다(돌아갈 때를 위해 값은 둔다).
     final interpretive =
-        f.free || f.open || f.period != 'all' || f.sort == 'deadline';
+        f.free ||
+        f.open ||
+        f.period != 'all' ||
+        (!only && f.sort == 'deadline');
     final unsupported = app.mode == 'api'
         ? interpretive
         : !app.isPrototype &&
@@ -276,15 +282,29 @@ class _NoticeListPageState extends State<NoticeListPage> {
                       style: type(12, color: Palette.sub),
                     ),
                   ] else
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        app.isPrototype
-                            ? '총 ${items.length}개의 소식'
-                            : '현재 불러온 ${items.length}건 내 결과'
-                                  '${ended.isEmpty ? '' : ' (지난 소식 ${ended.length}건 포함)'}',
-                        style: type(12, color: Palette.sub),
-                      ),
+                    // 좁은 화면에서는 단추가 다음 줄로 내려가 건수 글자가 끊기지 않는다.
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            app.isPrototype
+                                ? '총 ${items.length}개의 소식'
+                                : '현재 불러온 ${items.length}건 내 결과'
+                                      '${ended.isEmpty ? '' : ' (지난 소식 ${ended.length}건 포함)'}',
+                            style: type(12, color: Palette.sub),
+                          ),
+                        ),
+                        // 지난 소식은 지금 소식 뒤에 붙어 멀리 있으므로 바로 가는 길을 둔다.
+                        if (ended.isNotEmpty)
+                          UiButton(
+                            '지난 소식만 보기',
+                            quiet: true,
+                            icon: 'chevron',
+                            onTap: () => _apply(f.copyWith(past: 'only')),
+                          ),
+                      ],
                     ),
                   const SizedBox(height: 16),
                   if (only && items.isEmpty)

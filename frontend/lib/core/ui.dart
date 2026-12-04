@@ -653,6 +653,8 @@ class NoticeBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final day = AppContext.of(context).state.day;
+    // '행사 취소'가 '지난 소식'에 덮이지 않게 취소를 먼저 본다.
+    final past = this.past && !notice.cancelled;
     final days = notice.daysLeft(day);
     final urgent = !past && days != null && days <= 3 && notice.isOpen(day);
     final color = past

@@ -97,13 +97,14 @@ class AppState extends ChangeNotifier {
   bool ended(Notice n, [DateTime? day]) =>
       mode == 'api' && (n.lastDate?.isBefore(day ?? today) ?? false);
 
-  /// 목록·검색의 '지난 소식 포함'에 덧붙이는 공지. 같은 공개본([items])에서 고르고 취소된 공지는 뺀다.
+  /// 목록·검색의 '지난 소식 포함'에 덧붙이는 공지. 같은 공개본([items])에서 고르므로
+  /// 철회 공지(공개 목록에서 빠진 공지)는 들어오지 않는다. 행사 취소 공지는 날짜가 읽히면 들어온다.
   List<Notice> get past => _pastAt(today);
   List<Notice> _pastAt(DateTime day) => mode != 'api'
       ? const []
       : [
           for (final n in items)
-            if (ended(n, day) && !n.cancelled) n,
+            if (ended(n, day)) n,
         ];
 
   /// 지난 소식만 보기(past=only)의 목록: 최근에 끝난 순, 같은 날이면 ID순.
