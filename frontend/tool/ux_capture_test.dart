@@ -2,6 +2,7 @@
 // UX_JSON_DIR=<notices.json·detail.json·places.json·changes.json 폴더> UX_OUT=<저장 폴더> UX_LABEL=before \
 //   flutter test tool/ux_capture_test.dart
 // UX_NOW=2026-12-05T03:00:00Z 처럼 주면 그 시각을 '지금'으로 본다(마감·지난 소식 판정). 없으면 실제 시각이다.
+// 목록·검색·쇼츠·관심정보까지 한 번에 훑을 때는 --name 통합 을 붙인다(390px·1280px).
 // ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:convert';
 import 'dart:io';
@@ -13,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/core/ui.dart';
+import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/main.dart';
 
 import '../test/support.dart';
@@ -32,6 +35,10 @@ void main() {
     // 본문 전체 길이에 맞춰 화면 높이를 늘린다.
     bool full = false,
     double scale = 1,
+    // 이 브라우저에 저장된 설정(관심 동네·분야).
+    Preferences? settings,
+    // 화면이 뜬 뒤 할 일(카드 누르기·저장 등). 끝나면 다시 그린 뒤 찍는다.
+    Future<void> Function(WidgetTester tester, AppState state)? then,
   }) async {
     final sans = FontLoader('sans-serif')
       ..addFont(
@@ -63,6 +70,11 @@ void main() {
           return HttpResult(200, read('detail.json'));
         return HttpResult(200, read('notices.json'));
       };
+    if (settings != null)
+      browser.values['yeogi-settings-v2'] = jsonEncode({
+        'version': 2,
+        'value': settings.toJson(),
+      });
     late AppState state;
     await tester.runAsync(() async {
       state = AppState(prototype(), browser, mode: mode);
@@ -92,6 +104,10 @@ void main() {
     }
 
     await settle();
+    if (then != null) {
+      await then(tester, state);
+      await settle();
+    }
     if (full) {
       final extent = tester
           .state<ScrollableState>(
@@ -156,6 +172,83 @@ void main() {
       ),
     );
   }
+  // 통합 점검: 목록의 조건 조합·검색·목록에서 연 상세·쇼츠·관심정보·달라진 소식·온보딩 3단계.
+  const prefs = Preferences(
+    onboarded: true,
+    district: '공도읍',
+    interests: ['education'],
+  );
+  Future<void> tapFirst(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder.first);
+    await tester.pumpAndSettle();
+    await tester.tap(finder.first);
+  }
+
+  // 홈 일정표의 공지 줄(쇼츠를 여는 곳).
+  final dueRow = find.byWidgetPredicate(
+    (w) =>
+        w is Pressable &&
+        (w.label ?? '').contains('신청 마감') &&
+        w.label!.endsWith(', 상세 보기'),
+  );
+  final shots =
+      <(String, String, Future<void> Function(WidgetTester, AppState)?, bool)>[
+        ('list-relevant', '/list?sort=relevant', null, false),
+        ('list-search', '/list?q=청년', null, false),
+        ('list-past1', '/list?past=1&district=$citywide', null, false),
+        ('list-pastonly', '/list?past=only', null, false),
+        ('list-due7d', '/list?due=7d&district=$citywide', null, true),
+        ('list-deadline-open', '/list?sort=deadline&open=1', null, false),
+        ('search', '/search', null, false),
+        ('search-q', '/search?q=교육 신청', null, false),
+        (
+          'detail-from-list',
+          '/list',
+          (tester, _) => tapFirst(tester, find.byType(NoticeCard)),
+          false,
+        ),
+        ('shorts', '/home', (tester, _) => tapFirst(tester, dueRow), false),
+        (
+          'home-changes',
+          '/home',
+          (tester, _) => tester.ensureVisible(find.text('달라진 소식')),
+          false,
+        ),
+        for (final (name, path) in [
+          ('saved', '/saved'),
+          ('saved-changed', '/saved?changed=1'),
+        ])
+          (
+            name,
+            path,
+            // 저장 3건: 그대로인 공지, 저장 뒤 판이 바뀐 공지, 지금 공개 목록에 없는 공지.
+            (tester, state) async {
+              state.toggleSaved(state.items[0]);
+              state.toggleSaved(state.items[1]);
+              state.saved[state.items[1].id]!['revision_id'] = 'earlier';
+              state.saved['00000000-0000-4000-8000-000000000000'] = {
+                'title': '지금 공개 목록에서 찾지 못한 저장 소식',
+              };
+              state.refresh();
+            },
+            true,
+          ),
+        ('start3', '/start?step=3', null, false),
+      ];
+  for (final (name, path, then, full) in shots)
+    for (final size in const [Size(390, 844), Size(1280, 900)])
+      testWidgets(
+        '통합 캡처 $name-${size.width.round()}',
+        (tester) => capture(
+          tester,
+          path,
+          size,
+          '$name-${size.width.round()}',
+          full: full,
+          settings: name == 'start3' ? null : prefs,
+          then: then,
+        ),
+      );
   for (final (name, path) in [
     ('start0-390x844', '/start?step=0'),
     ('start1-390x844', '/start?step=1'),
