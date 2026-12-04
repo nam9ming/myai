@@ -2,20 +2,26 @@
 // 자료는 계약 예시(test/fixtures/citizen-attachment-*.json)와 그것을 이 파일 안에서 고친 합성 자료다.
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/app/router.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/changes.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/features/notices/detail_page.dart';
+import 'package:yeogi_it/features/notices/list_page.dart';
 import 'package:yeogi_it/features/shorts/page.dart';
 
-import 'attachment_evidence_test.dart' show example, legacy, noticeOf, toNotice;
+import 'attachment_evidence_test.dart'
+    show example, highlighted, legacy, noticeOf, onScreen, semantic, toNotice;
 import 'changes_test.dart' show change, server;
 import 'citizen_api_test.dart' show listNotice;
+import 'navigation_test.dart' show barButton, focusedTag;
 import 'screens_test.dart' show mount;
+import 'shorts_test.dart' show focusedButton;
 import 'support.dart';
 
 const office = '안성시청 제1별관 2층 건설관리과';
@@ -492,6 +498,157 @@ void main() {
         'https://www.anseong.go.kr/portal/saeol/gosiView.do?notAncmtMgtNo=75381&mId=0501040000',
       ]);
       await tester.pump(const Duration(seconds: 4));
+    });
+  });
+
+  group('첨부 근거 표시와 지난 소식·뒤로 가기', () {
+    /// 지금 초점을 가진 자리 안에서 찾는다.
+    Finder focused(Finder inside) => find.descendant(
+      of: find.byElementPredicate(
+        (e) => e == FocusManager.instance.primaryFocus!.context,
+      ),
+      matching: inside,
+    );
+    // 키보드로 누른다(초점이 대상으로 옮겨 가는 길).
+    Future<void> press(WidgetTester tester, String text) async {
+      Focus.of(tester.element(find.text(text))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+
+    String route(Map<String, dynamic> detail) =>
+        '/detail?id=${noticeOf(detail)['event_id']}&snapshot_id=${detail['snapshot_id']}';
+    final badge = find.descendant(
+      of: find.byType(NoticeBadge),
+      matching: find.text('지난 소식'),
+    );
+
+    testWidgets('끝난 공지의 상세는 지난 소식 배지를 달고도 근거 단추가 첨부 문장으로 간다', (tester) async {
+      final clock = appClock;
+      addTearDown(() => appClock = clock);
+      final detail = example('namphung');
+      // 한국 시각 12월 12일 23:59: 의견서 제출 마지막 날이라 아직 지난 소식이 아니다.
+      appClock = () => DateTime.utc(2026, 12, 12, 14, 59);
+      await mount(
+        tester,
+        route(detail),
+        390,
+        browser: browserOf(detail),
+        mode: 'api',
+      );
+      expect(find.byType(NoticeBadge), findsOneWidget);
+      expect(badge, findsNothing);
+
+      // 12월 13일 0시부터 지난 소식이다. 그 밖의 기간(2031년)은 판정에 넣지 않는다.
+      await tester.pumpWidget(const SizedBox());
+      appClock = () => DateTime.utc(2026, 12, 12, 15);
+      await mount(
+        tester,
+        route(detail),
+        390,
+        browser: browserOf(detail),
+        mode: 'api',
+      );
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(badge, findsOneWidget);
+      // 첨부 근거 표시는 그대로다.
+      expect(find.text('제출처'), findsWidgets);
+      expect(find.text('그 밖의 기간 · 시설 사용 기간'), findsOneWidget);
+      final sentence = semantic('근거 4, 첨부 주민공고문(남풍저수지).hwpx 4항');
+      expect(onScreen(tester, sentence, 844), isFalse);
+      await press(tester, '근거 4 · 첨부 4항');
+      expect(focused(sentence), findsOneWidget);
+      expect(onScreen(tester, sentence, 844), isTrue);
+      expect(highlighted(), findsOneWidget);
+      // 이동한 뒤에도 배지는 그대로다.
+      expect(badge, findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    for (final width in [390.0, 1280.0])
+      testWidgets(
+        '${width.round()}px: 목록에서 연 상세에서 근거로 옮겨 간 뒤 돌아와도 누른 카드로 초점이 온다',
+        (tester) async {
+          final detail = example('partial');
+          final id = noticeOf(detail)['event_id'];
+          final browser = browserOf(detail), history = FakeHistory(tester);
+          await mount(
+            tester,
+            '/list?district=$citywide',
+            width,
+            browser: browser,
+            mode: 'api',
+            history: history,
+          );
+          history.attach(tester, browser);
+          await tester.tap(find.byType(NoticeCard));
+          await tester.pumpAndSettle();
+          expect(find.byType(NoticeDetailPage), findsOneWidget);
+          // 요약의 '첨부' 줄 → 첫 확인 필요 첨부 머리, 이어서 근거 단추 → 근거 문장.
+          await press(tester, '4개 모두 확인 필요');
+          expect(focused(find.text('첨부 1  안내문(스캔).pdf')), findsOneWidget);
+          await press(tester, '근거 5 · 첨부 1의 1쪽 표1 2행 2열');
+          expect(
+            focused(semantic('근거 5, 첨부 안내문(스캔).pdf 1쪽 표1 2행 2열')),
+            findsOneWidget,
+          );
+          expect(highlighted(), findsOneWidget);
+          // 강조가 켜진 채로 떠난다: 좁은 화면은 아래 줄 '뒤로', 넓은 화면은 브라우저 뒤로.
+          if (width < 600) {
+            await tester.tap(barButton('뒤로'));
+            await tester.pump(const Duration(milliseconds: 50));
+          } else {
+            await history.go(-1);
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(NoticeListPage), findsOneWidget);
+          expect(find.byType(NoticeDetailPage), findsNothing);
+          expect(focusedTag(), 'card:$id');
+          // 떠난 화면의 강조 타이머(1.6초)가 남아 뒤늦게 터지지 않는다.
+          await tester.pump(const Duration(seconds: 2));
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+    testWidgets('쇼츠에서 연 상세에서 근거로 옮겨 간 뒤 돌아오면 보던 공지와 그 단추로 온다', (tester) async {
+      final detail = example('namphung');
+      final id = noticeOf(detail)['event_id'];
+      final browser = browserOf(detail), history = FakeHistory(tester);
+      await mount(
+        tester,
+        '/shorts?ids=$id',
+        390,
+        browser: browser,
+        mode: 'api',
+        history: history,
+      );
+      history.attach(tester, browser);
+      final more = find.text('전체 내용·근거 보기');
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(find.byType(NoticeDetailPage), findsOneWidget);
+      // 쇼츠에는 없던 첨부 근거가 문서형 상세에는 있다.
+      expect(find.text('첨부  주민공고문(남풍저수지).hwpx'), findsOneWidget);
+      await press(tester, '근거 5 · 첨부 5항');
+      expect(
+        focused(semantic('근거 5, 첨부 주민공고문(남풍저수지).hwpx 5항')),
+        findsOneWidget,
+      );
+      await tester.tap(barButton('뒤로'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(find.byType(NoticeShortsPage), findsOneWidget);
+      expect(find.byType(NoticeDetailPage), findsNothing);
+      expect(find.text('1 / 1'), findsOneWidget);
+      expect(focusedButton(tester), '전체 내용·근거 보기');
+      // 쇼츠의 줄 이름도 상세와 같다.
+      expect(find.text('제출처'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.takeException(), isNull);
     });
   });
 }
