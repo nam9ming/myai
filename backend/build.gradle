@@ -46,6 +46,7 @@ tasks.named('test') {
     inputs.files(file('../contracts/examples/ai-input.json'), file('../contracts/examples/ai-extraction.json'),
             file('../contracts/examples/citizen-ai-input.json'), file('../contracts/examples/citizen-ai-extraction.json'))
     inputs.files(fileTree('../processing/tests/fixtures/citizen-g4'))
+    inputs.files(fileTree('../contracts/examples') { include 'citizen-attachment-*.json', 'citizen-detail-response.json' })
     inputs.property('calculatorPython', System.getenv('MYAI_PYTHON_EXECUTABLE') ?: 'python3.13')
     inputs.property('mysqlTestsEnabled', System.getenv('MYAI_MYSQL_TESTS') == 'true')
     outputs.upToDateWhen { System.getenv('MYAI_MYSQL_TESTS') != 'true' }

@@ -46,6 +46,31 @@ class HumanReviewChangesTest {
     }
 
     @Test
+    void optionalAttachmentKeysAreAuditedAndAnOmittedKeyReadsAsNull() throws Exception {
+        var fields = kr.ac.myai.backend.importing.ReviewedImportReader.CITIZEN_FIELDS;
+        var before = payload();
+        var after = before.deepCopy();
+        after.withObject("revision").putArray("attachments");
+        after.withObject("revision").set("other_periods", mapper.readTree(
+                "[{\"value\":\"2031년 12월 31일까지\",\"knowledge\":\"known\",\"evidence_ids\":[\"e1\"],\"reason\":null,\"purpose\":\"시설 사용 기간\"}]"));
+        // 첨부 목록·그 밖의 기간을 더한 수정도 사람 검토 기록이 있어야 한다.
+        assertThatThrownBy(() -> HumanReviewChanges.validate(before, after, false, fields)).isInstanceOf(ImportException.class);
+        record(after, "attachments", null, after.path("revision").path("attachments"));
+        assertThatThrownBy(() -> HumanReviewChanges.validate(before, after, false, fields)).isInstanceOf(ImportException.class);
+        record(after, "other_periods", null, after.path("revision").path("other_periods"));
+        assertThatCode(() -> HumanReviewChanges.validate(before, after, false, fields)).doesNotThrowAnyException();
+        // 생략과 null은 같은 뜻이라 서로 바꿔도 변경이 아니다.
+        var explicit = before.deepCopy();
+        explicit.withObject("revision").putNull("attachments").putNull("other_periods");
+        assertThatCode(() -> HumanReviewChanges.validate(before, explicit, false, fields)).doesNotThrowAnyException();
+        var recorded = before.deepCopy();
+        recorded.withObject("revision").putArray("attachments");
+        HumanReviewChanges.record(before, recorded, "editor", Instant.parse("2026-11-03T01:00:00Z"), "첨부 확인", fields);
+        assertThat(recorded.path("revision").path("human_overrides").findValuesAsText("field_path")).containsExactly("attachments");
+        assertThat(recorded.path("revision").path("human_overrides").get(0).path("before").isNull()).isTrue();
+    }
+
+    @Test
     void citizenRecordingKeepsRemovedEvidenceAndHistoricalPrefix() {
         var fields = java.util.List.of("title", "categories", "cost");
         var before = payload();

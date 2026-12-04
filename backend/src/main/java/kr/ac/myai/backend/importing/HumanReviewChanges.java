@@ -33,7 +33,7 @@ public final class HumanReviewChanges {
         var citations = new LinkedHashSet<String>();
         evidence(previous).forEach(citations::add);
         evidence(next).forEach(citations::add);
-        for (String field : fields) add(changes, previous.path("revision").path(field), revision.path(field), field, actor, time, reason, citations);
+        for (String field : fields) add(changes, field(previous.path("revision"), field), field(revision, field), field, actor, time, reason, citations);
         for (String field : List.of("event", "evidence")) add(changes, previous.path(field), next.path(field), field, actor, time, reason, citations);
     }
 
@@ -76,7 +76,7 @@ public final class HumanReviewChanges {
             records.computeIfAbsent(path, ignored -> new ArrayList<>()).add(change);
         }
         for (String field : fields) {
-            covered(previous.path("revision").path(field), revision.path(field), field, records, reviewer, at);
+            covered(field(previous.path("revision"), field), field(revision, field), field, records, reviewer, at);
         }
         covered(previous.path("event"), next.path("event"), "event", records, reviewer, at);
         covered(previous.path("evidence"), next.path("evidence"), "evidence", records, reviewer, at);
@@ -122,11 +122,18 @@ public final class HumanReviewChanges {
         if (!path.startsWith("event.") && !fields.contains(path.split("\\.", -1)[0])) throw conflict();
         JsonNode value = payload.path(path.startsWith("event.") ? "event" : "revision");
         String local = path.startsWith("event.") ? path.substring(6) : path;
+        if (!path.startsWith("event.") && !local.contains(".")) return field(value, local);
         for (String name : local.split("\\.", -1)) {
             if (!value.isObject() || !value.has(name)) throw conflict();
             value = value.path(name);
         }
         return value;
+    }
+
+    /** 감사 대상 최상위 필드. 선택 키는 생략과 null이 같은 뜻이라 없는 키를 null로 읽어 전후를 비교한다. */
+    private static JsonNode field(JsonNode revision, String name) {
+        JsonNode value = revision.get(name);
+        return value == null ? com.fasterxml.jackson.databind.node.NullNode.instance : value;
     }
 
     private static ImportException conflict() {

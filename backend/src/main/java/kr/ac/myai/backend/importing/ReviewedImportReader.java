@@ -31,9 +31,11 @@ public class ReviewedImportReader {
     public static final String CITIZEN_IMPORT_VERSION = "citizen-reviewed-import-v1";
     public static final String CITIZEN_PAYLOAD_VERSION = "citizen-revision-v1";
     public static final String CITIZEN_HANDOFF_IMPORT_VERSION = "citizen-human-handoff-import-v1";
-    private static final String CITIZEN_FACT_NAMES = "application_period occurrences regions locations residency_requirement target eligibility application_method preparation cost recruitment lifecycle";
+    static final String CITIZEN_FACT_NAMES = "application_period occurrences regions locations residency_requirement target eligibility application_method preparation cost recruitment lifecycle";
+    // 사람 수정 감사 대상. 앞 14개(title·categories·12사실)는 변경 피드가 순서대로 쓰므로 선택 키는 끝에 붙인다.
     public static final List<String> CITIZEN_FIELDS = List.of(("title categories " + CITIZEN_FACT_NAMES
-            + " source_version_ids originating_run_ids").split(" "));
+            + " source_version_ids originating_run_ids attachments restricted_document_version_ids other_periods").split(" "));
+    private static final String CITIZEN_OPTIONAL = "attachments restricted_document_version_ids other_periods";
     private static final int LIMIT = 8 * 1024 * 1024;
     private final ObjectMapper mapper = new ObjectMapper(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -54,6 +56,9 @@ public class ReviewedImportReader {
         var ids = new HashSet<String>();
         for (var link : event.path("document_links")) for (var id : link.path("evidence_ids")) ids.add(id.asText());
         for (String field : CITIZEN_FACT_NAMES.split(" ")) for (var id : facts.path(field).path("evidence_ids")) ids.add(id.asText());
+        // 그 밖의 기간과 장소 쌍의 근거도 사실 근거다(키가 없으면 더해지는 것이 없어 기존 payload는 그대로다).
+        for (var period : facts.path("other_periods")) for (var id : period.path("evidence_ids")) ids.add(id.asText());
+        for (var pair : facts.path("locations").path("place_purposes")) for (var id : pair.path("evidence_ids")) ids.add(id.asText());
         return ids;
     }
 
@@ -128,7 +133,7 @@ public class ReviewedImportReader {
                 documents.add(document);
             }
             check(!draftImport || documents.size() == 1, "documents");
-            Map<String, JsonNode> evidence = evidence(input, sources, !sourceOnly && !draftImport && !handoff);
+            Map<String, JsonNode> evidence = evidence(input, sources, !sourceOnly && !draftImport && !handoff, citizen);
             check(!sourceOnly || evidence.isEmpty(), "evidence");
             List<ReviewedBatch.Event> events = new ArrayList<>();
             Set<String> eventIds = new HashSet<>();
@@ -232,10 +237,11 @@ public class ReviewedImportReader {
         return new ReviewedBatch.Document(id, versionId, version, url, textHash, metadata.toString(), rawRef, checks);
     }
 
-    private Map<String, JsonNode> evidence(JsonNode input, Map<String, JsonNode> sources, boolean required) {
+    private Map<String, JsonNode> evidence(JsonNode input, Map<String, JsonNode> sources, boolean required, boolean citizen) {
         Map<String, JsonNode> result = new LinkedHashMap<>();
         for (JsonNode item : array(input, "evidence", required)) {
-            shape(item, "evidence", "evidence_id document_version_id block_id quote start_char end_char text_sha256");
+            shape(item, "evidence", "evidence_id document_version_id block_id quote start_char end_char text_sha256", citizen ? "locator" : "");
+            if (item.hasNonNull("locator")) CitizenAttachmentRules.locator(item.get("locator"), this::check);
             String id = text(item, "evidence_id", 128);
             check(result.putIfAbsent(id, item) == null, "evidence.evidence_id");
             JsonNode doc = sources.get(uuid(item, "document_version_id"));
@@ -270,7 +276,7 @@ public class ReviewedImportReader {
         shape(revision, "events.revision", "revision_id event_id revision_no title "
                 + (citizen ? "categories " + CITIZEN_FACT_NAMES : "types occurrences locations applicability exceptions route_names stop_names directions lifecycle lifecycle_evidence_ids")
                 + " human_overrides review_status reviewer_id reviewed_at publication_intent origin source_version_ids originating_run_ids"
-                + (citizen ? "" : " rules_version dictionary_version"));
+                + (citizen ? "" : " rules_version dictionary_version"), citizen ? CITIZEN_OPTIONAL : "");
         String origin = citizen ? (handoffs == null ? choice(revision, "origin", "human") : choice(revision, "origin", "ai_reviewed"))
                 : choice(revision, "origin", "human", "ai_reviewed", "ai_draft");
         boolean rawDraft = origin.equals("ai_draft");
@@ -311,7 +317,15 @@ public class ReviewedImportReader {
         check(linked.equals(documentIds), "events.document_links");
         relations(event, documentIds);
         if (citizen) {
-            for (String name : CITIZEN_FACT_NAMES.split(" ")) fieldValue(revision.path(name), allowedEvidence, false, false);
+            for (String name : CITIZEN_FACT_NAMES.split(" ")) {
+                fieldValue(revision.path(name), allowedEvidence, false, false, name.equals("locations") ? "purpose check_note place_purposes" : "purpose check_note");
+            }
+            for (JsonNode period : revision.path("other_periods")) fieldValue(period, allowedEvidence, false, false, "purpose check_note");
+            // 첨부·공개 제한은 검토본 규칙으로 보고, 나머지 선택 키는 공개될 모습으로 투영해 조회 검증과 같은 규칙으로 본다.
+            CitizenAttachmentRules.review(revision, this::check);
+            Map<String, String> documentOf = new HashMap<>();
+            for (String sourceId : sourceIds) documentOf.put(sourceId, sources.get(sourceId).path("document_id").asText());
+            CitizenAttachmentRules.verify(CitizenAttachmentRules.project(event, revision, evidence.values(), documentOf, this::check), sources, this::check);
             check(expected != 0 || array(revision, "human_overrides", false).isEmpty(), "events.revision.human_overrides");
         } else {
             Set<String> locations = new HashSet<>();
@@ -475,7 +489,11 @@ public class ReviewedImportReader {
     }
 
     private void fieldValue(JsonNode field, Set<String> evidence, boolean listOnly, boolean rawDraft) {
-        shape(field, "field_value", "value knowledge evidence_ids reason");
+        fieldValue(field, evidence, listOnly, rawDraft, "");
+    }
+
+    private void fieldValue(JsonNode field, Set<String> evidence, boolean listOnly, boolean rawDraft, String optional) {
+        shape(field, "field_value", "value knowledge evidence_ids reason", optional);
         String knowledge = choice(field, "knowledge", "known", "not_stated", "ambiguous", "not_applicable");
         boolean known = knowledge.equals("known");
         evidenceIds(field, "evidence_ids", evidence, known);
@@ -507,11 +525,15 @@ public class ReviewedImportReader {
         return result;
     }
 
-    private void shape(JsonNode node, String path, String names) {
+    private void shape(JsonNode node, String path, String names) { shape(node, path, names, ""); }
+
+    /** 필수 ⊆ 실제 ⊆ 필수 ∪ 선택. 선택 키가 없는 기존 입력은 지금과 똑같이 읽힌다. */
+    private void shape(JsonNode node, String path, String names, String optional) {
         check(node != null && node.isObject(), path);
         Set<String> expected = Set.of(names.split(" "));
         Set<String> actual = new HashSet<>();
         node.fieldNames().forEachRemaining(actual::add);
+        actual.removeAll(List.of(optional.split(" ")));
         check(actual.equals(expected), path);
     }
 
