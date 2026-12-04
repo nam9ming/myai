@@ -236,7 +236,7 @@ class CitizenAttachmentEvidenceTest {
             "partial,status_reason_phone,attachments.status_reason", "partial,status_reason_too_long,attachments.status_reason",
             "namphung,check_note_email,field_value.check_note", "namphung,purpose_too_long,field_value.purpose",
             "partial,file_name_resident_number,attachments.file_name", "conflict,relation_reason_phone,relations.reason",
-            "namphung,office_without_pairs,locations.place_purposes", "namphung,office_as_venue,locations.place_purposes.code",
+            "namphung,office_without_pairs,locations.place_purposes",
             "namphung,attachment_quote_too_long,evidence.quote", "namphung,attachment_quotes_total_too_long,evidence.quote"})
     void newPublicationRejectsWhatReviewInputAloneCannotJudge(String name, String change, String field) throws Exception {
         var input = examples.input(examples.example(name), "synthetic", 0);
@@ -254,11 +254,10 @@ class CitizenAttachmentEvidenceTest {
             case "file_name_resident_number" -> attachment(attachments, 0).put("public_file_name", "명단 900101-1234567.pdf");
             case "relation_reason_phone" -> ((ObjectNode) input.path("events").get(0).path("relations").get(0)).put("reason", PHONE);
             case "office_without_pairs" -> ((ObjectNode) revision.path("locations")).remove("place_purposes");
-            case "office_as_venue" -> ((ObjectNode) revision.path("locations").path("place_purposes").get(0)).put("code", "event_venue");
             case "attachment_quote_too_long" -> longAttachmentQuotes(input, 1, 301);
             default -> longAttachmentQuotes(input, 7, 300);
         }
-        // 입력 검증은 통과한다. 개인정보 패턴·길이·링크 정책·접수처 용도 코드는 새 발행 때만 본다.
+        // 입력 검증은 통과한다. 개인정보 패턴·길이·링크 정책·접수처 용도 쌍은 새 발행 때만 본다.
         var row = approved(input);
         assertThatThrownBy(() -> snapshot(UUID.randomUUID().toString(), Instant.parse("2026-12-05T00:00:00Z"), row))
                 .isInstanceOfSatisfying(PublicationException.class, failure -> assertThat(failure.field()).isEqualTo(field));
@@ -280,6 +279,30 @@ class CitizenAttachmentEvidenceTest {
         for (String unsafe : List.of("?token=1", "?X-Amz-Signature=1", "?expires=1", "?sys_file_nm=a", "?auth=1", ";jsessionid=1", "?a=1&SERVICEKEY=2")) {
             assertThat(CitizenAttachmentRules.publishUrl("https://example.org/file" + unsafe)).as(unsafe).isFalse();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ambiguous", "not_stated"})
+    void undecidedPlaceKeepsItsEvidenceAndIsPublishedWithoutPurposeCodes(String knowledge) throws Exception {
+        // 상태 결정 규칙 4: 본문과 첨부가 서로 다르면 값은 비우고 양쪽 근거는 남긴다. 확정하지 않은 장소에는 용도 쌍을 요구하지 않는다.
+        var input = examples.input(examples.example("namphung"), "synthetic", 0);
+        ((ObjectNode) input.path("events").get(0).path("revision")).putObject("locations").putNull("value").put("knowledge", knowledge)
+                .put("reason", "본문과 첨부의 제출 장소가 서로 다릅니다.").putArray("evidence_ids").add("att1-item5");
+        var snapshot = snapshot(UUID.randomUUID().toString(), Instant.parse("2026-12-05T00:00:00Z"), approved(input));
+        var locations = mapper.readTree(snapshot.canonical()).path("notices").get(0).path("locations");
+        assertThat(locations.path("evidence_ids")).extracting(JsonNode::asText).containsExactly("att1-item5");
+        assertThat(locations.has("place_purposes")).isFalse();
+    }
+
+    @Test
+    void placeCodeConfirmedByTheReviewerIsNotOverriddenByOfficeWords() throws Exception {
+        // 계약: 문장만으로 헷갈리면 사람 판정이 우선한다. 접수 안내가 섞인 문장의 장소도 검토자가 행사장으로 확인했으면 그대로 발행한다.
+        var input = examples.input(examples.example("forms"), "synthetic", 0);
+        ((ObjectNode) input.path("events").get(0).path("revision").path("locations").path("place_purposes").get(1)).put("code", "event_venue");
+        var snapshot = snapshot(UUID.randomUUID().toString(), Instant.parse("2026-12-05T00:00:00Z"), approved(input));
+        var pairs = mapper.readTree(snapshot.canonical()).path("notices").get(0).path("locations").path("place_purposes");
+        assertThat(pairs.get(1).path("evidence_ids").get(0).asText()).isEqualTo("att1-item2");
+        assertThat(pairs).extracting(pair -> pair.path("code").asText()).containsExactly("event_venue", "event_venue");
     }
 
     @Test

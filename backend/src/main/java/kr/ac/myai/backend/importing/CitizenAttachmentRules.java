@@ -43,8 +43,8 @@ public final class CitizenAttachmentRules {
     private static final Pattern UNSAFE_QUERY_KEY = Pattern.compile("token|signature|session|expir|credential|secret|passw(?:or)?d"
             + "|(?:service|api|access|private|client)_?key|file_?path|file_?nm|^x-amz-|^(?:sig|sign|pwd|auth|authorization|auth_?key)$",
             Pattern.CASE_INSENSITIVE);
-    // shortcut: 접수처·제출처 판정은 사람 검토가 기준이고 이 단어 규칙은 누락을 일부 잡는 보조 수단이다.
-    // 단어가 없는 접수처는 잡지 못하며, 접수 안내가 섞인 행사장 문장은 장소 부분만 따로 인용해야 걸리지 않는다.
+    // shortcut: 접수처·제출처 판정은 사람 검토가 기준이다. 이 단어 규칙은 용도 쌍이 빠진 장소를 일부 찾는 보조 수단이라
+    // 단어가 없는 접수처는 잡지 못한다. 쌍이 있으면 검토자가 고른 코드를 그대로 따른다(계약: 사람 판정 우선).
     private static final Pattern OFFICE_WORDS = Pattern.compile("제출|접수|열람");
     private static final int QUOTE_LIMIT = 300, NOTICE_QUOTE_LIMIT = 2000, NOTE_LIMIT = 200, PURPOSE_LIMIT = 100, FILE_NAME_LIMIT = 255;
 
@@ -288,12 +288,9 @@ public final class CitizenAttachmentRules {
         }
         for (JsonNode relation : notice.path("relations")) check.check(clean(relation.path("reason"), Integer.MAX_VALUE), "relations.reason");
         JsonNode locations = notice.path("locations");
-        if (locations.has("place_purposes")) {
-            for (JsonNode pair : locations.path("place_purposes")) {
-                check.check(!office(pair.path("evidence_ids"), evidence) || !MAP_CODES.contains(pair.path("code").asText()), "locations.place_purposes.code");
-            }
-        } else if (notice.path("attachments").isArray()) {
-            // 첨부를 확인한(새로 검토한) 공지의 접수처·제출처에는 용도 코드가 필수다. 기존 공개본과 attachments=null 공지는 그대로 둔다.
+        // 첨부를 확인한(새로 검토한) 공지의 확정된 접수처·제출처에는 용도 쌍이 필수다. 기존 공개본과 attachments=null 공지는 그대로 둔다.
+        // 확정하지 않은 장소(ambiguous·not_stated)는 쌍을 가질 수 없으므로 근거에 그 단어가 있어도 요구하지 않는다.
+        if (!locations.has("place_purposes") && notice.path("attachments").isArray() && locations.path("knowledge").asText().equals("known")) {
             check.check(!office(locations.path("evidence_ids"), evidence), "locations.place_purposes");
         }
     }
