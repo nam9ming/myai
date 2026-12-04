@@ -119,7 +119,13 @@ flutter test tool/spring_http_test.dart
 flutter test test/screens_test.dart --dart-define=CAPTURE_QA=true --plain-name "화면 제어 없이"
 ```
 
-파일은 로컬 `.local/qa/`에 저장합니다. 생성 이미지만으로 원본 브라우저와의 일치나 실제 브라우저 인수를 완료 처리하지 않습니다. 기존 저장소의 `npm run lint`, `npm test`, `npm run build`도 유지합니다. Flutter CI는 별도 `frontend.yml`에 추가했으며 기존 check를 변경하지 않았습니다.
+파일은 로컬 `.local/qa/`에 저장합니다.
+
+운영 공개 API 응답으로 상세·온보딩 화면을 찍어 전후를 비교할 때는 받은 응답을 한 폴더에 `notices.json`·`detail.json`·`places.json`·`changes.json`으로 두고 실행합니다. 이미지는 Git 제외 폴더에 둡니다.
+
+```bash
+UX_JSON_DIR=/tmp/ux UX_OUT=../data/private/design-drafts/<폴더> UX_LABEL=after flutter test tool/ux_capture_test.dart
+``` 생성 이미지만으로 원본 브라우저와의 일치나 실제 브라우저 인수를 완료 처리하지 않습니다. 기존 저장소의 `npm run lint`, `npm test`, `npm run build`도 유지합니다. Flutter CI는 별도 `frontend.yml`에 추가했으며 기존 check를 변경하지 않았습니다.
 
 ## 빌드와 인계
 
