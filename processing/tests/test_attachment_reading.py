@@ -444,6 +444,14 @@ class NumberingTest(unittest.TestCase):
         self.assertEqual(form_signals(doc.blocks, {})["sections"],
                          [{"title": "주민의견제출서", "start": {"paragraph": 8}}])
 
+    def test_document_lists_are_not_form_titles(self):
+        doc = base.Doc(time.monotonic() + 10)
+        for text in ("5. 제출서류", "응시원서, 자기소개서, 개인정보 수집 및 이용동의서", "6. 근무조건",
+                     "네트워킹 데이「우리사이, 플러스+」참가신청서"):
+            doc.add("paragraph", text, {"paragraph": len(doc.blocks) + 1})
+        self.assertEqual([(b["outline"], b.get("form")) for b in doc.blocks],
+                         [(["5."], None), (["5."], None), (["6."], None), ([], "네트워킹데이「우리사이,플러스+」참가신청서")])
+
     def test_form_signals(self):
         form = [{"text": "응  시  원  서\n인사위원장 귀하"}, {"text": "년   월   일 (서명)"}]
         self.assertTrue(form_signals(form, {"table_cells": 10, "empty_table_cells": 1})["likely_blank"])

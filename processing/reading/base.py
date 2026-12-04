@@ -342,6 +342,7 @@ _BLANK = re.compile(r"서명|\(인\)|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}
 _ANNEX = re.compile(r"[\[<〈【(](별지|별첨|별표|붙임|첨부서류|첨부|서식|양식)|(별지|별첨|별표|붙임|첨부서류)제?\d")
 _NOTICE_HEAD = re.compile(r"공고제?\d{2,4}-\d+호[\]】>)]?$")  # 새 공고문 머리: "[안성시 공고 제2026-3166호]"
 _BULLETS = "·∙ㆍ•-○●◎□■◇◆※▶❍◦▪*"
+_QUOTED = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|\([^)]*\)")
 
 
 def _title(line):
@@ -349,6 +350,8 @@ def _title(line):
     compact = re.sub(r"\s+", "", line)
     if not compact or compact[0] in _BULLETS or numbering(line)[0]:
         return None
+    if re.search(r"[,，、]", _QUOTED.sub("", compact)):
+        return None  # "응시원서, 자기소개서, … 동의서" 같은 제출 서류 나열. 「우리사이, 플러스+」 안 쉼표는 제목의 일부
     return compact if len(compact) <= 40 and _FORM_TITLE.search(compact) else None
 
 
