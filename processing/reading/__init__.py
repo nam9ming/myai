@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -30,13 +31,13 @@ _EXTENSIONS = {"hwpx": {"hwpx"}, "hwp": {"hwp", "hwp3"}, "pdf": {"pdf"}, "docx":
 # 평문이 이 정도로 짧고 이런 말이 있으면 첨부 대신 받은 오류 화면·안내문으로 본다.
 _ERROR_PAGE = re.compile(r"오류|에러|error|존재하지 않|찾을 수 없|not found|권한이 없|access denied", re.I)
 # ZIP 묶음에서 한 항목이 이 사유로 멈추면 묶음 전체를 멈춘다(공유 상한·중첩).
-_BUNDLE_FATAL = {"timeout", "expansion_limit", "text_limit", "block_limit", "zip_nested"}
+_BUNDLE_FATAL = {"timeout", "expansion_limit", "text_limit", "block_limit", "zip_entry_limit", "zip_nested"}
 
 
 def sniff(data):
-    """확장자가 아니라 파일 머리로 형식을 정한다. ZIP·OLE는 안을 열어 다시 나눈다."""
-    if b"%PDF-" in data[:1024]:
-        return "pdf"
+    """확장자가 아니라 파일 머리로 형식을 정한다. ZIP·OLE는 안을 열어 다시 나눈다.
+    시작 위치의 확정 서명(ZIP·OLE·그림·HWP3)을 먼저 보고, 앞에 잡음이 올 수 있는 PDF 머리글은 그다음에 찾는다
+    (ZIP 첫 항목이 PDF면 1KiB 안에 %PDF-가 보이기 때문)."""
     if data.startswith(b"PK\x03\x04"):
         return "zip"
     if data.startswith(hwp.OLE_MAGIC):
@@ -45,6 +46,8 @@ def sniff(data):
         return "image"
     if data.startswith(b"HWP Document File"):
         return "hwp3"
+    if b"%PDF-" in data[:1024]:
+        return "pdf"
     if data.lstrip()[:1] == b"<" and b"<HWPML" in data[:4096]:
         return "hwpml"  # 한글 XML 문서(.hml)
     if re.match(rb"(?:\xef\xbb\xbf)?\s*(?:<!doctype\s+html|<html)", data[:1024], re.I):
@@ -94,14 +97,9 @@ def _mismatch(name, kind):
     return bool(kind and allowed and kind not in allowed)
 
 
-def _shell(path, name):
-    """결과 머리. 해시는 상한을 넘는 파일도 끝까지 스트리밍으로 계산한다."""
-    with path.open("rb") as stream:
-        head = stream.read(2048)
-        stream.seek(0)
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {"reader_version": base.READER_VERSION,
-            "file": {"name": name, "bytes": path.stat().st_size, "sha256": digest},
+def _shell(name, size, head, digest=None):
+    """결과 머리. 해시는 상한 안의 파일을 판독할 때 읽은 바이트로 한 번만 계산한다."""
+    return {"reader_version": base.READER_VERSION, "file": {"name": name, "bytes": size, "sha256": digest},
             "format": sniff(head), "status": None, "reason": None, "flags": [], "stats": {},
             "form": base.form_signals([], {}), "entries": None}
 
@@ -111,11 +109,14 @@ def read_attachment(path, name=None, seconds=DEFAULT_SECONDS, emit=None):
     name = _clean(name or path.name)
     if not path.is_file():
         raise FileNotFoundError(path)
-    result = _shell(path, name)
-    if result["file"]["bytes"] > base.MAX_FILE_BYTES:
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size  # 연 파일의 크기를 먼저 보고 상한 안일 때만 읽는다
+        data = stream.read(base.MAX_FILE_BYTES + 1) if size <= base.MAX_FILE_BYTES else stream.read(4096)
+    if size > base.MAX_FILE_BYTES or len(data) > base.MAX_FILE_BYTES:
+        result = _shell(name, size, data)
         result.update(status="failed", reason="file_size_limit", blocks=[])
         return result
-    data = path.read_bytes()
+    result = _shell(name, len(data), data, hashlib.sha256(data).hexdigest())
     doc = Doc(time.monotonic() + seconds, emit)
     stop = None
     try:
@@ -137,8 +138,8 @@ def _read(path, data, doc, budget, nested=False):
     """머리로 형식을 정하고 판독한다. 정한 형식은 doc.format에 남긴다(ZIP·OLE는 안을 연 뒤에)."""
     kind = sniff(data)
     if kind == "zip":
-        archive, names = office.open_zip(data, doc)
-        doc.format = office.zip_format(archive, names)
+        archive, names = office.open_zip(data, doc, budget)
+        doc.format = office.zip_format(archive, names, budget)
         reader = {"hwpx": office.read_hwpx, "docx": office.read_docx, "xlsx": office.read_xlsx}.get(doc.format)
         if reader:
             reader(archive, names, doc, budget)
@@ -182,11 +183,12 @@ def _read_bundle(archive, doc, budget):
     if doc.flags & {"embedded_executable", "macro"}:
         raise Stop("zip_executable")
     doc.entries = []
-    for info in archive.infolist():
+    for index, info in enumerate(archive.infolist(), 1):
         if info.is_dir():
             continue
         name = entry_name(info)
-        sub = Doc(doc.deadline, doc.emit, prefix={"entry": name}, prior=len(doc.blocks))
+        # 원래 이름이 달라도 CP949로 다시 읽은 이름은 겹칠 수 있어 항목 순번을 위치에 함께 둔다
+        sub = Doc(doc.deadline, doc.emit, prefix={"entry": name, "entry_index": index}, prior=len(doc.blocks))
         sub.size = doc.size
         stop = None
         try:
@@ -198,7 +200,7 @@ def _read_bundle(archive, doc, budget):
         if _mismatch(name, sub.format):
             sub.flags.add("extension_mismatch")
         status, reason = _finish(stop, sub)
-        doc.entries.append({"name": name, "format": sub.format, "status": status, "reason": reason,
+        doc.entries.append({"name": name, "index": index, "format": sub.format, "status": status, "reason": reason,
                             "flags": sorted(sub.flags), "blocks": len(sub.blocks)})
         doc.blocks += sub.blocks
         doc.size = sub.size
@@ -206,6 +208,8 @@ def _read_bundle(archive, doc, budget):
         doc.stats.update(sub.stats)
         if stop and stop.reason in _BUNDLE_FATAL:
             raise stop
+        if sub.flags & {"embedded_executable", "macro"}:
+            raise Stop("zip_executable")  # 묶음 안 문서의 매크로·실행 파일도 묶음 거부 규칙을 따른다
     if not doc.blocks and all(entry["status"] == "unsupported" for entry in doc.entries):
         raise Stop("zip_no_documents", "unsupported")  # 읽을 문서가 하나도 없는 묶음
     if any(entry["status"] != "ok" for entry in doc.entries):
@@ -232,7 +236,10 @@ def read_isolated(path, name=None, seconds=DEFAULT_SECONDS):
     path = Path(path).resolve()
     name = _clean(name or path.name)
     command = [sys.executable, "-I", str(WORKER), str(path), name, str(seconds)]
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    # 작업자·도구의 임시 파일은 부모가 만든 작업 폴더에만 두고, 묶음을 끈 뒤 부모가 지운다
+    job = tempfile.mkdtemp(prefix="reading-job-")
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+                               env={**os.environ, "TMPDIR": job})
     expired = threading.Event()
 
     def kill():
@@ -268,8 +275,11 @@ def read_isolated(path, name=None, seconds=DEFAULT_SECONDS):
         timer.cancel()
         process.stdout.close()
         process.wait()
+        kill()  # 작업자가 끝나도 남은 도구가 있으면 묶음째 끈다
+        shutil.rmtree(job, ignore_errors=True)
     if result is None:
-        result = _shell(path, name)
+        with path.open("rb") as stream:  # 부모는 해시를 다시 계산하지 않는다(시간·크기 상한 밖)
+            result = _shell(name, os.fstat(stream.fileno()).st_size, stream.read(4096))
         reason = reason or ("timeout" if expired.is_set() else f"worker_exit_{process.returncode}")
         result.update(status="partial" if blocks else ("timeout" if reason == "timeout" else "failed"), reason=reason,
                       form=base.form_signals(blocks, {}))

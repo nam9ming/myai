@@ -2,7 +2,9 @@
 import math
 import os
 import re
+import statistics
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 from . import base
@@ -12,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _CROP = re.compile(rf"^Page\s+(\d+) CropBox:\s+({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})\s*$", re.M)
 _PAGE = re.compile(r'<page width="([\d.]+)" height="([\d.]+)">')
-_WORD = re.compile(r'<word xMin="([\d.]+)" yMin="[\d.]+" xMax="([\d.]+)"')
+_WORD = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)"')
 
 
 def tessdata():
@@ -45,23 +47,23 @@ def read_pdf(path, doc):
         code, _, _ = run(["pdftotext", "-layout", "-enc", "UTF-8", "-f", "1", "-l", last, path, output], doc.left())
         if code != 0:
             raise Stop("pdf_malformed")
-        texts = _bounded(output).split("\f")
+        texts = _bounded(output, doc).split("\f")
         words = folder / "words.html"
         code, _, _ = run(["pdftotext", "-bbox", "-f", "1", "-l", last, path, words], doc.left())
-        gaps = gutters(_bounded(words, 32 * 1024 * 1024)) if code == 0 else []
+        gaps = gutters(_bounded(words, doc, 32 * 1024 * 1024)) if code == 0 else []
         for page in range(1, last + 1):
             doc.check_time()
             text = texts[page - 1] if page <= len(texts) else ""
             gap = gaps[page - 1] if page <= len(gaps) else None
-            columns = (gap and text.strip() and _columns(path, page, gap, folder, doc)) or [text]
-            if len(columns) > 1:
-                doc.flags.add("multi_column")  # 단을 나눠 왼쪽 단 전체 → 오른쪽 단 순서로 읽었다
+            parts = (gap and text.strip() and _columns(path, page, gap, folder, doc)) or [(None, text)]
+            if len(parts) > 1:
+                doc.flags.add("multi_column")  # 단을 나눠 (걸친 제목 →) 왼쪽 단 → 오른쪽 단 순서로 읽었다
                 doc.stats["multi_column_pages"] += 1
             found = False
-            for column, column_text in enumerate(columns, 1):
-                lines = [line.strip() for line in column_text.splitlines() if line.strip()]
+            for column, part in parts:
+                lines = [line.strip() for line in part.splitlines() if line.strip()]
                 for number, line in enumerate(lines, 1):
-                    location = {"page": page, "line": number, **({"column": column} if len(columns) > 1 else {})}
+                    location = {"page": page, "line": number, **({"column": column} if column else {})}
                     doc.add("line", line, location, bare=True)
                 found = found or bool(lines)
             if not found:
@@ -69,43 +71,64 @@ def read_pdf(path, doc):
 
 
 def gutters(text):
-    """쪽마다 2단 경계(너비, 높이, x)를 찾는다. 없으면 None.
-
-    가로 쪽 가운데(35~65%)에 어떤 단어 상자도 걸치지 않는 8pt 이상 세로띠가 있고 양쪽에 단어가 각각
-    25% 이상이면 2단(모아찍기 포함)으로 본다. 세로 쪽은 2열 표(항목|값)를 잘못 나눌 수 있어 보지 않는다.
-    """
+    """쪽마다 2단 경계 (너비, 높이, 경계 x, 단이 시작하는 y)를 찾는다. 없으면 None. 세로 쪽은 보지 않는다."""
     result = []
     for chunk in text.split("<page ")[1:]:
         match = _PAGE.match("<page " + chunk)
         width, height = (float(match[1]), float(match[2])) if match else (0.0, 0.0)
-        words = [(float(left), float(right)) for left, right in _WORD.findall(chunk)]
-        gap = None
-        if width > height * 1.1 and len(words) >= 20:
-            edge = 0.0
-            for left, right in sorted(words):
-                middle = (edge + left) / 2
-                if left - edge >= 8 and width * 0.35 <= middle <= width * 0.65:
-                    before = sum(r <= edge for _, r in words)
-                    after = sum(l >= left for l, _ in words)
-                    if min(before, after) >= 0.25 * len(words):
-                        gap = (width, height, middle)
-                        break
-                edge = max(edge, right)
-        result.append(gap)
+        words = [tuple(map(float, word)) for word in _WORD.findall(chunk)]  # (x0, y0, x1, y1)
+        result.append(_gutter(width, height, words) if width > height * 1.1 and len(words) >= 20 else None)
     return result
 
 
+def _gutter(width, height, words):
+    """가로 쪽 가운데(35~65%)에서 단어가 걸치지 않는 8pt 세로띠를 찾는다.
+
+    - 양쪽 단에 걸친 제목: 글 영역 위쪽 25% 안에 있고 단어의 10% 이하면 허용하고, 그 아래부터 단으로 본다.
+    - 양쪽 단어가 각각 25% 이상이어야 한다.
+    - 좌우 행이 80% 이상 같은 높이로 맞물리고 왼쪽 행이 대부분 3단어 이하면 2열 표(항목|값)라 나누지 않는다.
+    """
+    top, bottom = min(w[1] for w in words), max(w[3] for w in words)
+    title_zone = top + 0.25 * (bottom - top)
+    best = None
+    for x in range(int(width * 0.35), int(width * 0.65) + 1, 2):
+        crossing = [w for w in words if w[0] < x + 4 and w[2] > x - 4]
+        if len(crossing) > 0.1 * len(words) or any(w[1] > title_zone for w in crossing):
+            continue
+        start = max((w[3] for w in crossing), default=0.0)
+        body = [w for w in words if w[1] >= start]
+        left = [w for w in body if w[2] <= x - 4]
+        right = [w for w in body if w[0] >= x + 4]
+        if not left or not right or min(len(left), len(right)) < 0.25 * len(body) or _table_like(left, right):
+            continue
+        if best is None or min(len(left), len(right)) > best[0]:
+            best = (min(len(left), len(right)), x, start)
+    return None if best is None else (width, height, float(best[1]), best[2])
+
+
+def _table_like(left, right):
+    rows_left = Counter(round(w[1] / 3) for w in left)
+    rows_right = Counter(round(w[1] / 3) for w in right)
+    rows = set(rows_left) | set(rows_right)
+    paired = len(set(rows_left) & set(rows_right))
+    return paired >= 0.8 * len(rows) and statistics.median(rows_left.values()) <= 3
+
+
 def _columns(path, page, gap, folder, doc):
-    """2단 쪽을 세로띠에서 잘라 왼쪽 단·오른쪽 단 글자층을 따로 뽑는다. 실패하면 None."""
-    width, height, x = gap
+    """2단 쪽을 잘라 (걸친 제목,) 왼쪽 단, 오른쪽 단 글자층을 따로 뽑는다. 실패하면 None."""
+    width, height, x, start = gap
+    top = math.floor(start)
+    boxes = ([(None, 0, 0, math.ceil(width), max(1, top))] if top > 0 else []) + [
+        (1, 0, top, math.ceil(x), math.ceil(height) - top),
+        (2, math.floor(x), top, math.ceil(width - math.floor(x)), math.ceil(height) - top)]
     parts = []
-    for left, span in ((0, math.ceil(x)), (math.floor(x), math.ceil(width - math.floor(x)))):
-        output = folder / f"column-{page}-{left}.txt"
-        code, _, _ = run(["pdftotext", "-layout", "-enc", "UTF-8", "-f", page, "-l", page, "-x", left, "-y", 0,
-                          "-W", span, "-H", math.ceil(height), path, output], doc.left())
+    for column, left, upper, span, tall in boxes:
+        output = folder / f"column-{page}-{column}.txt"
+        code, _, _ = run(["pdftotext", "-layout", "-enc", "UTF-8", "-f", page, "-l", page, "-x", left, "-y", upper,
+                          "-W", span, "-H", tall, path, output], doc.left())
         if code != 0:
             return None
-        parts.append(_bounded(output).replace("\f", ""))
+        parts.append((column, _bounded(output, doc).replace("\f", "")))
     return parts
 
 
@@ -182,9 +205,9 @@ def ocr(image, page, folder, doc, models, dpi=None):
     if code != 0 or not text.is_file() or not table.is_file():
         doc.reason = "ocr_failed"
         return
-    lines = [line.strip() for line in _bounded(text).splitlines() if line.strip()]
+    lines = [line.strip() for line in _bounded(text, doc).splitlines() if line.strip()]
     words = {}
-    for row in _bounded(table).splitlines()[1:]:
+    for row in _bounded(table, doc).splitlines()[1:]:
         cells = row.split("\t")
         if len(cells) == 12 and cells[0] == "5" and cells[11].strip():
             try:
@@ -199,10 +222,15 @@ def ocr(image, page, folder, doc, models, dpi=None):
                 confidence=None if score is None else round(score, 1))
 
 
-def _bounded(path, limit=None):
-    """하위 도구 출력은 상한까지만 읽는다."""
+def _bounded(path, doc, limit=None):
+    """하위 도구 출력은 상한까지만 읽는다. 한 바이트 더 읽어 잘렸으면 partial 사유를 남긴다."""
+    limit = base.TEXT_LIMIT * 4 if limit is None else limit
     with path.open("rb") as stream:
-        return stream.read(base.TEXT_LIMIT * 4 if limit is None else limit).decode("utf-8", "replace")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        doc.reason = "tool_output_limit"
+        data = data[:limit]
+    return data.decode("utf-8", "replace")
 
 
 def image_size(data):

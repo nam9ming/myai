@@ -35,7 +35,7 @@ def read_hwpml(data, doc):
     for number, section in enumerate(sections, 1):
         doc.check_time()
         doc.stats["sections"] += 1
-        doc.outline.clear()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
+        doc.reset()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
         for ordinal, paragraph in enumerate(section.findall("P"), 1):
             location = {"section": number, "paragraph": ordinal}
             doc.add("paragraph", _text(paragraph), location, auto=paragraph.get("ParaShape") in auto)

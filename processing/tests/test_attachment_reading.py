@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def _private():
     """비공개 자료 폴더. worktree에는 data/private가 없으므로 git 공용 디렉터리로 메인 체크아웃을 찾는다."""
     local = ROOT / "data/private"
-    if local.is_dir():
+    if (local / "attachments-reference-20261204").is_dir():
         return local
     try:
         common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"],
@@ -165,7 +165,7 @@ def _deflate(data):
     return packer.compress(data) + packer.flush()
 
 
-def _hwp(flags=1, version=5, scripts=None, caption=None):
+def _hwp(flags=1, version=5, scripts=None, caption=None, cut=0, tail=b""):
     header = b"HWP Document File".ljust(32, b"\0") + bytes([0, 0, 1, version]) + struct.pack("<I", flags)
     control = _record(71, 1, b" lbt" + b"\0" * 40)
     if caption:  # 캡션 리스트는 TABLE 레코드 앞에 온다
@@ -175,8 +175,10 @@ def _hwp(flags=1, version=5, scripts=None, caption=None):
                + _cell(0, 0, "구분") + _cell(1, 0, "· 응시원서 1부")
                + _para(0, "가. 세부\t사항") + _para(0, "자동 번호", shape=1))
     doc_info = _record(25, 1, struct.pack("<I", 0) + b"\0" * 40) + _record(25, 1, struct.pack("<I", 2 << 23) + b"\0" * 40)
-    streams = {"FileHeader": header.ljust(256, b"\0"), "DocInfo": _deflate(doc_info),
-               "BodyText/Section0": _deflate(section)}
+    pack = _deflate if flags & 1 else (lambda data: data)
+    body = pack(section + tail)
+    streams = {"FileHeader": header.ljust(256, b"\0"), "DocInfo": pack(doc_info),
+               "BodyText/Section0": body[:len(body) - cut]}
     for name, data in (scripts or {}).items():
         streams["Scripts/" + name] = _deflate(data)
     return _cfb(streams)
@@ -291,6 +293,17 @@ def _hwpml(body, doctype=_HWPML_DTD):
             f'</PARASHAPELIST></MAPPINGTABLE></HEAD><BODY><SECTION Id="0">{body}</SECTION></BODY></HWPML>').encode()
 
 
+def _landscape_pdf(stream):
+    """가로 A4 한 쪽에 주어진 글자 명령을 넣은 PDF."""
+    data = _pdf([[]]).replace(b"/MediaBox [0 0 612 792]", b"/MediaBox [0 0 842 595]")
+    old = b"BT /F1 24 Tf 72 700 Td 30 TL  ET"
+    return data.replace(b"<< /Length %d >>" % len(old), b"<< /Length %d >>" % len(stream)).replace(old, stream.encode())
+
+
+def _text_at(x, y, lines, size=12, leading=18):
+    return f"BT /F1 {size} Tf {x} {y} Td {leading} TL " + " ".join(f"({line}) Tj T*" for line in lines) + " ET "
+
+
 class ReadingCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -349,7 +362,37 @@ class NumberingTest(unittest.TestCase):
         doc.add("line", "9   축제에 임하는 각오", {}, bare=True)  # 표의 연번은 이어지지 않는다
         doc.add("paragraph", "(사) 한국예총 안성지부 회장 귀하", {})
         self.assertEqual([(b["numbering"], b["outline"]) for b in doc.blocks],
-                         [("1", ["1"]), (None, ["1"]), (None, ["1"])])
+                         [("1", ["1"]), (None, []), (None, [])])  # 기각한 번호 뒤는 앞 항을 물려받지 않는다
+
+    def test_quoted_law_keeps_notice_item(self):
+        """공고 항 안에 인용한 법령의 번호는 공고 항 번호를 덮어쓰지 않는다(수집 441b7770 1쪽 27줄 사례)."""
+        doc = base.Doc(time.monotonic() + 10)
+        for text in ("1. 채용개요", "2. 지원자격", "「공직선거법」제60조(선거운동을 할 수 없는 자)",
+                     "1. 대한민국 국민이 아닌 자. 다만, 제15조제2항제3호에 따른 외국인은 그러하지 아니하다.",
+                     "4. 「국가공무원법」 제2조(공무원의 구분)에 규정된 국가공무원",
+                     "3. 다른 법령의 규정에 의하여 공무원의 신분을 가진 자", "3. 채용절차", "○ 서류전형"):
+            doc.add("line", text, {"line": len(doc.blocks) + 1})
+        got = [(b["numbering"], b["outline"], b.get("quoted", False)) for b in doc.blocks]
+        preamble = base.Doc(time.monotonic() + 10)  # 공고 머리말의 근거 법령 문장은 인용 영역이 아니다
+        for text in ("「작은도서관 진흥법」제3조 및 「안성시 작은도서관 운영 조례」제7조에 따라 운영기관을 모집합니다.",
+                     "1. 위탁 개요", "가. 위탁대상"):
+            preamble.add("paragraph", text, {})
+        self.assertEqual([b["outline"] for b in preamble.blocks], [[], ["1."], ["1.", "가."]])
+        self.assertEqual(got, [("1.", ["1."], False), ("2.", ["2."], False), (None, ["2."], True),
+                               ("1.", ["2."], True), ("4.", ["2."], True), ("3.", ["2."], True),
+                               ("3.", ["3."], False), (None, ["3."], False)])
+
+    def test_ocr_confidence_and_table_serials(self):
+        doc = base.Doc(time.monotonic() + 10)
+        doc.add("ocr_line", "3. 신청 방법", {"line": 1}, confidence=40.0)  # 잘못 읽었을 수 있는 줄
+        self.assertEqual((doc.blocks[-1]["numbering"], doc.blocks[-1]["outline"]), (None, []))
+        doc.add("ocr_line", "1. 신청 방법", {"line": 2}, confidence=90.0)
+        self.assertEqual(doc.blocks[-1]["outline"], ["1."])
+        doc = base.Doc(time.monotonic() + 10)
+        for text in ("9. 기타사항", "[첨부서류 3]", "2    음식점 주 메뉴", "3    증빙자료 첨부"):
+            doc.add("line", text, {"line": len(doc.blocks) + 1}, bare=True)
+        self.assertEqual([(b["numbering"], b["outline"]) for b in doc.blocks],
+                         [("9.", ["9."]), (None, []), (None, []), (None, [])])  # 표 연번은 항 번호가 아니다
 
     def test_form_signals(self):
         form = [{"text": "응  시  원  서\n인사위원장 귀하"}, {"text": "년   월   일 (서명)"}]
@@ -421,11 +464,20 @@ class HwpxTest(ReadingCase):
                    + _p("○ 참가비 무료") + _p("(사) 한국예총 안성지부 회장 귀하")
                    + _p("1. 사업 개요") + _p("제출서류", pr="7") + _p("○ 신청서 1부") + "</hs:sec>")
         blocks = {b["text"]: b for b in self.read(_hwpx(section=section))["blocks"]}
-        for text in ("12. 17.(목) 19:00 안성맞춤아트홀", "○ 참가비 무료", "(사) 한국예총 안성지부 회장 귀하"):
+        for text in ("12. 17.(목) 19:00 안성맞춤아트홀", "○ 참가비 무료"):
             self.assertEqual((blocks[text]["numbering"], blocks[text]["outline"]), (None, ["3.", "가."]), text)
+        # 이어지지 않는 "(사)"는 번호가 아니고, 번호가 불확실한 독립 항목이라 앞 항을 물려받지 않는다.
+        self.assertEqual((blocks["(사) 한국예총 안성지부 회장 귀하"]["numbering"],
+                          blocks["(사) 한국예총 안성지부 회장 귀하"]["outline"]), (None, []))
         # 자동 번호 제목(화면상 "2.")과 그 아래는 앞 "1."을 물려받지 않는다.
         self.assertEqual((blocks["제출서류"]["auto_number"], blocks["제출서류"]["outline"]), (True, []))
         self.assertEqual(blocks["○ 신청서 1부"]["outline"], [])
+
+    def test_auto_numbered_paragraph_without_text(self):
+        """글자 없이 표만 든 자동 번호 문단도 앞 번호를 물려주지 않는다."""
+        section = (f"<hs:sec {HS}>" + _p("1. 사업 개요") + _p("", pr="7", inner=_table([["구분", "내용"]]))
+                   + "</hs:sec>")
+        self.assertEqual(self.block(self.read(_hwpx(section=section)), "내용")["outline"], [])
 
     def test_captions_and_container_index(self):
         table = _table([["구분", "금액"]]).replace(
@@ -450,6 +502,25 @@ class HwpxTest(ReadingCase):
         self.assertEqual([self.block(result, f"칸 각주 {n}")["location"]["container_index"] for n in ("하나", "둘")], [1, 2])
         locations = [json.dumps(b["location"], sort_keys=True) for b in result["blocks"]]
         self.assertEqual(len(locations), len(set(locations)))  # 위치만으로 블록 하나를 짚을 수 있다
+
+    def test_zip_signatures_and_entry_budgets(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:  # 첫 항목이 PDF인 무압축 ZIP
+            archive.writestr("공고.pdf", _pdf([["1. First item"]]))
+            archive.writestr("신청서.hwpx", _hwpx())
+        stored = buffer.getvalue()
+        self.assertEqual(reading.sniff(stored), "zip")
+        result = self.read(stored, "묶음.zip")
+        self.assertEqual((result["format"], [e["name"] for e in result["entries"]]), ("zip", ["공고.pdf", "신청서.hwpx"]))
+        data = bytearray(_hwpx())
+        at = data.rfind(b"PK\x05\x06")
+        struct.pack_into("<HH", data, at + 8, 20000, 20000)  # EOCD가 항목 2만 개를 선언
+        self.assertEqual(self.read(bytes(data))["reason"], "zip_entry_limit")
+        with mock.patch.object(base, "ZIP_ENTRIES", 5):  # 묶음 밖·안 항목 수를 함께 센다
+            self.assertEqual(self.read(_zip({"a.hwpx": _hwpx(), "b.hwpx": _hwpx()}))["reason"], "zip_entry_limit")
+        many = _hwpx(extra={f"BinData/{n}.bin": b"x" for n in range(60)})
+        with mock.patch.object(base, "EXPANDED_LIMIT", 200_000):  # 실행 파일 머리 사전 검사도 예산을 쓴다
+            self.assertEqual(self.read(many)["reason"], "expansion_limit")
 
     def test_compression_methods_and_counts_are_capped(self):
         for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
@@ -505,7 +576,7 @@ class HwpxTest(ReadingCase):
         with mock.patch.object(base, "MAX_FILE_BYTES", 10):
             result = self.read(_hwpx())
         self.assertEqual((result["status"], result["reason"], result["file"]["sha256"]),
-                         ("failed", "file_size_limit", hashlib.sha256(_hwpx()).hexdigest()))
+                         ("failed", "file_size_limit", None))  # 상한 밖 파일은 다 읽어 해시하지 않는다
 
     def test_format_comes_from_content_not_extension(self):
         result = self.read(_hwpx(), "붙임.pdf")
@@ -548,6 +619,31 @@ class OfficeTest(ReadingCase):
         # 자동 번호 문단이 outline을 비우므로 뒤 항목은 앞 "1."을 물려받지 않는다.
         self.assertEqual((last["text"], last["outline"]), ("가. 일시\t12. 17. 보임", ["가."]))
 
+    def test_docx_hidden_text_and_grid_before(self):
+        w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        body = ('<w:p><w:r><w:t>보이는 글 </w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>숨긴 글</w:t></w:r></w:p>'
+                '<w:tbl><w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc><w:p><w:r><w:t>둘째 열부터</w:t></w:r></w:p>'
+                '</w:tc></w:tr></w:tbl>')
+        result = self.read(_zip({"word/document.xml": f"<w:document {w}><w:body>{body}</w:body></w:document>"}), "a.docx")
+        self.assertEqual(self.block(result, "보이는 글")["text"], "보이는 글")
+        self.assertEqual(self.block(result, "둘째 열부터")["location"]["col"], 2)
+
+    def test_xlsx_explicit_cells_and_time_formats(self):
+        s = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+        data = _zip({
+            "xl/workbook.xml": f'<workbook {s} {rel}><sheets><sheet name="일정" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            "xl/_rels/workbook.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                                          'relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+                                          "</Relationships>",
+            "xl/styles.xml": f'<styleSheet {s}><cellXfs><xf numFmtId="0"/><xf numFmtId="20"/><xf numFmtId="22"/>'
+                             '<xf numFmtId="14"/></cellXfs></styleSheet>',
+            "xl/worksheets/sheet1.xml": f'<worksheet {s}><sheetData><row><c r="B7" s="1"><v>46373.7916666667</v></c>'
+                                        '<c r="C7" s="2"><v>46373.7916666667</v></c><c r="D7" s="3"><v>46373.79</v></c>'
+                                        "</row></sheetData></worksheet>"})
+        cells = {b["location"]["cell"]: b["text"] for b in self.read(data, "a.xlsx")["blocks"]}
+        self.assertEqual(cells, {"B7": "19:00", "C7": "2026-12-17T19:00", "D7": "2026-12-17"})
+
     def test_xlsx_cells_and_dates(self):
         s = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
         rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
@@ -573,7 +669,7 @@ class OfficeTest(ReadingCase):
         cells = {b["location"]["cell"]: b for b in result["blocks"]}
         self.assertEqual({k: v["text"] for k, v in cells.items()},
                          {"A2": "접수 기간", "B2": "2026-12-17", "C2": "인라인", "D2": "19:00", "E2": "2026-12-17",
-                          "F2": "1.5", "A3": "안성시청", "B3": "2026-12-17T12:00", "C3": "30"})
+                          "F2": "1.5", "A3": "안성시청", "B3": "2026-12-17", "C3": "30"})  # B3 서식은 날짜만 보인다
         self.assertEqual((cells["B2"]["raw"], cells["B2"]["location"]), ("46373", {"sheet": "일정", "cell": "B2"}))
 
 
@@ -618,6 +714,16 @@ class HwpTest(ReadingCase):
         # 게시판 표기 "[붙임2] 주민의견 제출서.hwpx"가 실제로는 HWP5인 사례: 머리로 형식을 정하고 표시한다.
         renamed = self.read(_hwp(), "[붙임2] 주민의견 제출서.hwpx")
         self.assertEqual((renamed["format"], renamed["status"], renamed["flags"]), ("hwp", "ok", ["extension_mismatch"]))
+
+    def test_stream_limit_truncation_and_chain_end(self):
+        with mock.patch.object(base, "ENTRY_LIMIT", 300):  # 압축을 푼 구역 하나의 상한
+            self.assertEqual(self.read(_hwp())["reason"], "entry_size_limit")
+        self.assertEqual(self.read(_hwp(cut=4))["reason"], "hwp_malformed")  # DEFLATE가 끝나지 않음
+        self.assertEqual(self.read(_hwp(flags=0, tail=b"\x00\x00"))["reason"], "hwp_malformed")  # 레코드 머리가 잘림
+        data = bytearray(_hwp())
+        first_dir = struct.unpack_from("<I", data, 0x30)[0]
+        struct.pack_into("<Q", data, (first_dir + 1) * 512 + 128 + 120, 64)  # FileHeader 선언 크기를 사슬보다 짧게
+        self.assertEqual(self.read(bytes(data))["reason"], "ole_malformed")
 
     def test_ole_budget_is_taken_before_gathering(self):
         """긴 디렉터리 사슬·과대한 미니 스트림 선언 크기는 섹터를 모으기 전에 멈춘다."""
@@ -682,6 +788,26 @@ class PdfTest(ReadingCase):
         self.assertEqual((left["location"]["column"], left["outline"]), (1, ["1.", "a."] if left["numbering"] else ["1."]))
         self.assertEqual((right["location"]["column"], right["outline"][0]), (2, "2."))
         self.assertEqual(self.block(result, "third left body")["outline"], ["1."])
+
+    def test_two_column_table_title_and_output_limits(self):
+        labels = ["Date", "Place", "Target", "Cost", "Apply", "Contact", "Notes", "Deadline"]
+        values = [f"value number {n} for this row" for n in range(8)]
+        table = self.read(_landscape_pdf(_text_at(40, 540, labels) + _text_at(470, 540, values)), "표.pdf")
+        self.assertNotIn("multi_column", table["flags"])  # 항목|값 2열 표는 단으로 나누지 않는다
+        title = "Notice Title Spanning Both Columns Of The Page"
+        left = [f"left body line {n} with several words" for n in range(8)]
+        right = [f"right body line {n} with several words" for n in range(8)]
+        spanning = self.read(_landscape_pdf(_text_at(250, 560, [title], size=16) + _text_at(40, 500, left)
+                                            + _text_at(470, 500, right)), "2단.pdf")
+        self.assertIn("multi_column", spanning["flags"])
+        self.assertEqual(spanning["blocks"][0]["text"], title)  # 걸친 제목을 먼저, 그다음 왼쪽·오른쪽 단
+        self.assertEqual(self.block(spanning, "right body line 0")["location"]["column"], 2)
+        with mock.patch.object(base, "TOOL_OUTPUT_LIMIT", 10):  # pdfinfo 출력이 상한을 넘는다
+            self.assertEqual(self.read(_pdf([["text"]]))["reason"], "tool_output_limit")
+        doc = base.Doc(time.monotonic() + 10)
+        big = self.folder / "big.txt"
+        big.write_bytes(b"x" * 100)
+        self.assertEqual((len(pdf._bounded(big, doc, 10)), doc.reason), (10, "tool_output_limit"))
 
     def test_missing_ocr_tool_keeps_other_pages(self):
         tools = self.folder / "bin"
@@ -757,13 +883,28 @@ class IsolationTest(ReadingCase):
         else:
             self.fail(f"외부 도구 {pid}가 남아 있습니다")
 
+    def test_parent_does_not_rehash_and_removes_job_folder(self):
+        path = self.folder / "a.hwpx"
+        path.write_bytes(_hwpx())
+        slow = self.folder / "slow.py"
+        slow.write_text("import json, os, pathlib, time\nfolder = os.environ['TMPDIR']\n"
+                        "pathlib.Path(folder, 'left.png').write_bytes(b'x')\n"
+                        "print(json.dumps({'block': {'kind': 'paragraph', 'text': folder, 'location': {}, "
+                        "'numbering': None, 'outline': []}}), flush=True)\ntime.sleep(30)\n")
+        with mock.patch.object(reading, "WORKER", slow), mock.patch.object(reading, "GRACE_SECONDS", 0):
+            result = read_isolated(path, seconds=1)
+        self.assertIsNone(result["file"]["sha256"])  # 부모는 상한 밖에서 파일을 다시 읽어 해시하지 않는다
+        self.assertFalse(Path(result["blocks"][0]["text"]).exists())  # 작업자를 끈 뒤 부모가 작업 폴더를 지운다
+
     def test_cli_exit_codes(self):
         path = self.folder / "a.hwpx"
         path.write_bytes(_hwpx())
         command = [sys.executable, "-m", "processing.reading"]
         done = subprocess.run(command + [str(path)], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual((done.returncode, json.loads(done.stdout)["status"]), (0, "ok"))
-        self.assertEqual(subprocess.run(command + [str(self.folder / "없음")], cwd=ROOT, capture_output=True).returncode, 1)
+        missing = subprocess.run(command + [str(self.folder / "없음")], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 1)
+        self.assertNotIn(str(self.folder), missing.stderr)  # 전체 경로를 남기지 않는다
 
 
 class HwpmlAndTextTest(ReadingCase):
@@ -826,11 +967,12 @@ class BundleTest(ReadingCase):
         self.assertEqual(entries["붙임.hwpx"]["flags"], ["extension_mismatch"])
         first = self.block(result, "열람 기간")
         self.assertEqual((first["location"], first["outline"]),
-                         ({"entry": "서식-신청서.hwp", "section": 1, "paragraph": 1}, ["4."]))
+                         ({"entry": "서식-신청서.hwp", "entry_index": 1, "section": 1, "paragraph": 1}, ["4."]))
         self.assertEqual(self.block(result, "1. 목적")["location"]["entry"], "안내.hwpx")
         if TOOLS:
             inner = self.read(_zip({"공고.pdf": _pdf([["1. First item"]])}), "b.zip")
-            self.assertEqual(self.block(inner, "First item")["location"], {"entry": "공고.pdf", "page": 1, "line": 1})
+            self.assertEqual(self.block(inner, "First item")["location"],
+                             {"entry": "공고.pdf", "entry_index": 1, "page": 1, "line": 1})
 
     def test_cp949_entry_names(self):
         korean = "서식-신청서.hwp".encode("cp949").decode("cp437")  # UTF-8 표시 없이 저장된 이름을 zipfile이 읽은 모양
@@ -843,6 +985,11 @@ class BundleTest(ReadingCase):
         nothing = self.read(_zip({"run.json": "{}", "notes.txt": "x"}), "artifact.zip")  # 묶음 안 평문은 읽지 않는다
         self.assertEqual((nothing["status"], nothing["reason"], len(nothing["entries"])),
                          ("unsupported", "zip_no_documents", 2))
+        macro_doc = _zip({"word/document.xml": '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                                               'wordprocessingml/2006/main"><w:body/></w:document>',
+                          "word/vbaProject.bin": b"\0"})
+        inner = self.read(_zip({"a.hwp": _hwp(), "b.docx": macro_doc}), "a.zip")
+        self.assertEqual((inner["status"], inner["reason"]), ("partial", "zip_executable"))  # 안쪽 매크로도 거부
         program = self.read(_zip({"a.hwp": _hwp(), "run.exe": b"MZ\x90\x00"}), "a.zip")
         self.assertEqual((program["status"], program["reason"]), ("failed", "zip_executable"))
         with mock.patch.object(base, "EXPANDED_LIMIT", 3000):  # 묶음 전체가 해제 총량을 함께 쓴다
@@ -857,6 +1004,8 @@ _COLLECTED = {
     "hwpml_bath": "02459721dd270f89e2d4835cf7c3100b1485aa2b9ed0c2b60544b052f09fef72.hwpml",
     "hwpml_funeral": "6e63c2a5d9951be7b45d2897b42671f34eecf83e8053d142d1b456ffef49a59a.hwpml",
     "text": "a4301d3af918e0adcefbd0f8fd0fca20f6d3ed6a936b314c124ac0811dff04ac.unknown",
+    "quoted": "441b7770414625e24bc6bc279951e1bb50a51061ac86a2a0ba9ec544eef2b644.pdf",
+    "serials": "8541d1b03fb442a895fe94bc890790d5ae1d8c1c97251c0d78c3a111946951f7.pdf",
 }
 
 
@@ -884,6 +1033,17 @@ class CollectedAttachmentTest(unittest.TestCase):
         self.assertIsNone(row["numbering"])  # 표 행 첫 칸의 숫자 22는 번호가 아니다
         self.assertNotEqual(row["outline"][0], "4.")
         self.assertEqual(find("4. 신청·접수방법")["outline"], ["4."])
+
+    @unittest.skipUnless(TOOLS, "poppler가 없습니다")
+    def test_quoted_law_and_table_serials(self):
+        notice = read_attachment(self.path("quoted"), "공정선거지원단 모집 안내.pdf")
+        at = {(b["location"]["page"], b["location"].get("column"), b["location"]["line"]): b for b in notice["blocks"]}
+        law = at[(1, 1, 27)]  # 공고 제2항 안의 인용 법령 제4호
+        self.assertEqual((law["numbering"], law["outline"], law.get("quoted")), ("4.", ["2."], True))
+        self.assertEqual(next(b for b in notice["blocks"] if b["text"] == "3. 채용절차")["outline"], ["3."])
+        table = read_attachment(self.path("serials"), "축제 입점 공고.pdf")
+        row = next(b for b in table["blocks"] if b["location"]["page"] == 20 and "음식점 주 메뉴" in b["text"])
+        self.assertEqual((row["numbering"], row["outline"]), (None, []))  # [첨부서류 3] 심사표의 연번
 
     def test_bundle_of_forms(self):
         result = read_attachment(self.path("bundle"), "보훈수당 신청서식.zip")
@@ -934,56 +1094,63 @@ class ReferenceExcerptTest(unittest.TestCase):
     def find(self, result, *parts):
         return next(b for b in result["blocks"] if all(part in b["text"] for part in parts))
 
+    def expect(self, result, cases):
+        """발췌마다 기대 위치의 블록 하나를 찾아 글자·종류·번호·outline을 같은 블록에서 단언한다."""
+        blocks = {json.dumps(b["location"], sort_keys=True): b for b in result["blocks"]}
+        for excerpt, kind, location, marker, outline in cases:
+            block = blocks.get(json.dumps(location, sort_keys=True))
+            self.assertIsNotNone(block, f"{excerpt}: {location}에 블록이 없습니다")
+            self.assertIn(excerpt, block["text"], location)
+            self.assertEqual((block["kind"], block["numbering"], block["outline"]), (kind, marker, outline), excerpt)
+
     def test_namphung_reservoir_hwpx(self):
         result = self.load("주민공고문(남풍저수지).hwpx")
-        third = self.find(result, "사용개시일로부터", "2031년 12월 31일까지")  # 원문은 "2031. 12. 31." 표기가 아니다
-        self.assertEqual((third["location"], third["outline"]), ({"section": 1, "paragraph": 15}, ["3."]))
-        fourth = self.find(result, "열람 및 의견서 제출 기간", "2026. 11. 28. ~ 2026. 12. 12.", "(14일간)")
-        self.assertEqual((fourth["kind"], fourth["numbering"], fourth["outline"]), ("paragraph", "4.", ["4."]))
-        fifth = self.find(result, "열람장소 및 제출장소", "안성시청 제1별관 2층 건설관리과")
-        self.assertEqual((fifth["numbering"], fifth["location"]["paragraph"]), ("5.", 19))
-        self.assertEqual(self.find(result, "남풍리 580번지 일원")["outline"], ["2."])
+        self.expect(result, [  # 원문 제3항은 "2031. 12. 31."이 아니라 "2031년 12월 31일까지"다
+            ("○ 사용개시일로부터 2031년 12월 31일까지", "paragraph", {"section": 1, "paragraph": 15}, None, ["3."]),
+            ("4. 열람 및 의견서 제출 기간: 2026. 11. 28. ~ 2026. 12. 12. (14일간)", "paragraph",
+             {"section": 1, "paragraph": 18}, "4.", ["4."]),
+            ("5. 열람장소 및 제출장소 : 안성시청 제1별관 2층 건설관리과", "paragraph", {"section": 1, "paragraph": 19}, "5.", ["5."]),
+            ("남풍리 580번지 일원", "paragraph", {"section": 1, "paragraph": 11}, None, ["2."]),
+        ])
         self.assertFalse(result["form"]["likely_blank"])
 
     def test_youth_center_recruitment_pdf(self):
         result = self.load("붙임 1. 팀원 채용 공고(제2026-12호).pdf")
-        arrival = self.find(result, "10:00 까지 도착분에 한함")
-        self.assertEqual((arrival["kind"], arrival["location"]["page"], arrival["outline"]), ("line", 3, ["5"]))
-        papers = self.find(result, "응시원서 1부 (소정양식)")
-        self.assertEqual((papers["location"]["page"], papers["outline"]), (4, ["5", "가."]))
-        # PDF 표 머리글은 칸으로 묶이지 않고 1쪽의 이웃한 줄로 나온다.
-        cross, possible = self.find(result, "교차 지원"), self.find(result, "가능 여부")
-        self.assertEqual((cross["location"]["page"], possible["location"]["page"]), (1, 1))
-        self.assertLessEqual(possible["location"]["line"] - cross["location"]["line"], 3)
+        self.expect(result, [  # PDF 표 머리글은 칸으로 묶이지 않고 1쪽의 이웃한 줄(8·10줄)로 나온다
+            ("- 2026.12.11. (금) 10:00 까지 도착분에 한함.", "line", {"page": 3, "line": 33}, None, ["5"]),
+            ("가. 응시원서 1부 (소정양식)", "line", {"page": 4, "line": 8}, "가.", ["5", "가."]),
+            ("교차 지원", "line", {"page": 1, "line": 8}, None, ["1"]),
+            ("가능 여부", "line", {"page": 1, "line": 10}, None, ["1"]),
+        ])
 
     def test_youth_center_application_hwp(self):
         result = self.load("붙임 2. 응시원서 및 이력서.hwp")
-        guide = self.find(result, "4. ※ 표시가 되어 있는 응시번호란을 기재하지 않습니다.")
-        self.assertEqual((guide["kind"], guide["numbering"], guide["location"]), ("paragraph", "4.", {"section": 1, "paragraph": 9}))
-        self.assertEqual(guide["outline"], ["4."])
-        # 작성요령의 "5."·"⑤"를 뒤에 붙은 서식들이 물려받지 않는다.
-        self.assertEqual(self.find(result, "응시분야 관련 경험 및 경력소개서")["outline"], [])
-        self.assertEqual(self.find(result, "개인정보 수집 및 이용에 동의함")["outline"], [])
-        self.assertTrue(result["form"]["likely_blank"])
-        self.assertEqual(result["form"]["title"], "응시원서")
+        self.expect(result, [  # 작성요령의 "5."·"⑤"를 뒤에 붙은 서식들이 물려받지 않는다
+            ("4. ※ 표시가 되어 있는 응시번호란을 기재하지 않습니다.", "paragraph", {"section": 1, "paragraph": 9}, "4.", ["4."]),
+            ("응시분야 관련 경험 및 경력소개서", "paragraph", {"section": 1, "paragraph": 36}, None, []),
+            ("개인정보 수집 및 이용에 동의함", "paragraph", {"section": 1, "paragraph": 50}, None, []),
+        ])
+        self.assertEqual((result["form"]["likely_blank"], result["form"]["title"]), (True, "응시원서"))
 
     def test_networking_day_notice_and_form(self):
         result = self.load("2026 안성청년 네트워킹 데이 참가자 모집 공고.hwpx")
-        when = self.find(result, "운영일시", "2026. 12. 17.(목) 19:00 ~ 21:00")
-        self.assertEqual((when["numbering"], when["outline"]), ("나.", ["1.", "나."]))
-        self.assertEqual(self.find(result, "운영장소")["outline"], ["1.", "다."])
-        self.assertEqual(self.find(result, "모집 결과에 따라 추가모집")["outline"], ["3.", "가."])
-        papers = self.find(result, "혼인관계증명서(상세) 1부")
-        self.assertEqual((papers["kind"], papers["outline"]), ("table_cell", ["4."]))
-        self.assertEqual({k: papers["location"][k] for k in ("table", "row", "col")}, {"table": 1, "row": 2, "col": 2})
+        self.expect(result, [
+            ("나. 운영일시: 2026. 12. 17.(목) 19:00 ~ 21:00", "paragraph", {"section": 1, "paragraph": 13}, "나.", ["1.", "나."]),
+            ("다. 운영장소", "paragraph", {"section": 1, "paragraph": 14}, "다.", ["1.", "다."]),
+            ("※ 모집 결과에 따라 추가모집", "paragraph", {"section": 1, "paragraph": 27}, None, ["3.", "가."]),
+            ("· 혼인관계증명서(상세) 1부", "table_cell", {"section": 1, "paragraph": 35, "table": 1, "row": 2, "col": 2,
+                                                  "row_span": 1, "col_span": 1}, None, ["4."]),
+        ])
         self.assertFalse(result["form"]["likely_blank"])
         form = self.load("2026 안성청년 네트워킹 데이 참가신청서.hwpx")
         self.assertTrue(form["form"]["likely_blank"])
-        # 신청서의 "3. 프로그램에 참여하고자 하는 이유…" 뒤 동의서는 "3."을 물려받지 않는다.
-        self.assertEqual(self.find(form, "3. 프로그램에 참여하고자")["outline"], ["3."])
-        consent = self.find(form, "개인정보 수집", "동의서")
-        self.assertEqual((consent["kind"], consent["outline"]), ("table_cell", []))
-        self.assertEqual(self.find(form, "수집일로부터 1년")["outline"], [])
+        self.expect(form, [  # "3. 프로그램에 참여하고자 하는 이유…" 뒤 동의서는 "3."을 물려받지 않는다
+            ("3. 프로그램에 참여하고자", "paragraph", {"section": 1, "paragraph": 10}, "3.", ["3."]),
+            ("개인정보 수집", "table_cell", {"section": 1, "paragraph": 23, "table": 6, "row": 1, "col": 1,
+                                       "row_span": 1, "col_span": 1}, None, []),
+            ("수집일로부터 1년", "table_cell", {"section": 1, "paragraph": 29, "table": 7, "row": 3, "col": 2,
+                                          "row_span": 1, "col_span": 1}, None, []),
+        ])
 
     @unittest.skipUnless(TOOLS and shutil.which("tesseract") and pdf.tessdata(), "OCR 도구·kor 모델이 없습니다")
     def test_scanned_page_ocr(self):

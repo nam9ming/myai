@@ -1,6 +1,7 @@
 """첨부 판독 공통 부분: 상한값, 블록 모음, 원문 번호 체계, 안전한 XML 파싱, 하위 프로세스 실행."""
 import re
 import subprocess
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
@@ -10,6 +11,7 @@ READER_VERSION = "attachment-reader-v1"
 MAX_FILE_BYTES = 50_000_000
 EXPANDED_LIMIT = 200 * 1024 * 1024  # ZIP·HWP 압축 해제로 실제 읽은 바이트 총량
 ENTRY_LIMIT = 64 * 1024 * 1024  # 압축 안 항목·OLE 스트림 하나
+ZIP_ENTRIES = 10_000
 TEXT_LIMIT = 2 * 1024 * 1024  # 블록 텍스트 UTF-8 총량
 MAX_BLOCKS = 200_000
 XML_DEPTH = 256
@@ -17,6 +19,8 @@ XML_ELEMENTS = 500_000  # XML 부분 하나의 요소 수(실제 문서 최대 �
 MAX_RECORDS = 500_000  # HWP 본문 레코드 수(실제 문서 최대 약 1만)
 MAX_PDF_PAGES = 100
 OCR_MAX_PIXELS = 40_000_000
+TOOL_OUTPUT_LIMIT = 1024 * 1024  # 외부 도구가 표준 출력으로 내는 양(pdfinfo 등)
+OCR_NUMBER_CONFIDENCE = 60  # 이보다 신뢰도가 낮은 OCR 줄의 번호는 쓰지 않는다
 
 
 class Stop(Exception):
@@ -33,11 +37,17 @@ class Budget:
 
     def __init__(self, limit=None):
         self.left = EXPANDED_LIMIT if limit is None else limit
+        self.entries_left = ZIP_ENTRIES  # ZIP 항목 수(묶음 안 문서까지 함께 센다)
 
     def take(self, count):
         self.left -= count
         if self.left < 0:
             raise Stop("expansion_limit")
+
+    def take_entries(self, count):
+        self.entries_left -= count
+        if self.entries_left < 0:
+            raise Stop("zip_entry_limit")
 
 
 # 원문 번호 체계. 날짜("2026. 11.", "12. 17.(목)")는 번호로 보지 않는다.
@@ -90,11 +100,24 @@ _STRICT = {"(가)", "N"}
 
 
 def _continues(outline, style, value):
-    """번호가 이어지는지: 1(다시 시작)이거나, 같은 형식 직전 값의 1~3 뒤이거나, 처음 나온 형식의 3 이하."""
+    """번호가 이어지는지. "(가)"는 1이거나 직전 값의 1~3 뒤이거나 처음이면 3 이하.
+    PDF 점 없는 번호는 표의 연번과 섞이므로 처음은 1, 이후 정확히 1씩만 받는다."""
     previous = next((seen_value for seen, _, seen_value in outline if seen == style), None)
+    if style == "N":
+        return value == 1 if previous is None else value == previous + 1
     if value == 1:
         return True
     return 0 < value - previous <= 3 if previous is not None else value <= 3
+
+
+# 공고문 안에 인용한 법령: "「공직선거법」제60조(…)" 같은 줄부터 그 법령의 번호가 공고 항 번호와 섞인다.
+_CITATION = re.compile(r"\s*(?:[①-⑳]\s*)?「[^」]{1,60}」\s*제\s?\d+\s?조")
+
+
+def _heading_like(text, marker):
+    """번호 뒤가 짧은 제목인지(인용 법령의 긴 조문이 아닌 공고 항 제목)."""
+    title = text.lstrip()[len(marker):]
+    return len(re.sub(r"\s+", "", title)) <= 20 and "「" not in title and not re.search(r"제\s?\d+\s?조", title)
 
 
 class Doc:
@@ -113,10 +136,18 @@ class Doc:
         self.format = None  # 형식이 확정되면 채운다
         self.prefix = prefix or {}  # ZIP 묶음 안 항목이면 {"entry": 이름}
         self.prior = prior  # 같은 결과에 앞서 들어간 블록 수(블록 수 상한용)
+        self.quote = None  # 인용 법령 영역이면 시작할 때의 outline(공고 항)
         self.entries = None  # ZIP 묶음이면 안의 항목별 결과
+
+    def reset(self):
+        """새 구역·서식에서 번호 맥락을 비운다."""
+        self.outline.clear()
+        self.quote = None
 
     def add(self, kind, text, location, *, track=True, bare=False, auto=False, **extra):
         self.check_time()
+        if auto and track:
+            self.reset()  # 자동 번호는 값을 모르므로 앞 번호를 물려주지 않는다(글자가 없는 문단도)
         text = text.strip()
         if not text:
             return
@@ -127,21 +158,33 @@ class Doc:
             raise Stop("block_limit")
         self.size += size
         marker, style, value = numbering(text, bare)
+        if kind == "ocr_line" and (extra.get("confidence") or 0) < OCR_NUMBER_CONFIDENCE:
+            marker = None  # 잘못 읽었을 수 있는 OCR 줄의 번호는 쓰지 않는다
         title_cell = kind == "table_cell" and location.get("row") == 1 and location.get("col") == 1
         if (track or title_cell) and boundary(text, marker, layout=bare):
-            self.outline.clear()  # 새 문서·서식·별지는 앞 공고의 번호를 물려받지 않는다
-        if auto and track:
-            self.outline.clear()  # 자동 번호는 값을 모르므로 앞 번호를 물려주지 않는다
-        if marker and style in _STRICT and not _continues(self.outline if track else [], style, value):
-            marker = None  # 이어지지 않는 번호(약칭 "(사)", 표의 숫자)는 번호로 보지 않는다
-        if marker and track:
+            self.reset()  # 새 문서·서식·별지는 앞 공고의 번호를 물려받지 않는다
+        quoted = False
+        if track and self.quote is None and _citation_header(text):
+            self.quote = list(self.outline)  # 인용 법령 시작: 공고 항 번호를 고정한다
+        elif track and self.quote is not None and marker and _ends_quote(self.quote, style, value, text, marker):
+            self.outline, self.quote = list(self.quote), None  # 같은 형식의 다음 공고 항이 짧은 제목으로 나왔다
+        if track and self.quote is not None:
+            quoted = True  # 번호는 인용 법령의 것이라 outline을 바꾸지 않는다
+        elif marker and style in _STRICT and not _continues(self.outline if track else [], style, value):
+            marker = None  # 이어지지 않는 번호(약칭 "(사)", 표의 연번)는 번호로 보지 않는다
+            if track:
+                self.outline.clear()  # 번호가 불확실한 독립 항목은 앞 항을 물려받지 않는다
+        elif marker and track:
             for index, (seen, _, _) in enumerate(self.outline):
                 if seen == style:
                     del self.outline[index:]
                     break
             self.outline.append((style, marker, value))
+        shown = self.quote if quoted else self.outline
         block = {"kind": kind, "text": text, "location": {**self.prefix, **location}, "numbering": marker,
-                 "outline": [shown for _, shown, _ in self.outline], **extra}
+                 "outline": [mark for _, mark, _ in shown], **extra}
+        if quoted:
+            block["quoted"] = True  # 인용 법령 안: outline은 인용을 시작한 공고 항
         if auto:
             block["auto_number"] = True  # 번호가 자동 매김이라 본문 글자에 없다
         self.blocks.append(block)
@@ -155,6 +198,18 @@ class Doc:
     def check_time(self):
         if self.left() <= 0:
             raise Stop("timeout")
+
+
+def _citation_header(text):
+    """인용 법령 머리 줄: "「공직선거법」제60조(…)"처럼 짧은 조문 제목. "「…」제3조에 따라 … 공고합니다." 같은 문장은 아님."""
+    compact = re.sub(r"\s+", "", text)
+    return bool(_CITATION.match(text)) and len(compact) <= 60 and not compact.endswith(("다.", "다"))
+
+
+def _ends_quote(anchor, style, value, text, marker):
+    """인용 영역 끝: 공고 항과 같은 형식의 다음 값(직전+1, 시작 때 그 형식이 없었으면 1)이 짧은 제목으로 나왔다."""
+    previous = next((seen_value for seen, _, seen_value in anchor if seen == style), None)
+    return value == (1 if previous is None else previous + 1) and _heading_like(text, marker)
 
 
 def local(tag):
@@ -200,26 +255,32 @@ def parse_xml(data):
 
 
 def run(command, seconds, env=None):
-    """외부 도구를 판독 프로세스와 같은 프로세스 묶음에서 실행한다(부모가 묶음째 끌 수 있게)."""
+    """외부 도구를 판독 프로세스와 같은 프로세스 묶음에서 실행한다(부모가 묶음째 끌 수 있게).
+    표준 출력·오류는 메모리가 아니라 임시 파일로 받고 상한까지만 읽는다(넘치면 tool_output_limit)."""
     if seconds <= 0:
         raise Stop("timeout")
-    try:
-        process = subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, env=env)
-    except OSError:
-        raise Stop("tool_unavailable") from None
-    try:
-        out, err = process.communicate(timeout=seconds)
-    except subprocess.TimeoutExpired:
-        process.kill()  # 도구는 자식 프로세스를 만들지 않는다
-        process.communicate()
-        raise Stop("timeout") from None
-    return process.returncode, out, err
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            process = subprocess.Popen([str(part) for part in command], stdout=out, stderr=err, env=env)
+        except OSError:
+            raise Stop("tool_unavailable") from None
+        try:
+            process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            process.kill()  # 도구는 자식 프로세스를 만들지 않는다
+            process.wait()
+            raise Stop("timeout") from None
+        out.seek(0)
+        err.seek(0)
+        data = out.read(TOOL_OUTPUT_LIMIT + 1)
+        if len(data) > TOOL_OUTPUT_LIMIT:
+            raise Stop("tool_output_limit")
+        return process.returncode, data, err.read(64 * 1024)
 
 
 _FORM_TITLE = re.compile(r"(신청서|원서|이력서|동의서|서약서|확인서|계획서|소개서|서식|양식)$")
 _BLANK = re.compile(r"서명|\(인\)|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}\.|귀하")
-_ANNEX = re.compile(r"[\[<〈【(](별지|별첨|별표|붙임|서식|양식)|(별지|별첨|별표|붙임)제?\d")
+_ANNEX = re.compile(r"[\[<〈【(](별지|별첨|별표|붙임|첨부서류|첨부|서식|양식)|(별지|별첨|별표|붙임|첨부서류)제?\d")
 _NOTICE_HEAD = re.compile(r"공고제?\d{2,4}-\d+호[\]】>)]?$")  # 새 공고문 머리: "[안성시 공고 제2026-3166호]"
 _BULLETS = "·∙ㆍ•-○●◎□■◇◆※▶❍◦▪*"
 

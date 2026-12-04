@@ -13,15 +13,40 @@ _EXECUTABLE = re.compile(r".*\.(exe|dll|com|scr|bat|cmd|ps1|msi|jar|sh|js|vbs)$"
 _ZIP_ERRORS = (zipfile.BadZipFile, OSError, EOFError, NotImplementedError, zlib.error)
 
 
-def open_zip(data, doc):
-    """항목 이름·개수·암호를 검사하고, 매크로·실행 파일은 표시만 남긴다(판독기는 실행하지 않는다)."""
+_CENTRAL_LIMIT = 8 * 1024 * 1024  # 중앙 디렉터리 크기(항목 1만 개 × 이름 수백 바이트)
+
+
+def central_directory(data):
+    """EOCD(필요하면 zip64)에서 항목 수·중앙 디렉터리 크기를 읽는다. ZipFile이 목록 전체를 만들기 전에 검사한다."""
+    at = data.rfind(b"PK\x05\x06", max(0, len(data) - 65_557))
+    if at < 0 or at + 22 > len(data):
+        raise Stop("zip_malformed")
+    entries, size = int.from_bytes(data[at + 10:at + 12], "little"), int.from_bytes(data[at + 12:at + 16], "little")
+    if entries == 0xFFFF or size == 0xFFFFFFFF:  # zip64: 로케이터가 가리키는 zip64 EOCD를 본다
+        locator = at - 20
+        if locator < 0 or data[locator:locator + 4] != b"PK\x06\x07":
+            raise Stop("zip_malformed")
+        record = int.from_bytes(data[locator + 8:locator + 16], "little")
+        if record + 56 > len(data) or data[record:record + 4] != b"PK\x06\x06":
+            raise Stop("zip_malformed")
+        entries = int.from_bytes(data[record + 32:record + 40], "little")
+        size = int.from_bytes(data[record + 40:record + 48], "little")
+    return entries, size
+
+
+def open_zip(data, doc, budget):
+    """항목 이름·개수·암호·압축 방식을 검사하고, 매크로·실행 파일은 표시만 남긴다(판독기는 실행하지 않는다)."""
+    entries, size = central_directory(data)
+    if size > _CENTRAL_LIMIT:
+        raise Stop("zip_entry_limit")
+    budget.take_entries(entries)  # 묶음 안 문서까지 항목 수 예산을 함께 쓴다
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
         infos = archive.infolist()
     except (zipfile.BadZipFile, ValueError):
         raise Stop("zip_malformed") from None
-    if len(infos) > 10_000:
-        raise Stop("zip_entry_limit")
+    if len(infos) != entries:
+        raise Stop("zip_malformed")
     names = set()
     for info in infos:
         name = info.filename
@@ -36,7 +61,9 @@ def open_zip(data, doc):
         if "vbaproject" in lower or lower in ("vba", "_vba_project_cur") or "macros" in lower:
             doc.flags.add("macro")
         if not lower.startswith("scripts/") and not info.is_dir():
-            # 선언 크기를 믿지 않고 앞 4바이트만 풀어 실행 파일 머리를 본다.
+            # 선언 크기를 믿지 않고 앞 4바이트만 풀어 실행 파일 머리를 본다. zipfile은 한 번에
+            # 최대 4KiB를 풀어 두므로 그만큼을 실제 판독과 같은 예산에서 뺀다.
+            budget.take(4096)  # 선언 크기(file_size)는 믿지 않는다
             try:
                 with archive.open(info) as stream:
                     head = stream.read(4)
@@ -63,8 +90,9 @@ def read_entry(archive, name, budget):
     return b"".join(chunks)
 
 
-def zip_format(archive, names):
+def zip_format(archive, names, budget):
     if "mimetype" in names:
+        budget.take(64)
         try:
             with archive.open("mimetype") as stream:
                 if stream.read(64).strip() == b"application/hwp+zip":
@@ -130,7 +158,7 @@ def read_hwpx(archive, names, doc, budget):
     for number, (_, name) in enumerate(sections, 1):
         doc.check_time()
         doc.stats["sections"] += 1
-        doc.outline.clear()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
+        doc.reset()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
         ordinal = 0
         for paragraph in parse_xml(read_entry(archive, name, budget)):
             if paragraph.tag != HP + "p":
@@ -250,6 +278,8 @@ def _docx_text(element):
         tag = child.tag
         if tag in (MC + "Fallback", W + "pPr", W + "tbl", W + "delText"):  # Fallback은 Choice의 사본
             continue
+        if tag == W + "r" and _hidden(child):
+            continue  # 숨김 글자(w:vanish)는 화면에 보이지 않는다
         if tag == W + "t":
             parts.append(child.text or "")
         elif tag == W + "tab":
@@ -261,11 +291,18 @@ def _docx_text(element):
     return "".join(parts)
 
 
+def _hidden(run):
+    pr = run.find(W + "rPr")
+    vanish = None if pr is None else pr.find(W + "vanish")
+    return vanish is not None and vanish.get(W + "val") not in ("0", "false", "off")
+
+
 def _docx_table(table, anchor, doc):
     doc.tables += 1
     number = doc.tables
     for row_no, row in enumerate(table.findall(W + "tr"), 1):
-        col = 1
+        before = row.find(f"{W}trPr/{W}gridBefore")
+        col = 1 + max(0, (_number(before.get(W + "val")) or 0) if before is not None else 0)  # 행 앞 생략 열
         for cell in row.findall(W + "tc"):
             pr = cell.find(W + "tcPr")
             span = pr.find(W + "gridSpan") if pr is not None else None
@@ -323,7 +360,7 @@ def read_xlsx(archive, names, doc, budget):
                 match = re.fullmatch(r"([A-Z]{1,3})(\d+)", ref)
                 col_no = _column(match[1]) if match else col_no + 1
                 text, raw = _xlsx_value(cell, shared, dates, epoch)
-                location = {"sheet": name, "cell": f"{_letters(col_no)}{row_no}"}
+                location = {"sheet": name, "cell": ref if match else f"{_letters(col_no)}{row_no}"}
                 if hidden:
                     location["hidden"] = True
                 if raw is None:
@@ -352,42 +389,50 @@ def _xlsx_value(cell, shared, dates, epoch):
         return (shared[index] if index is not None and 0 <= index < len(shared) else ""), None
     if kind == "b":
         return ("TRUE" if raw == "1" else "FALSE"), None
-    if kind in (None, "n") and _number(cell.get("s")) in dates:
+    style = dates.get(_number(cell.get("s")))
+    if kind in (None, "n") and style:
         try:
             serial = float(raw)
         except ValueError:
             return raw, None
-        if 0 <= serial < 1:  # 시각만 있는 칸에는 기준일을 붙이지 않는다
-            moment = datetime.min + timedelta(days=serial)
-            return moment.strftime("%H:%M"), raw
-        if 1 <= serial < 2958466:
-            moment = datetime.combine(epoch, datetime.min.time()) + timedelta(days=serial)
-            moment = moment.replace(microsecond=0)
-            text = moment.date().isoformat() if serial == int(serial) else moment.isoformat(timespec="minutes")
-            return text, raw
+        if not 0 <= serial < 2958466:
+            return raw, None
+        clock = (datetime.min + timedelta(days=serial % 1)).replace(microsecond=0).strftime("%H:%M")
+        if style == "time" or serial < 1:  # 시각 서식이거나 시각만 있는 칸에는 날짜를 붙이지 않는다
+            return clock, raw
+        day = (datetime.combine(epoch, datetime.min.time()) + timedelta(days=serial)).date().isoformat()
+        return (f"{day}T{clock}" if style == "datetime" else day), raw
     return raw, None
 
 
+_BUILTIN_TIME = {"date": set(range(14, 18)) | set(range(27, 37)) | set(range(50, 59)),
+                 "time": set(range(18, 22)) | {45, 47}, "datetime": {22}}
+
+
 def _date_styles(archive, names, budget):
-    """날짜·시각 서식을 쓰는 cellXfs 번호. 내장 14~22·27~36·45·47·50~58(한국어 로캘 포함)과 y·m·d·h·s가 든 사용자 서식.
-    [h]·[m]·[s] 경과 시간(내장 46 포함)은 날짜가 아니다."""
+    """cellXfs 번호별 서식 종류(date·time·datetime). 내장 14~22·27~36·45·47·50~58(한국어 로캘 포함)과
+    y·m·d·h·s가 든 사용자 서식. [h]·[m]·[s] 경과 시간(내장 46 포함)은 날짜·시각이 아니다."""
     if "xl/styles.xml" not in names:
-        return set()
+        return {}
     styles = parse_xml(read_entry(archive, "xl/styles.xml", budget))
     custom = {}
     formats = styles.find(S + "numFmts")
     for item in [] if formats is None else formats.findall(S + "numFmt"):
         raw = item.get("formatCode") or ""
         code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", raw).lower()
-        elapsed = re.search(r"\[(h+|m+|s+)\]", raw, re.I)
-        custom[_number(item.get("numFmtId"))] = bool(re.search(r"[ymdhs]", code)) and not elapsed
-    builtin = set(range(14, 23)) | set(range(27, 37)) | {45, 47} | set(range(50, 59))
+        if re.search(r"\[(h+|m+|s+)\]", raw, re.I):
+            continue  # 경과 시간
+        has_date = bool(re.search(r"[yd]", code)) or ("m" in code and not re.search(r"[hs]", code))
+        has_time = bool(re.search(r"[hs]", code))
+        if has_date or has_time:
+            custom[_number(item.get("numFmtId"))] = "datetime" if has_date and has_time else ("date" if has_date else "time")
     xfs = styles.find(S + "cellXfs")
-    result = set()
+    result = {}
     for index, xf in enumerate([] if xfs is None else xfs.findall(S + "xf")):
         fmt = _number(xf.get("numFmtId"))
-        if fmt in builtin or custom.get(fmt):
-            result.add(index)
+        kind = custom.get(fmt) or next((name for name, ids in _BUILTIN_TIME.items() if fmt in ids), None)
+        if kind:
+            result[index] = kind
     return result
 
 

@@ -84,7 +84,8 @@ class Compound:
         return name, kind, left, right, child, start, size & 0xFFFFFFFF if self.size == 512 else size
 
     def _chain(self, start, table, bound, limit=None):
-        """섹터 번호 사슬. bound 이상(파일 밖)·순환은 거부하고, limit이 있으면 필요한 섹터까지만 따라간다."""
+        """섹터 번호 사슬. bound 이상(파일 밖)·순환은 거부하고, limit이 있으면 필요한 섹터까지만 따라간 뒤
+        그다음 값이 사슬 끝(ENDOFCHAIN)인지 확인한다."""
         chain, seen = [], set()
         while start != _END and (limit is None or len(chain) < limit):
             if start >= bound or start >= len(table) or start in seen:
@@ -92,6 +93,8 @@ class Compound:
             seen.add(start)
             chain.append(start)
             start = table[start]
+        if limit is not None and len(chain) == limit and start != _END:
+            raise Stop("ole_malformed")  # 선언 크기보다 사슬이 길다
         return chain
 
     def _gather(self, chain, budget):
@@ -175,7 +178,7 @@ def read_hwp(cfb, doc, budget):
     for number, (_, path) in enumerate(sections, 1):
         doc.check_time()
         doc.stats["sections"] += 1
-        doc.outline.clear()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
+        doc.reset()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
         ordinal = 0
         records = _records(_inflate(cfb.read(path, budget), compressed, budget), left)
         left -= len(records)
@@ -190,6 +193,7 @@ def read_hwp(cfb, doc, budget):
 
 
 def _inflate(raw, compressed, budget):
+    """압축 스트림을 풀며 전체 예산과 스트림 하나의 상한을 함께 지키고, DEFLATE가 제대로 끝났는지 본다."""
     if not compressed:
         return raw
     inflater = zlib.decompressobj(-15)
@@ -199,6 +203,8 @@ def _inflate(raw, compressed, budget):
             chunk = inflater.decompress(raw, 1 << 20)
             budget.take(len(chunk))
             out += chunk
+            if len(out) > base.ENTRY_LIMIT:
+                raise Stop("entry_size_limit")
             raw = inflater.unconsumed_tail
             if not chunk:
                 break
@@ -206,6 +212,8 @@ def _inflate(raw, compressed, budget):
     except zlib.error:
         raise Stop("hwp_malformed") from None
     budget.take(len(tail))
+    if not inflater.eof:
+        raise Stop("hwp_malformed")  # 압축 스트림이 중간에서 끊겼다
     return bytes(out + tail)
 
 
@@ -228,6 +236,8 @@ def _records(data, limit=None):
             raise Stop("hwp_malformed")
         records.append((tag, level, data[i:i + size]))
         i += size
+    if i != len(data):
+        raise Stop("hwp_malformed")  # 마지막 레코드 머리가 잘렸다
     return records
 
 

@@ -14,7 +14,7 @@ def main(argv=None):
     parser.add_argument("--seconds", type=float, default=DEFAULT_SECONDS, help="파일 하나의 시간 상한(초)")
     args = parser.parse_args(argv)
     if not Path(args.file).is_file():
-        print(f"파일이 없습니다: {args.file}", file=sys.stderr)
+        print(f"파일이 없습니다: {Path(args.file).name}", file=sys.stderr)  # 전체 경로는 남기지 않는다
         return 1
     result = read_isolated(args.file, args.name, args.seconds)
     json.dump(result, sys.stdout, ensure_ascii=False, indent=1)
