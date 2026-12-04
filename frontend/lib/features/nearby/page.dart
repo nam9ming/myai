@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
 
 import '../../app/app_context.dart';
+import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
 import '../../platform/nearby_map.dart';
@@ -45,6 +46,8 @@ class _NearbyPageState extends State<NearbyPage> {
   NearbyFeed? feed;
   bool busy = false, started = false;
   String? error;
+  // 시민 API 오류(점검·연결 실패·공개 준비 중 등). 홈·목록과 같은 안내와 재시도 규칙을 쓴다.
+  ApiFailure? failure;
   String category = 'all';
   Map<String, double>? bounds;
   int generation = 0;
@@ -63,14 +66,30 @@ class _NearbyPageState extends State<NearbyPage> {
     setState(() {
       busy = true;
       error = null;
+      failure = null;
       feed = null;
+    });
+    // 오류·장소 실패 안내가 접힌 시트 아래에 숨지 않게 보이는 높이로 올린다.
+    void reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) resizeSheet(.86);
     });
     try {
       final result = await nearbyRepository(state).load();
-      if (mounted && generation == current) setState(() => feed = result);
-    } catch (_) {
-      if (mounted && generation == current)
-        setState(() => error = '주변 소식을 불러오지 못했어요. 연결과 자료 형식을 확인한 뒤 다시 시도해주세요.');
+      if (mounted && generation == current) {
+        setState(() => feed = result);
+        // 목록 흐름(feed)의 업데이트 안내 자동 확인 횟수를 새로 센다(홈·목록과 같은 흐름).
+        MaintenancePanel.reset('feed');
+        if (!result.demo && state.placesMissing) reveal();
+      }
+    } catch (e) {
+      if (mounted && generation == current) {
+        setState(
+          () => e is ApiFailure
+              ? failure = e
+              : error = '주변 소식을 불러오지 못했어요. 연결과 자료 형식을 확인한 뒤 다시 시도해주세요.',
+        );
+        reveal();
+      }
     } finally {
       if (mounted && generation == current) setState(() => busy = false);
     }
@@ -95,6 +114,8 @@ class _NearbyPageState extends State<NearbyPage> {
     final shown = items
         .where((item) => visible(item) || item.id == selected?.id)
         .toList();
+    final placesMissing =
+        feed?.demo == false && AppContext.of(context).state.placesMissing;
     return LayoutBuilder(
       builder: (context, constraints) => Stack(
         children: [
@@ -251,9 +272,12 @@ class _NearbyPageState extends State<NearbyPage> {
                         children: [
                           Expanded(
                             child: Text(
-                              selected == null
-                                  ? '이 지역 소식 ${shown.length}건'
-                                  : selected.title,
+                              selected != null
+                                  ? selected.title
+                                  // 받기 전·실패·장소 실패 때는 0건으로 보이지 않게 한다.
+                                  : feed == null || placesMissing
+                                  ? '내 주변 소식'
+                                  : '이 지역 소식 ${shown.length}건',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: type(16, weight: FontWeight.w600),
@@ -282,6 +306,8 @@ class _NearbyPageState extends State<NearbyPage> {
                           label: '주변 소식을 불러오는 중',
                           child: ListRowsSkeleton(),
                         ),
+                      if (failure != null)
+                        ApiErrorPanel(failure!, onRetry: load, onRefresh: load),
                       if (error != null)
                         EmptyPanel(
                           '소식을 불러오지 못했어요',
@@ -290,13 +316,21 @@ class _NearbyPageState extends State<NearbyPage> {
                           onTap: load,
                         ),
                       if (selected != null) _card(selected, highlighted: true),
-                      if (selected == null)
+                      if (selected == null && feed != null && !placesMissing)
                         Text(
                           '소식을 누르면 자세한 내용을 볼 수 있어요.',
                           style: type(12, color: Palette.sub),
                         ),
                       const SizedBox(height: 12),
-                      if (!busy && error == null && shown.isEmpty)
+                      // 공지는 받았지만 장소(좌표)를 못 받았으면 핀이 하나도 없다. 소식이 없는 것과 구분한다.
+                      if (feed != null && placesMissing)
+                        EmptyPanel(
+                          '장소 정보를 받지 못했어요',
+                          '공지 목록은 받았지만 장소(좌표)를 받지 못해 지도에 표시할 수 없어요. 목록에서 안성시 전체로 볼 수 있어요.',
+                          action: '다시 조회',
+                          onTap: load,
+                        )
+                      else if (feed != null && shown.isEmpty)
                         Text(
                           '이 지역에는 소식이 없어요. 지도를 이동해보세요.',
                           style: type(13, color: Palette.sub),

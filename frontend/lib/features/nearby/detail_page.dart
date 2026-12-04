@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
+import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
 import 'data.dart';
@@ -27,6 +28,11 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
     future: pending,
     builder: (context, snapshot) {
       final env = AppContext.of(context);
+      void reload() => setState(() {
+        pending = nearbyRepository(env.state).load();
+      });
+      // 지도 목록을 받았으면 목록 흐름(feed)의 업데이트 안내 자동 확인 횟수를 새로 센다(지도 시트와 같은 흐름).
+      if (snapshot.hasData) MaintenancePanel.reset('feed');
       final item = snapshot.data?.items
           .where((item) => item.id == widget.id)
           .firstOrNull;
@@ -48,13 +54,29 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
           const SizedBox(height: 24),
           if (snapshot.connectionState != ConnectionState.done)
             const Skeleton(label: '소식을 불러오는 중', child: DetailSkeleton())
+          // 시민 API 오류(점검·연결 실패 등)는 지도 시트·홈·목록과 같은 안내와 재시도 규칙을 쓴다.
+          else if (snapshot.error is ApiFailure)
+            ApiErrorPanel(
+              snapshot.error as ApiFailure,
+              onRetry: reload,
+              onRefresh: reload,
+            )
           else if (snapshot.hasError)
             EmptyPanel(
               '소식을 불러오지 못했어요',
               '연결과 자료 형식을 확인해주세요.',
               action: '다시 조회',
-              onTap: () =>
-                  setState(() => pending = nearbyRepository(env.state).load()),
+              onTap: reload,
+            )
+          // 장소(좌표)만 못 받았으면 이 장소를 찾을 수 없을 뿐이다. 없는 소식으로 보이지 않게 한다.
+          else if (item == null &&
+              !snapshot.data!.demo &&
+              env.state.placesMissing)
+            EmptyPanel(
+              '장소 정보를 받지 못했어요',
+              '공지 목록은 받았지만 장소(좌표)를 받지 못해 이 장소 소식을 열 수 없어요.',
+              action: '다시 조회',
+              onTap: reload,
             )
           else if (item == null)
             EmptyPanel(

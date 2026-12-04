@@ -187,6 +187,7 @@ class FeedSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final small = mobile(context);
+    // 홈 제목 아래 관심 분야 문구가 있는지(설정에 관심 분야가 있을 때).
     final described =
         home && AppContext.of(context).state.settings.interests.isNotEmpty;
     final count = small

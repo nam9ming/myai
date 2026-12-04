@@ -32,15 +32,35 @@ class FakeBrowser extends MemoryBrowserServices {
   Future<HttpResult> Function(String url, String method, String? body)?
   responder;
   bool failWrites = false;
+  // 쿠키 전면 차단처럼 읽기까지 막힌 브라우저(localStorage 접근이 모두 SecurityError).
+  bool failReads = false;
   bool locationAllowed = false;
   int locationRequests = 0;
   // 정하면 위치 응답을 이것이 끝날 때까지 늦춘다.
   Completer<bool>? locationReply;
   @override
+  String? read(String key) {
+    if (failReads) throw StateError('blocked');
+    return super.read(key);
+  }
+
+  @override
   void write(String key, String value) {
     if (failWrites) throw StateError('blocked');
     super.write(key, value);
   }
+
+  @override
+  void remove(String key) {
+    if (failWrites) throw StateError('blocked');
+    super.remove(key);
+  }
+
+  // 다른 탭이 저장소를 바꿨을 때 브라우저가 보내는 storage 이벤트를 흉내 낸다(시험 동안만 쓰여 닫지 않는다).
+  // ignore: close_sinks
+  final storageEvents = StreamController<String?>.broadcast();
+  @override
+  Stream<String?> get storageChanges => storageEvents.stream;
 
   @override
   Future<bool> requestLocation() async {

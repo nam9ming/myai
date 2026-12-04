@@ -12,6 +12,17 @@ class WebBrowserServices implements BrowserServices {
   void write(String key, String value) =>
       web.window.localStorage.setItem(key, value);
   @override
+  void remove(String key) => web.window.localStorage.removeItem(key);
+  @override
+  Stream<String?> get storageChanges => Stream<String?>.multi((controller) {
+    final callback = ((web.StorageEvent event) => controller.add(
+      event.key,
+    )).toJS;
+    web.window.addEventListener('storage', callback);
+    controller.onCancel = () =>
+        web.window.removeEventListener('storage', callback);
+  });
+  @override
   Future<HttpResult> request(
     String url, {
     String method = 'GET',

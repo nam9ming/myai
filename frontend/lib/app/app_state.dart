@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -22,6 +23,9 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> changes = const [];
   List<Notice> items = [];
   bool storageFailed = false, loading = true, locationBusy = false;
+  // 마지막 관심정보 변경(저장·해제·갱신·전체 삭제)을 브라우저에 반영하지 못했는지. 알림 문구를 가른다.
+  bool savedWriteFailed = false;
+  StreamSubscription<String?>? _storageChanges;
   ApiFailure? error;
   int _generation = 0;
   final Map<String, Future<Notice?>> _details = {};
@@ -44,6 +48,20 @@ class AppState extends ChangeNotifier {
       ),
     };
     _restore();
+    // 다른 탭에서 관심정보를 바꾸거나 지우면 이 탭도 다시 읽어 건수·표시를 맞춘다.
+    _storageChanges = browser.storageChanges.listen((key) {
+      if (key != null && key != savedKey && key != _legacySavedKey) return;
+      _restoreSaved();
+      notifyListeners();
+    });
+  }
+
+  static const _legacySavedKey = 'yeogi-saved-v1';
+
+  @override
+  void dispose() {
+    _storageChanges?.cancel();
+    super.dispose();
   }
 
   /// 신청 상태(배지·모집 중·7일 내 마감)의 기준. 시민 공지는 한국 시각의 지금이다(연·월·일·시·분을 UTC 필드에 담음).
@@ -186,6 +204,11 @@ class AppState extends ChangeNotifier {
     if (!districts.contains(settings.district))
       settings = settings.copyWith(district: citywide);
     onboarding = settings.copyWith();
+    _restoreSaved();
+  }
+
+  void _restoreSaved() {
+    saved = {};
     final existing = _read(savedKey);
     if (existing != null &&
         (existing is! Map ||
@@ -200,7 +223,7 @@ class AppState extends ChangeNotifier {
           saved[e.key] = Map<String, dynamic>.from(e.value);
       }
     } else if (isPrototype) {
-      final legacy = _read('yeogi-saved-v1');
+      final legacy = _read(_legacySavedKey);
       if (legacy is List)
         for (final id in legacy.whereType<String>()) {
           if (prototype.items.any((n) => n.id == id)) saved[id] = {};
@@ -208,11 +231,13 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void _write(String key, Object value) {
+  bool _write(String key, Object value) {
     try {
       browser.write(key, jsonEncode(value));
+      return true;
     } catch (_) {
       storageFailed = true;
+      return false;
     }
   }
 
@@ -312,6 +337,12 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// 목록은 받았지만 그 공개본의 장소(동네·좌표)를 받지 못했는지. 동네 조건·지도가 빈 까닭을 결과 없음과 구분해 알린다.
+  bool get placesMissing {
+    final repo = repository;
+    return repo is CitizenNoticeRepository && repo.placesMissing;
+  }
+
   /// 못 받은 장소를 다시 받아 붙인다. 붙으면 목록·지도·동네 필터가 맞춰지고 상세도 다시 부른다.
   /// 그 사이 공개본이 교체됐으면(409) 목록과 장소를 함께 새로 받는다. 동시에 여러 번 불러도
   /// 요청·반영·교체 복구를 한 번만 하고, 모두 같은 결과를 기다린다.
@@ -367,9 +398,34 @@ class AppState extends ChangeNotifier {
     } else {
       saved.remove(notice.id);
     }
-    _write(savedKey, {'version': 2, 'items': saved});
+    savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
     notifyListeners();
     return adding;
+  }
+
+  /// 관심정보를 모두 지운다. 지역·관심 설정(yeogi-settings-*)은 그대로 둔다. 예전 키도 지워 다시 옮겨 오지 않게 하고,
+  /// 다시 읽어 실제로 남았는지 확인한다(화면에서는 늘 지운다).
+  /// true: 브라우저에 남은 것이 없다(지웠거나, 쓰기가 막혀 처음부터 저장되지 않았다).
+  /// false: 브라우저에 실제로 남아 있다. null: 읽기까지 막혀 확인할 수 없다(새로고침해도 다시 읽지 못한다).
+  bool? clearSaved() {
+    saved = {};
+    bool? cleared = true;
+    for (final key in [savedKey, _legacySavedKey]) {
+      try {
+        browser.remove(key);
+      } catch (_) {
+        // 지우기가 막혀도 남은 값이 없으면 지운 것과 같다. 아래에서 다시 읽어 가린다.
+      }
+      try {
+        if (browser.read(key) != null) cleared = false;
+      } catch (_) {
+        if (cleared == true) cleared = null;
+      }
+    }
+    if (cleared != true) storageFailed = true;
+    savedWriteFailed = cleared != true;
+    notifyListeners();
+    return cleared;
   }
 
   Future<Notice?> detail(String id, {String? snapshot}) {
@@ -391,7 +447,7 @@ class AppState extends ChangeNotifier {
       'snapshot_id': notice.snapshotId,
       'revision_id': notice.revisionId,
     };
-    _write(savedKey, {'version': 2, 'items': saved});
+    savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
     notifyListeners();
   }
 

@@ -455,7 +455,11 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                     leftAligned: true,
                     onTap: () {
                       env.state.refreshSaved(n);
-                      env.toast('현재 공개본으로 저장 정보를 갱신했어요.');
+                      env.toast(
+                        env.state.savedWriteFailed
+                            ? '현재 공개본으로 바꿨지만 이 브라우저에 저장하지 못했어요. 새로고침하면 달라질 수 있어요.'
+                            : '현재 공개본으로 저장 정보를 갱신했어요.',
+                      );
                     },
                   ),
                 ],

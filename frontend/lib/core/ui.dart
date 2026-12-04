@@ -730,7 +730,14 @@ class _SaveButtonState extends State<SaveButton>
         onTap: () {
           final added = env.state.toggleSaved(widget.notice);
           if (added && !reducedMotion(context)) controller.forward(from: 0);
-          env.toast(added ? '관심정보에 저장했어요.' : '관심정보에서 해제했어요.');
+          // 브라우저에 저장하지 못했으면 성공처럼 알리지 않는다(새로고침하면 달라진다).
+          env.toast(
+            !env.state.savedWriteFailed
+                ? (added ? '관심정보에 저장했어요.' : '관심정보에서 해제했어요.')
+                : added
+                ? '관심정보에 담았지만 이 브라우저에 저장하지 못했어요. 새로고침하면 사라져요.'
+                : '관심정보에서 뺐지만 이 브라우저에 반영하지 못했어요. 새로고침하면 다시 보일 수 있어요.',
+          );
         },
         hoverColor: Palette.soft,
         borderRadius: BorderRadius.circular(30),
