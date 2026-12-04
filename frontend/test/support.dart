@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -35,6 +36,18 @@ class FakeBrowser extends MemoryBrowserServices {
     if (failWrites) throw StateError('blocked');
     super.write(key, value);
   }
+
+  @override
+  void remove(String key) {
+    if (failWrites) throw StateError('blocked');
+    super.remove(key);
+  }
+
+  // 다른 탭이 저장소를 바꿨을 때 브라우저가 보내는 storage 이벤트를 흉내 낸다(시험 동안만 쓰여 닫지 않는다).
+  // ignore: close_sinks
+  final storageEvents = StreamController<String?>.broadcast();
+  @override
+  Stream<String?> get storageChanges => storageEvents.stream;
 
   @override
   Future<bool> requestLocation() async {

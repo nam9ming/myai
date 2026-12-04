@@ -3,6 +3,38 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/app_context.dart';
 import '../../core/ui.dart';
 
+/// 공유 기기에서 관심정보를 한 번에 비운다. 건수와 지우는 범위를 먼저 보이고, 취소하면 아무것도 바꾸지 않는다.
+Future<void> _confirmClear(BuildContext context, AppContext env) async {
+  final count = env.state.saved.length;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(
+        '관심정보 $count건을 모두 지울까요?',
+        style: type(19, weight: FontWeight.w600),
+      ),
+      content: Text(
+        '이 브라우저에 저장한 관심정보 $count건을 지워요. 지운 뒤에는 되돌릴 수 없어요. 관심 지역·분야 설정은 그대로 남아요.',
+        style: type(13, color: Palette.sub),
+      ),
+      actions: [
+        UiButton('취소', onTap: () => Navigator.pop(context, false)),
+        UiButton(
+          '$count건 모두 지우기',
+          primary: true,
+          onTap: () => Navigator.pop(context, true),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return;
+  env.toast(
+    env.state.clearSaved()
+        ? '관심정보 $count건을 지웠어요.'
+        : '화면에서는 지웠지만 이 브라우저 저장소에서 지우지 못했어요. 브라우저 설정에서 이 사이트 데이터를 지워주세요.',
+  );
+}
+
 class SavedPage extends StatelessWidget {
   final bool changedOnly;
   const SavedPage({super.key, this.changedOnly = false});
@@ -35,19 +67,27 @@ class SavedPage extends StatelessWidget {
               ? '다시 보고 싶은 소식을 모아두세요. 이번 방문 동안만 유지되며 새로고침하면 초기화됩니다.'
               : '다시 보고 싶은 소식을 모아두세요. 저장은 이 브라우저에서 유지됩니다.',
         ),
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
           children: [
             UiButton(
               '전체 ${app.saved.length}',
               selected: !changedOnly,
               onTap: () => env.go('/saved'),
             ),
-            const SizedBox(width: 12),
             UiButton(
               '변경 소식',
               selected: changedOnly,
               onTap: () => env.go('/saved', {'changed': '1'}),
             ),
+            if (app.saved.isNotEmpty)
+              UiButton(
+                '전체 삭제',
+                quiet: true,
+                icon: 'close',
+                onTap: () => _confirmClear(context, env),
+              ),
           ],
         ),
         const SizedBox(height: 24),

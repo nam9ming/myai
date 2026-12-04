@@ -10,6 +10,14 @@ class MemoryBrowserServices implements BrowserServices {
   }
 
   @override
+  void remove(String key) {
+    values.remove(key);
+  }
+
+  @override
+  Stream<String?> get storageChanges => const Stream.empty();
+
+  @override
   Future<HttpResult> request(
     String url, {
     String method = 'GET',

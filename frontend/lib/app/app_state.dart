@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -22,6 +23,9 @@ class AppState extends ChangeNotifier {
   List<Map<String, dynamic>> changes = const [];
   List<Notice> items = [];
   bool storageFailed = false, loading = true, locationBusy = false;
+  // 마지막 관심정보 변경(저장·해제·갱신·전체 삭제)을 브라우저에 반영하지 못했는지. 알림 문구를 가른다.
+  bool savedWriteFailed = false;
+  StreamSubscription<String?>? _storageChanges;
   ApiFailure? error;
   int _generation = 0;
   final Map<String, Future<Notice?>> _details = {};
@@ -44,7 +48,22 @@ class AppState extends ChangeNotifier {
       ),
     };
     _restore();
+    // 다른 탭에서 관심정보를 바꾸거나 지우면 이 탭도 다시 읽어 건수·표시를 맞춘다.
+    _storageChanges = browser.storageChanges.listen((key) {
+      if (key != null && key != savedKey && key != _legacySavedKey) return;
+      _restoreSaved();
+      notifyListeners();
+    });
   }
+
+  static const _legacySavedKey = 'yeogi-saved-v1';
+
+  @override
+  void dispose() {
+    _storageChanges?.cancel();
+    super.dispose();
+  }
+
   DateTime get day => repository.day;
   DateTime get today => kstDay(appClock().toUtc().toIso8601String());
 
@@ -122,6 +141,11 @@ class AppState extends ChangeNotifier {
     if (!districts.contains(settings.district))
       settings = settings.copyWith(district: citywide);
     onboarding = settings.copyWith();
+    _restoreSaved();
+  }
+
+  void _restoreSaved() {
+    saved = {};
     final existing = _read(savedKey);
     if (existing != null &&
         (existing is! Map ||
@@ -136,7 +160,7 @@ class AppState extends ChangeNotifier {
           saved[e.key] = Map<String, dynamic>.from(e.value);
       }
     } else if (isPrototype) {
-      final legacy = _read('yeogi-saved-v1');
+      final legacy = _read(_legacySavedKey);
       if (legacy is List)
         for (final id in legacy.whereType<String>()) {
           if (prototype.items.any((n) => n.id == id)) saved[id] = {};
@@ -144,11 +168,13 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void _write(String key, Object value) {
+  bool _write(String key, Object value) {
     try {
       browser.write(key, jsonEncode(value));
+      return true;
     } catch (_) {
       storageFailed = true;
+      return false;
     }
   }
 
@@ -303,9 +329,28 @@ class AppState extends ChangeNotifier {
     } else {
       saved.remove(notice.id);
     }
-    _write(savedKey, {'version': 2, 'items': saved});
+    savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
     notifyListeners();
     return adding;
+  }
+
+  /// 관심정보를 모두 지운다. 지역·관심 설정(yeogi-settings-*)은 그대로 둔다. 예전 키도 지워 다시 옮겨 오지 않게 하고,
+  /// 다시 읽어 실제로 지워졌는지 확인한다. 브라우저에 반영하지 못했으면 false(화면에서는 지운다).
+  bool clearSaved() {
+    saved = {};
+    var cleared = true;
+    for (final key in [savedKey, _legacySavedKey]) {
+      try {
+        browser.remove(key);
+        if (browser.read(key) != null) cleared = false;
+      } catch (_) {
+        cleared = false;
+      }
+    }
+    if (!cleared) storageFailed = true;
+    savedWriteFailed = !cleared;
+    notifyListeners();
+    return cleared;
   }
 
   Future<Notice?> detail(String id, {String? snapshot}) {
@@ -325,7 +370,7 @@ class AppState extends ChangeNotifier {
       'snapshot_id': notice.snapshotId,
       'revision_id': notice.revisionId,
     };
-    _write(savedKey, {'version': 2, 'items': saved});
+    savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
     notifyListeners();
   }
 
