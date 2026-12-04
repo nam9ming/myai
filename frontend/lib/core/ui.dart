@@ -80,6 +80,13 @@ class _NoPageTransitions extends PageTransitionsBuilder {
 
 bool mobile(BuildContext c) => MediaQuery.sizeOf(c).width <= 760;
 bool reducedMotion(BuildContext c) => MediaQuery.disableAnimationsOf(c);
+
+/// 본문 좌우 여백. 화면 아래 고정 줄도 같은 값을 써서 본문과 가장자리를 맞춘다.
+double pageGutter(BuildContext c) =>
+    mobile(c) ? (MediaQuery.sizeOf(c).width <= 370 ? 17 : 22) : 32;
+
+/// 상세 상자의 가장자리에서 안쪽 글자까지 거리. 테두리가 있으면 1px을 빼서 넣는다.
+double boxInset(BuildContext c) => mobile(c) ? 18 : 22;
 TextStyle type(
   double size, {
   Color? color,
@@ -140,6 +147,7 @@ class Pressable extends StatefulWidget {
   final bool? selected;
   final String? label;
   final Color? hoverColor;
+  final bool autofocus;
   const Pressable({
     super.key,
     required this.child,
@@ -148,6 +156,7 @@ class Pressable extends StatefulWidget {
     this.label,
     this.borderRadius = const BorderRadius.all(Radius.circular(9)),
     this.hoverColor,
+    this.autofocus = false,
   });
   @override
   State<Pressable> createState() => _PressableState();
@@ -186,6 +195,7 @@ class _PressableState extends State<Pressable> {
       label: widget.label,
       child: FocusableActionDetector(
         focusNode: focusNode,
+        autofocus: widget.autofocus,
         enabled: widget.onTap != null,
         mouseCursor: widget.onTap == null
             ? SystemMouseCursors.basic
@@ -237,7 +247,9 @@ class _PressableState extends State<Pressable> {
 class UiButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
-  final bool primary, green, quiet, selected, leftAligned;
+  final bool primary, green, quiet, leftAligned, iconFirst;
+  // 켜고 끄는 단추만 true/false를 준다. 없으면(null) 일반 단추로 읽혀 '선택 안 됨'이 붙지 않는다.
+  final bool? selected;
   final String? icon, hint;
   final BorderRadius radius;
   const UiButton(
@@ -247,14 +259,16 @@ class UiButton extends StatelessWidget {
     this.primary = false,
     this.green = false,
     this.quiet = false,
-    this.selected = false,
+    this.selected,
     this.leftAligned = false,
     this.hint,
     this.radius = const BorderRadius.all(Radius.circular(9)),
     this.icon,
+    this.iconFirst = false,
   });
   @override
   Widget build(BuildContext context) {
+    final on = selected == true;
     final color = primary
         ? (onTap == null
               ? Palette.sub
@@ -263,7 +277,7 @@ class UiButton extends StatelessWidget {
               : Palette.ink)
         : quiet
         ? Palette.sub
-        : selected
+        : on
         ? (green ? const Color(0xff435b32) : Palette.accent)
         : Palette.ink;
     return Pressable(
@@ -273,17 +287,23 @@ class UiButton extends StatelessWidget {
       borderRadius: radius,
       child: Container(
         constraints: const BoxConstraints(minHeight: 46),
-        padding: EdgeInsets.symmetric(horizontal: quiet ? 6 : 16, vertical: 11),
+        // 왼쪽 정렬한 글자 단추는 앞 여백 없이 본문 글자 선에 맞춘다.
+        padding: EdgeInsets.fromLTRB(
+          quiet ? (leftAligned ? 0 : 6) : 16,
+          11,
+          quiet ? 6 : 16,
+          11,
+        ),
         decoration: BoxDecoration(
           color: onTap == null
               ? const Color(0xffe3e3dc)
               : primary
               ? (green ? const Color(0xff3c5f42) : Palette.marigold)
-              : selected
+              : on
               ? (green ? const Color(0xfff0f3e5) : Palette.soft)
               : null,
           borderRadius: radius,
-          border: quiet || primary || selected
+          border: quiet || primary || on
               ? null
               : Border.all(color: Palette.line),
         ),
@@ -293,6 +313,10 @@ class UiButton extends StatelessWidget {
               ? MainAxisAlignment.start
               : MainAxisAlignment.center,
           children: [
+            if (icon != null && iconFirst) ...[
+              UiIcon(icon!, size: 16, color: color),
+              const SizedBox(width: 6),
+            ],
             Flexible(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -305,9 +329,7 @@ class UiButton extends StatelessWidget {
                     style: type(
                       quiet ? 12 : 13,
                       color: color,
-                      weight: primary || selected
-                          ? FontWeight.w600
-                          : FontWeight.w400,
+                      weight: primary || on ? FontWeight.w600 : FontWeight.w400,
                     ),
                     textAlign: leftAligned ? TextAlign.start : TextAlign.center,
                   ),
@@ -316,7 +338,7 @@ class UiButton extends StatelessWidget {
                 ],
               ),
             ),
-            if (icon != null) ...[
+            if (icon != null && !iconFirst) ...[
               const SizedBox(width: 6),
               UiIcon(icon!, size: 16, color: color),
             ],
@@ -463,12 +485,7 @@ class PageWidth extends StatelessWidget {
       ),
       child: Padding(
         padding:
-            padding ??
-            EdgeInsets.symmetric(
-              horizontal: mobile(context)
-                  ? (MediaQuery.sizeOf(context).width <= 370 ? 17 : 22)
-                  : 32,
-            ),
+            padding ?? EdgeInsets.symmetric(horizontal: pageGutter(context)),
         child: child,
       ),
     ),
@@ -490,7 +507,7 @@ class DetailSection extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: double.infinity,
     margin: const EdgeInsets.only(top: 16),
-    padding: EdgeInsets.all(mobile(context) ? 16 : 22),
+    padding: EdgeInsets.all(boxInset(context) - 1),
     decoration: BoxDecoration(
       color: Palette.paper,
       border: Border.all(color: highlight ? Palette.marigold : Palette.line),
@@ -649,7 +666,9 @@ class NoticeBadge extends StatelessWidget {
 
 class SaveButton extends StatefulWidget {
   final Notice notice;
-  const SaveButton(this.notice, {super.key});
+  // 글자를 붙인 단추. 머리글의 '관심정보'(아이콘만, 목록 열기)와 구분한다.
+  final bool labeled;
+  const SaveButton(this.notice, {super.key, this.labeled = false});
   @override
   State<SaveButton> createState() => _SaveButtonState();
 }
@@ -673,7 +692,16 @@ class _SaveButtonState extends State<SaveButton>
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context),
-        active = env.state.saved.containsKey(widget.notice.id);
+        active = env.state.saved.containsKey(widget.notice.id),
+        tint = active ? Palette.accent : Palette.ink;
+    Widget pop(Widget child) => AnimatedBuilder(
+      animation: controller,
+      builder: (_, child) => Transform.scale(
+        scale: controller.isAnimating ? scale.value : 1,
+        child: child,
+      ),
+      child: child,
+    );
     return Tooltip(
       message: active ? '관심정보에서 해제' : '관심정보에 저장',
       child: Pressable(
@@ -686,37 +714,56 @@ class _SaveButtonState extends State<SaveButton>
         },
         hoverColor: Palette.soft,
         borderRadius: BorderRadius.circular(30),
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: AnimatedBuilder(
-              animation: controller,
-              builder: (_, child) => Transform.scale(
-                scale: controller.isAnimating ? scale.value : 1,
-                child: child,
-              ),
-              child: Container(
-                width: 32,
-                height: 32,
+        child: widget.labeled
+            ? Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
-                  color: active
-                      ? Palette.soft
-                      : Colors.white.withValues(alpha: .94),
-                  shape: BoxShape.circle,
+                  color: active ? Palette.soft : null,
                   border: Border.all(color: Palette.line),
+                  borderRadius: BorderRadius.circular(30),
                 ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    pop(UiIcon('bookmark', size: 16, color: tint)),
+                    const SizedBox(width: 6),
+                    // 화면 읽기 이름은 위 label 하나로 둔다.
+                    ExcludeSemantics(
+                      child: Text(
+                        active ? '저장됨' : '저장',
+                        style: type(
+                          13,
+                          color: tint,
+                          weight: active ? FontWeight.w600 : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : SizedBox(
+                width: 44,
+                height: 44,
                 child: Center(
-                  child: UiIcon(
-                    'bookmark',
-                    size: 16,
-                    color: active ? Palette.accent : Palette.ink,
+                  child: pop(
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: active
+                            ? Palette.soft
+                            : Colors.white.withValues(alpha: .94),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Palette.line),
+                      ),
+                      child: Center(
+                        child: UiIcon('bookmark', size: 16, color: tint),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -809,6 +856,8 @@ class _NoticeCardState extends State<NoticeCard> {
       onExit: (_) => setState(() => hover = false),
       child: Pressable(
         onTap: open,
+        // 이 카드로 연 상세에서 돌아오면 카드로 초점을 돌려준다.
+        autofocus: env.returnFocus == n.id,
         label: '${n.title}, 상세 보기',
         hoverColor: Palette.mist,
         child: hasPoster

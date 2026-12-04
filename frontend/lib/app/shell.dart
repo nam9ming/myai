@@ -93,6 +93,8 @@ class _AppShellState extends State<AppShell> {
         back: widget.router.back,
         toast: widget.router.toast,
         region: _region,
+        canGoBack: widget.router.canGoBack,
+        returnFocus: widget.router.openedFrom[route.uri.toString()],
         child: Builder(
           builder: (context) => Scaffold(
             body: Stack(
@@ -491,6 +493,7 @@ class _AppShellState extends State<AppShell> {
           UiButton(
             '안성시 홈페이지 · 개별 소식의 원문이 아닙니다',
             quiet: true,
+            leftAligned: true,
             icon: 'external',
             onTap: () =>
                 widget.state.browser.open('https://www.anseong.go.kr/'),
