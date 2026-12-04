@@ -39,16 +39,21 @@ class _NoticeListPageState extends State<NoticeListPage> {
     final f = app.districts.contains(widget.query.district)
         ? widget.query
         : widget.query.copyWith(district: citywide);
-    // 지난 소식은 고른 정렬을 따로 적용해 뒤에 붙인다(지금 볼 수 있는 소식이 먼저).
-    final ended = f.past
+    // 지난 소식만(only)은 최근에 끝난 순, 함께 보기(1)는 고른 정렬로 지금 소식 뒤에 붙인다.
+    final only = f.past == 'only';
+    final ended = only
+        ? app.pastOnly(f)
+        : f.past == '1'
         ? filterNotices(app.past, f, app.settings, app.day)
         : const <Notice>[];
     final items = [
-      ...filterNotices(app.current, f, app.settings, app.day),
+      if (!only) ...filterNotices(app.current, f, app.settings, app.day),
       ...ended,
     ];
+    // 지난 소식만 보기는 검색어가 없어도 추천 대신 목록을 보인다.
     final beforeSearch =
         widget.search &&
+        !only &&
         f.q.isEmpty &&
         !f.free &&
         !f.open &&
@@ -152,42 +157,45 @@ class _NoticeListPageState extends State<NoticeListPage> {
                 selected: f.free,
                 onTap: () => _apply(f.copyWith(free: !f.free)),
               ),
-              SizedBox(
-                width: 145,
-                child: DropdownButtonFormField<String>(
-                  initialValue: f.sort,
-                  key: ValueKey(f.sort),
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '정렬',
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 10,
-                    ),
-                  ),
-                  items: [
-                    for (final e in const {
-                      'relevant': '관련순',
-                      'deadline': '마감순',
-                      'start': '시작일순',
-                    }.entries)
-                      DropdownMenuItem(
-                        value: e.key,
-                        child: Text(e.value, style: type(12)),
+              // 지난 소식만 보기는 최근에 끝난 순으로 고정이라 정렬을 고르지 않는다.
+              if (!only)
+                SizedBox(
+                  width: 145,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: f.sort,
+                    key: ValueKey(f.sort),
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: '정렬',
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
                       ),
-                  ],
-                  onChanged: (v) => _apply(f.copyWith(sort: v)),
+                    ),
+                    items: [
+                      for (final e in const {
+                        'relevant': '관련순',
+                        'deadline': '마감순',
+                        'start': '시작일순',
+                      }.entries)
+                        DropdownMenuItem(
+                          value: e.key,
+                          child: Text(e.value, style: type(12)),
+                        ),
+                    ],
+                    onChanged: (v) => _apply(f.copyWith(sort: v)),
+                  ),
                 ),
-              ),
               // 화면 읽기에서 켜짐·꺼짐 상태로 읽히게 한다.
-              if (app.mode == 'api')
+              if (app.mode == 'api' && !only)
                 Semantics(
-                  toggled: f.past,
+                  toggled: f.past == '1',
                   child: UiButton(
                     '지난 소식 포함',
-                    selected: f.past,
-                    icon: f.past ? 'check' : null,
-                    onTap: () => _apply(f.copyWith(past: !f.past)),
+                    selected: f.past == '1',
+                    icon: f.past == '1' ? 'check' : null,
+                    onTap: () =>
+                        _apply(f.copyWith(past: f.past == '1' ? '' : '1')),
                   ),
                 ),
             ],
@@ -226,18 +234,57 @@ class _NoticeListPageState extends State<NoticeListPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      app.isPrototype
-                          ? '총 ${items.length}개의 소식'
-                          : '현재 불러온 ${items.length}건 내 결과'
-                                '${ended.isEmpty ? '' : ' (지난 소식 ${ended.length}건 포함)'}',
+                  if (only) ...[
+                    // 목록 첫머리의 건수와 보기 전환. 건수 줄과 같은 자리라 바뀌면 화면 읽기가 알린다.
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              '지난 소식 ${ended.length}건',
+                              style: type(18, weight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                        Flexible(
+                          child: UiButton(
+                            '지금 소식도 보기',
+                            quiet: true,
+                            onTap: () => _apply(f.copyWith(past: '1')),
+                          ),
+                        ),
+                        IconAction(
+                          'close',
+                          '지난 소식만 보기 해제',
+                          onTap: () => _apply(f.copyWith(past: '')),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '진행 일정·신청 기간이 끝난 공지를 최근에 끝난 순서로 보여요.',
                       style: type(12, color: Palette.sub),
                     ),
-                  ),
+                  ] else
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        app.isPrototype
+                            ? '총 ${items.length}개의 소식'
+                            : '현재 불러온 ${items.length}건 내 결과'
+                                  '${ended.isEmpty ? '' : ' (지난 소식 ${ended.length}건 포함)'}',
+                        style: type(12, color: Palette.sub),
+                      ),
+                    ),
                   const SizedBox(height: 16),
-                  if (items.isEmpty)
+                  if (only && items.isEmpty)
+                    EmptyPanel(
+                      '지난 소식이 없어요.',
+                      '지금 조건에서 끝난 공지를 찾지 못했어요.',
+                      action: '지금 소식 보기',
+                      onTap: () => _apply(f.copyWith(past: '')),
+                    )
+                  else if (items.isEmpty)
                     EmptyPanel(
                       '조건에 맞는 소식이 없어요.',
                       '검색어나 필터를 바꿔 다시 살펴보세요.',

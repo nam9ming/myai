@@ -73,6 +73,14 @@ class AppState extends ChangeNotifier {
     ];
   }
 
+  /// 지난 소식만 보기(past=only)의 목록: 최근에 끝난 순, 같은 날이면 ID순.
+  /// 홈 '지난 소식 N건 보기'도 이 결과로 세어 목록 첫 화면의 건수와 맞춘다.
+  List<Notice> pastOnly(NoticeQuery f) =>
+      filterNotices(past, f, settings, day)..sort((a, b) {
+        final last = b.lastDate!.compareTo(a.lastDate!);
+        return last != 0 ? last : a.id.compareTo(b.id);
+      });
+
   /// '달라진 소식'도 지난 소식은 뺀다.
   List<Map<String, dynamic>> get currentChanges {
     final day = today;

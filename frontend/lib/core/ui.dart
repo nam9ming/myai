@@ -641,7 +641,6 @@ class NoticeBadge extends StatelessWidget {
       ),
       child: Text(
         past ? '지난 소식' : notice.status(day),
-        semanticsLabel: past ? '지난 소식, 진행 일정과 신청 기간이 끝났어요' : null,
         style: type(
           11,
           color: color,

@@ -29,6 +29,8 @@ const notices = [
   ('0108', '오늘 끝나는 행사', '2026-11-15', null, null),
 ];
 const pastTitles = {'끝난 공도읍 행사', '끝난 대덕면 행사', '신청 끝난 모집'};
+// 최근에 끝난 순(지난 소식만 보기).
+const pastOrder = ['신청 끝난 모집', '끝난 공도읍 행사', '끝난 대덕면 행사'];
 
 Map<String, dynamic> fact(String? value) => value == null
     ? {
@@ -44,17 +46,36 @@ Map<String, dynamic> fact(String? value) => value == null
         'reason': null,
       };
 
-/// 위 공지 8건과 그 장소를 돌려주는 시민 API. 나머지(상세·변경)는 기본 시험 자료다.
-FakeBrowser pastBrowser() {
+/// 위 공지 8건과 그 장소를 돌려주는 시민 API. [current]·[ended]만큼 안성시 전체 공지를 더한다.
+/// 나머지(상세·변경)는 기본 시험 자료다.
+FakeBrowser pastBrowser({int current = 0, int ended = 0}) {
+  final all = [
+    for (final (id, title, schedule, application, district) in notices)
+      (
+        '20000000-0000-4000-8000-00000000$id',
+        title,
+        schedule,
+        application,
+        district,
+      ),
+    for (var i = 0; i < current + ended; i++)
+      (
+        '20000000-0000-4000-8000-${(0x900000 + i).toRadixString(16).padLeft(12, '0')}',
+        i < current ? '추가 지금 소식 $i' : '추가 지난 소식 $i',
+        i < current ? '2026-12-20' : '2026-11-0${1 + i % 9}',
+        null,
+        null,
+      ),
+  ];
   final fallback = FakeBrowser();
   return FakeBrowser()
     ..responder = (url, method, body) async {
       if (url.endsWith('/citizen/notices')) {
         final json = fixture('citizen-list-response.json');
         (json['data'] as Map)['notices'] = [
-          for (final (id, title, schedule, application, _) in notices)
+          for (final (id, title, schedule, application, _) in all)
             listNotice()
-              ..['event_id'] = '20000000-0000-4000-8000-00000000$id'
+              ..['event_id'] = id
               ..['title'] = title
               ..['occurrences'] = fact(schedule)
               ..['application_period'] = fact(application),
@@ -64,9 +85,9 @@ FakeBrowser pastBrowser() {
       if (url.contains('/citizen/notices/places')) {
         final json = fixture('citizen-places-response.json');
         (json['data'] as Map)['notices'] = [
-          for (final (id, _, _, _, district) in notices)
+          for (final (id, _, _, _, district) in all)
             {
-              'event_id': '20000000-0000-4000-8000-00000000$id',
+              'event_id': id,
               'scope': district == null ? 'citywide' : 'places',
               'districts': [?district],
               'places': [],
@@ -89,44 +110,75 @@ Set<String> pastBadges(WidgetTester tester) => tester
     .map((b) => b.notice.title)
     .toSet();
 
-Finder toggle() =>
-    find.byWidgetPredicate((w) => w is UiButton && w.label == '지난 소식 포함');
+Finder button(String label) => find.byWidgetPredicate(
+  (w) =>
+      (w is UiButton && w.label == label) ||
+      (w is IconAction && w.label == label),
+);
+Finder toggle() => button('지난 소식 포함');
 
 NoticeQuery listQuery(WidgetTester tester) =>
     tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query;
 
-Future<void> tapToggle(WidgetTester tester) async {
-  await tester.ensureVisible(toggle());
-  await tester.tap(toggle());
+double scrollOffset(WidgetTester tester) => tester
+    .state<ScrollableState>(
+      find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      ),
+    )
+    .position
+    .pixels;
+
+Future<void> tapButton(WidgetTester tester, String label) async {
+  await tester.ensureVisible(button(label));
+  await tester.tap(button(label));
+  await tester.pumpAndSettle();
+}
+
+/// 브라우저가 주소를 바꾼 것처럼 알린다(뒤로가기·주소 이동, 앱 상태는 그대로).
+Future<bool> pushRoute(WidgetTester tester, String uri) {
+  final router = tester
+      .widgetList<Router<dynamic>>(
+        find.byWidgetPredicate((w) => w is Router<dynamic>),
+      )
+      .first;
+  final provider =
+      router.routeInformationProvider! as PlatformRouteInformationProvider;
+  return provider.didPushRouteInformation(
+    RouteInformation(uri: Uri.parse(uri)),
+  );
+}
+
+Future<void> browserTo(WidgetTester tester, String uri) async {
+  await pushRoute(tester, uri);
   await tester.pumpAndSettle();
 }
 
 void main() {
-  test('지난 소식은 판정된 공지만 고르고 취소된 공지와 시제품 자료는 넣지 않는다', () {
+  test('지난 소식은 판정된 공지만 최근에 끝난 순으로 고르고 취소·날짜 미상은 넣지 않는다', () {
+    Notice ended(String id, int day, {bool cancelled = false}) => Notice(
+      id: id,
+      category: 'event',
+      title: id,
+      lastDate: DateTime.utc(2026, 11, day),
+      cancelled: cancelled,
+    );
     final state = AppState(prototype(), FakeBrowser(), mode: 'api')
       ..items = [
-        Notice(
-          id: 'past',
-          category: 'event',
-          title: '끝남',
-          lastDate: DateTime.utc(2026, 11, 14),
-        ),
-        Notice(
-          id: 'cancelled',
-          category: 'event',
-          title: '취소',
-          lastDate: DateTime.utc(2026, 11, 1),
-          cancelled: true,
-        ),
+        ended('b', 10),
+        ended('cancelled', 1, cancelled: true),
         const Notice(id: 'unknown', category: 'event', title: '날짜 미상'),
-        Notice(
-          id: 'today',
-          category: 'event',
-          title: '오늘',
-          lastDate: DateTime.utc(2026, 11, 15),
-        ),
+        ended('a', 10),
+        ended('c', 12),
+        ended('today', 15),
       ];
-    expect(state.past.map((n) => n.id), ['past']);
+    expect(state.past.map((n) => n.id), ['b', 'a', 'c']);
+    // 같은 날 끝났으면 ID순.
+    expect(state.pastOnly(const NoticeQuery(past: 'only')).map((n) => n.id), [
+      'c',
+      'a',
+      'b',
+    ]);
     expect(state.current.map((n) => n.id), ['unknown', 'today']);
     final prototypeState = AppState(prototype(), FakeBrowser())
       ..items = state.items;
@@ -134,7 +186,7 @@ void main() {
     expect(prototypeState.ended(state.items.first), isFalse);
   });
 
-  test('목록 주소의 past=1을 읽고 다른 값은 버린다', () {
+  test('목록 주소는 past=1·only만 읽고 다른 값은 기본 보기로 둔다', () {
     expect(
       AppRoute.parse(Uri.parse('/list?past=1&district=공도읍')).uri.toString(),
       Uri(
@@ -142,12 +194,16 @@ void main() {
         queryParameters: {'district': '공도읍', 'past': '1'},
       ).toString(),
     );
-    expect(AppRoute.parse(Uri.parse('/search?q=a&past=1')).params['past'], '1');
-    expect(AppRoute.parse(Uri.parse('/list?past=0')).params, isEmpty);
-    // 조건 초기화는 보기 방식인 지난 소식 포함을 그대로 둔다.
+    expect(AppRoute.parse(Uri.parse('/search?q=a&past=only')).params, {
+      'q': 'a',
+      'past': 'only',
+    });
+    for (final value in ['0', 'ONLY', 'yes', ''])
+      expect(AppRoute.parse(Uri.parse('/list?past=$value')).params, isEmpty);
+    // 조건 초기화는 보기 방식을 그대로 둔다.
     expect(
-      const NoticeQuery(past: true, free: true).resetConditions().past,
-      isTrue,
+      const NoticeQuery(past: 'only', free: true).resetConditions().past,
+      'only',
     );
   });
 
@@ -180,8 +236,8 @@ void main() {
       isSemantics(hasToggledState: true, isToggled: false),
     );
 
-    await tapToggle(tester);
-    expect(listQuery(tester).past, isTrue);
+    await tapButton(tester, '지난 소식 포함');
+    expect(listQuery(tester).past, '1');
     final titles = cardTitles(tester);
     expect(titles, hasLength(8));
     expect(titles.skip(5).toSet(), pastTitles);
@@ -192,11 +248,140 @@ void main() {
       isSemantics(hasToggledState: true, isToggled: true),
     );
 
-    await tapToggle(tester);
-    expect(listQuery(tester).past, isFalse);
+    await tapButton(tester, '지난 소식 포함');
+    expect(listQuery(tester).past, '');
     expect(cardTitles(tester), hasLength(5));
     expect(pastBadges(tester), isEmpty);
     expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
+  testWidgets('지금 소식이 335건이어도 홈 진입은 첫 화면부터 지난 소식만 보인다', (tester) async {
+    await mount(
+      tester,
+      '/home',
+      390,
+      browser: pastBrowser(current: 330),
+      mode: 'api',
+    );
+    await tapText(tester, '지난 소식 3건 보기');
+    expect(listQuery(tester).past, 'only');
+    expect(find.text('지난 소식 3건'), findsOneWidget);
+    expect(cardTitles(tester), pastOrder);
+    expect(pastBadges(tester), pastTitles);
+    // 지난 소식만 보기는 정렬이 고정이고 '지난 소식 포함' 토글 대신 전환 단추를 둔다.
+    expect(find.text('정렬'), findsNothing);
+    expect(toggle(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('홈 진입 건수와 목록 첫 화면 건수는 동네마다 같다', (tester) async {
+    final state = await mount(
+      tester,
+      '/home',
+      1200,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    // 공개본에서 빠진(철회) 공지는 목록에 없어 세지 않는다.
+    for (final (district, count) in [
+      (citywide, 3),
+      ('공도읍', 2),
+      ('대덕면', 2),
+      ('양성면', 1),
+    ]) {
+      state.savePreferences(state.settings.copyWith(district: district));
+      await browserTo(tester, '/home');
+      await tapText(tester, '지난 소식 $count건 보기');
+      expect(listQuery(tester).district, district);
+      expect(find.text('지난 소식 $count건'), findsOneWidget);
+      expect(cardTitles(tester), hasLength(count));
+      expect(pastBadges(tester), hasLength(count));
+    }
+  });
+
+  testWidgets('지난 소식이 없으면 안내와 전환 단추를 보인다', (tester) async {
+    await mount(
+      tester,
+      '/list?past=only&q=진행',
+      390,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    expect(find.text('지난 소식 0건'), findsOneWidget);
+    expect(find.text('지난 소식이 없어요.'), findsOneWidget);
+    expect(button('지난 소식만 보기 해제'), findsOneWidget);
+    await tapText(tester, '지금 소식 보기');
+    expect(listQuery(tester).past, '');
+    expect(listQuery(tester).q, '진행');
+    expect(cardTitles(tester), ['진행 예정 강좌']);
+  });
+
+  testWidgets('검색은 지난 소식만 보기와 함께 쓰고 전환해도 검색어를 지킨다', (tester) async {
+    await mount(
+      tester,
+      '/search?past=only',
+      390,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    // 검색어가 없어도 추천 대신 지난 소식 목록을 보인다.
+    expect(find.text('이런 소식은 어떠세요?'), findsNothing);
+    expect(cardTitles(tester), pastOrder);
+    await tester.enterText(find.byType(TextField), '모집');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(listQuery(tester).past, 'only');
+    expect(cardTitles(tester), ['신청 끝난 모집']);
+    await tapButton(tester, '지금 소식도 보기');
+    expect(listQuery(tester).past, '1');
+    expect(listQuery(tester).q, '모집');
+    expect(cardTitles(tester), ['신청 중인 모집', '신청 끝난 모집']);
+  });
+
+  testWidgets('지난 소식만 보기 해제는 키보드로도 되고 화면 읽기 이름과 건수를 읽는다', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await mount(
+      tester,
+      '/list?past=only&district=공도읍',
+      1200,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('지난 소식만 보기 해제')),
+      isSemantics(isButton: true),
+    );
+    expect(
+      tester.getSemantics(find.text('지난 소식 2건')),
+      isSemantics(isLiveRegion: true),
+    );
+    // 배지는 글자 그대로 '지난 소식'으로 읽는다.
+    final badge = tester.widget<Text>(
+      find
+          .descendant(
+            of: find.byWidgetPredicate((w) => w is NoticeBadge && w.past),
+            matching: find.byType(Text),
+          )
+          .first,
+    );
+    expect((badge.data, badge.semanticsLabel), ('지난 소식', null));
+    tester
+        .widget<Focus>(
+          find
+              .descendant(
+                of: button('지난 소식만 보기 해제'),
+                matching: find.byType(Focus),
+              )
+              .first,
+        )
+        .focusNode!
+        .requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(listQuery(tester).past, '');
+    expect(listQuery(tester).district, '공도읍');
     semantics.dispose();
   });
 
@@ -213,85 +398,98 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(listQuery(tester).past, isTrue);
+    expect(listQuery(tester).past, '1');
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
-    expect(listQuery(tester).past, isFalse);
+    expect(listQuery(tester).past, '');
   });
 
-  testWidgets('past=1 주소는 새로고침과 상세에서 돌아오기 후에도 켜진 채다', (tester) async {
-    final browser = pastBrowser();
-    await mount(tester, '/list?past=1', 1200, browser: browser, mode: 'api');
-    expect(listQuery(tester).past, isTrue);
-    expect(pastBadges(tester), pastTitles);
-    final card = find.widgetWithText(NoticeCard, '끝난 대덕면 행사');
-    await tester.ensureVisible(card);
-    await tester.tap(card);
-    await tester.pumpAndSettle();
-    expect(find.byType(NoticeListPage), findsNothing);
-    final router = tester
-        .widgetList<Router<dynamic>>(
-          find.byWidgetPredicate((w) => w is Router<dynamic>),
-        )
-        .first;
-    final provider =
-        router.routeInformationProvider! as PlatformRouteInformationProvider;
-    browser.onBack = () => unawaited(
-      provider
-          .didPushRouteInformation(
-            RouteInformation(uri: Uri.parse('/list?past=1')),
-          )
-          .then((_) {}),
+  for (final mode in ['1', 'only'])
+    testWidgets('past=$mode 주소는 새로고침과 상세에서 돌아오기 후에도 그대로다', (tester) async {
+      final browser = pastBrowser();
+      final uri = '/list?past=$mode';
+      await mount(tester, uri, 1200, browser: browser, mode: 'api');
+      expect(listQuery(tester).past, mode);
+      expect(pastBadges(tester), pastTitles);
+      final card = find.widgetWithText(NoticeCard, '끝난 대덕면 행사');
+      await tester.ensureVisible(card);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(find.byType(NoticeListPage), findsNothing);
+      browser.onBack = () => unawaited(pushRoute(tester, uri));
+      await tapText(tester, '목록으로');
+      expect(listQuery(tester).past, mode);
+      expect(pastBadges(tester), pastTitles);
+    });
+
+  testWidgets('보기를 바꾸면 처음엔 맨 위에서, 돌아오면 그 보기의 위치에서 시작하고 분야를 지킨다', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      '/list?past=only&cat=education',
+      390,
+      browser: pastBrowser(current: 30, ended: 30),
+      mode: 'api',
     );
-    await tapText(tester, '목록으로');
-    expect(listQuery(tester).past, isTrue);
-    expect(pastBadges(tester), pastTitles);
+    await tester.drag(
+      find.byType(NoticeCard).first,
+      const Offset(0, -900),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    final before = scrollOffset(tester);
+    expect(before, greaterThan(300));
+    // 단추를 누르러 위로 스크롤하지 않도록 바로 실행한다.
+    tester.widget<UiButton>(button('지금 소식도 보기')).onTap!();
+    await tester.pumpAndSettle();
+    expect(listQuery(tester).past, '1');
+    expect(listQuery(tester).category, 'education');
+    expect(scrollOffset(tester), 0);
+    await browserTo(tester, '/list?past=only&cat=education');
+    expect(listQuery(tester).past, 'only');
+    expect(scrollOffset(tester), closeTo(before, 1));
   });
 
-  testWidgets('한국 시각 자정이 지나면 그날 끝난 공지가 지난 소식으로 옮겨진다', (tester) async {
+  testWidgets('한국 시각 자정이 지나면 그날 끝난 공지가 지난 소식 맨 앞으로 온다', (tester) async {
     final clock = appClock;
     addTearDown(() => appClock = clock);
     appClock = () => DateTime.utc(2026, 11, 15, 14, 59);
     final state = await mount(
       tester,
-      '/list?past=1',
+      '/list?past=only',
       1200,
       browser: pastBrowser(),
       mode: 'api',
     );
-    expect(pastBadges(tester), isNot(contains('오늘 끝나는 행사')));
+    expect(cardTitles(tester), pastOrder);
     appClock = () => DateTime.utc(2026, 11, 15, 15);
-    await tapToggle(tester);
-    await tapToggle(tester);
-    expect(pastBadges(tester), contains('오늘 끝나는 행사'));
-    expect(cardTitles(tester).skip(4).toSet(), {...pastTitles, '오늘 끝나는 행사'});
+    // 아무 상태 변화로 다시 그리게 한다.
+    state.savePreferences(state.settings);
+    await tester.pumpAndSettle();
+    expect(find.text('지난 소식 4건'), findsOneWidget);
+    expect(cardTitles(tester), ['오늘 끝나는 행사', ...pastOrder]);
     expect(state.current.map((n) => n.title), isNot(contains('오늘 끝나는 행사')));
   });
 
-  testWidgets('홈 진입은 같은 지역의 지난 소식 수를 보이고 그 목록으로 간다', (tester) async {
+  testWidgets('저장한 지난 소식은 저장 화면에서도 지난 소식 배지를 단다', (tester) async {
+    final browser = pastBrowser();
     final state = await mount(
       tester,
-      '/home',
-      390,
-      browser: pastBrowser(),
+      '/list?past=only',
+      1200,
+      browser: browser,
       mode: 'api',
     );
-    // 공개본에서 빠진(철회) 공지는 목록에 없어 세지 않는다.
-    expect(find.text('지난 소식 3건 보기'), findsOneWidget);
-    state.savePreferences(state.settings.copyWith(district: '공도읍'));
-    await tester.pumpAndSettle();
-    expect(find.text('지난 소식 2건 보기'), findsOneWidget);
-    await tapText(tester, '지난 소식 2건 보기');
-    expect(listQuery(tester).past, isTrue);
-    expect(listQuery(tester).district, '공도읍');
-    expect(pastBadges(tester), {'끝난 공도읍 행사', '신청 끝난 모집'});
-    expect(tester.takeException(), isNull);
+    state.toggleSaved(state.past.first);
+    await browserTo(tester, '/saved');
+    expect(pastBadges(tester), {state.past.first.title});
   });
 
-  testWidgets('지난 소식 포함을 켜도 지도와 달라진 소식은 지난 소식을 빼고 보인다', (tester) async {
+  testWidgets('지난 소식을 보여도 지도와 달라진 소식은 지난 소식을 뺀다', (tester) async {
     final state = await mount(
       tester,
-      '/list?past=1',
+      '/list?past=only',
       1200,
       browser: pastBrowser(),
       mode: 'api',
