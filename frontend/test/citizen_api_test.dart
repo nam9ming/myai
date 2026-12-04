@@ -277,6 +277,47 @@ void main() {
     expect(find.text('없음 (명시됨)'), findsWidgets);
   });
 
+  testWidgets('날짜가 모두 지난 시민 공지는 홈·목록·지도에서 숨기고 상세 주소로는 연다', (tester) async {
+    // 시험 공지의 마지막 날짜는 2026-12-02(진행 일정)다.
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    appClock = () => DateTime.utc(2026, 12, 3, 3);
+    final state = await mount(
+      tester,
+      '/list',
+      1200,
+      browser: FakeBrowser(),
+      mode: 'api',
+    );
+    final notice = state.items.single;
+    expect(notice.lastDate, DateTime.utc(2026, 12, 2));
+    expect(state.current, isEmpty);
+    expect(find.byType(NoticeCard), findsNothing);
+    expect(await state.citizenNotices(), isEmpty);
+    expect(
+      state.currentChanges.where((c) => c['event_id'] == notice.id),
+      isEmpty,
+    );
+    // 마지막 날(한국 시각) 당일까지는 보인다.
+    appClock = () => DateTime.utc(2026, 12, 2, 14, 59);
+    expect(state.current, [notice]);
+  });
+
+  testWidgets('지난 소식도 상세 주소로는 그대로 연다', (tester) async {
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    appClock = () => DateTime.utc(2026, 12, 3, 3);
+    final list = fixture('citizen-list-response.json');
+    await mount(
+      tester,
+      '/detail?id=${listNotice()['event_id']}&snapshot_id=${list['snapshot_id']}',
+      1200,
+      browser: FakeBrowser(),
+      mode: 'api',
+    );
+    expect(find.text('공지에서 확인한 내용'), findsOneWidget);
+  });
+
   testWidgets('홈은 시민 공개 목록으로 안내하고 마감 바로가기를 두지 않는다', (tester) async {
     await mount(tester, '/home', 1200, browser: FakeBrowser(), mode: 'api');
     await tester.pumpAndSettle();

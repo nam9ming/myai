@@ -63,7 +63,7 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
     final local = filterNotices(
-      app.items,
+      app.current,
       app.isPrototype || app.mode == 'api'
           ? NoticeQuery(district: app.settings.district)
           : const NoticeQuery(),
@@ -256,8 +256,8 @@ class HomePage extends StatelessWidget {
               ),
             ),
           ] else ...[
-            if (app.mode == 'api' && app.changes.isNotEmpty) ...[
-              _CitizenChanges(app.changes),
+            if (app.mode == 'api' && app.currentChanges.isNotEmpty) ...[
+              _CitizenChanges(app.currentChanges),
               const SizedBox(height: 32),
             ],
             if (app.mode == 'api' && learn.isNotEmpty) ...[

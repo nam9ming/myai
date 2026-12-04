@@ -6,6 +6,10 @@ import '../core/browser.dart';
 import '../data/models.dart';
 import '../data/repositories.dart';
 
+/// 지난 소식을 가르는 '오늘'의 시계. 시험 설정(test/flutter_test_config.dart)이 고정 날짜로 바꾼다.
+@visibleForTesting
+DateTime Function() appClock = DateTime.now;
+
 class AppState extends ChangeNotifier {
   final BrowserServices browser;
   final PrototypeData prototype;
@@ -42,6 +46,32 @@ class AppState extends ChangeNotifier {
     _restore();
   }
   DateTime get day => repository.day;
+  DateTime get today => kstDay(appClock().toUtc().toIso8601String());
+
+  /// 홈·목록·검색·지도에 보이는 공지. 시민 공지는 원문 날짜가 모두 오늘 전인 것(지난 소식)을 뺀다.
+  /// 날짜를 읽지 못한 공지는 그대로 두고, 저장한 소식·상세 주소는 [items]로 그대로 연다.
+  List<Notice> get current {
+    if (mode != 'api') return items;
+    final day = today;
+    return [
+      for (final n in items)
+        if (n.lastDate == null || !n.lastDate!.isBefore(day)) n,
+    ];
+  }
+
+  /// '달라진 소식'도 지난 소식은 뺀다.
+  List<Map<String, dynamic>> get currentChanges {
+    final day = today;
+    final ended = {
+      for (final n in items)
+        if (n.lastDate != null && n.lastDate!.isBefore(day)) n.id,
+    };
+    return [
+      for (final c in changes)
+        if (!ended.contains(c['event_id'])) c,
+    ];
+  }
+
   bool get isPrototype => mode == 'prototype';
   // api 모드의 동네 선택지는 장소 API가 주는 안성시 15개 읍면동이다.
   // 시제품 설정의 '기타 읍·면' 묶음은 공지 districts와 맞지 않아 그 동네 소식이 보이지 않는다.
@@ -203,7 +233,7 @@ class AppState extends ChangeNotifier {
       await _awaitInFlight();
     }
     if (error != null) throw error!;
-    return items;
+    return current;
   }
 
   /// 진행 중인 장소 복구·목록 로드를 가장 최근 것까지 기다린다. 하나라도 기다렸으면 true.

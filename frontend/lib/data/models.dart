@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'dates.dart';
 import 'illustrations.dart';
 
 const categories = <String, String>{
@@ -100,6 +101,8 @@ class Notice {
   final String? applyStart, deadline, start, end, hours, place, poster;
   // 시민 공지의 분야·세부 분류 그림(장식). 시제품 poster와 달리 공지 원본 이미지가 아니다.
   final Illustration? illustration;
+  // 시민 공지의 신청 기간·진행 일정 원문에서 읽은 가장 늦은 날짜(citizenLastDate). 지난 소식을 숨기는 데만 쓰고 화면에는 원문을 보인다.
+  final DateTime? lastDate;
   // 시민 API의 신청 기간·진행 일정·비용은 원문 표현이다. 날짜·금액으로 해석하지 않고 글자 그대로 보여 준다.
   final String? applicationText, scheduleText, costText;
   final List<String> tags, age, conditions;
@@ -129,6 +132,7 @@ class Notice {
     this.place,
     this.poster,
     this.illustration,
+    this.lastDate,
     this.applicationText,
     this.scheduleText,
     this.costText,
@@ -244,6 +248,23 @@ class Notice {
           },
         )
         .toList();
+    // 원문에 나온 날짜 가운데 가장 늦은 날. 연도 없는 월·일은 원문 게시일로 연도를 정한다.
+    DateTime? published;
+    for (final r in refs) {
+      final day = DateTime.tryParse('${r['published_date'] ?? ''}');
+      if (day == null) continue;
+      final utc = DateTime.utc(day.year, day.month, day.day);
+      if (published == null || utc.isAfter(published)) published = utc;
+    }
+    final lastDate = citizenLastDate([
+      for (final key in ['occurrences', 'application_period'])
+        if (j[key] is Map && (j[key] as Map)['knowledge'] == 'known')
+          ...switch ((j[key] as Map)['value']) {
+            final List list => list.map((e) => '$e'),
+            null => const <String>[],
+            final value => ['$value'],
+          },
+    ], published: published);
     final raw = jsonDecode(jsonEncode(j)) as Map<String, dynamic>
       ..['citizen'] = true
       ..['source_refs'] = refs;
@@ -257,6 +278,7 @@ class Notice {
               .firstOrNull ??
           'unknown',
       title: j['title'] is String ? j['title'] as String : '제목 확인 필요',
+      lastDate: lastDate,
       illustration: citizenIllustration(
         categoryValues,
         j['title'] is String ? j['title'] as String : '',

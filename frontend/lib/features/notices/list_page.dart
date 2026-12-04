@@ -39,7 +39,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
     final f = app.districts.contains(widget.query.district)
         ? widget.query
         : widget.query.copyWith(district: citywide);
-    final items = filterNotices(app.items, f, app.settings, app.day);
+    final items = filterNotices(app.current, f, app.settings, app.day);
     final beforeSearch =
         widget.search &&
         f.q.isEmpty &&
