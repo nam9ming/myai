@@ -267,9 +267,12 @@ class _HomePageState extends State<HomePage> {
                               color: Palette.green,
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              '달라진 소식',
-                              style: type(16, weight: FontWeight.w600),
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                '달라진 소식',
+                                style: type(16, weight: FontWeight.w600),
+                              ),
                             ),
                           ],
                         ),
@@ -338,9 +341,15 @@ class _HomePageState extends State<HomePage> {
         : d.nearest;
     // 고른 날의 공지(집계 때 나눠 둔 목록).
     final rows = at < 0 ? const <Notice>[] : d.days[at];
-    // 위 구역에 나온 공지는 아래 미리보기에서 빼고 다음 공지로 채운다(건수·전체 목록에는 그대로 있다).
-    // 일정표 대신 보이는 공개 공지 띠는 예전처럼 아래 구역과 겹쳐도 둔다(공지가 적은 동네에서 아래가 비지 않게).
-    final shown = {for (final n in rows.take(3)) n.id};
+    // 위 구역(일정표의 공지 줄, 마감이 없을 때는 공개 공지 띠)에 나온 공지는 아래 미리보기에서 빼고
+    // 다음 공지로 채운다(건수·전체 목록에는 그대로 있다). 띠의 공지가 그 동네의 전부면(3건 이하)
+    // 채울 공지가 없으므로 아래가 비지 않게 그대로 둔다.
+    final above = at >= 0
+        ? rows
+        : d.local.length > 3
+        ? d.local
+        : const <Notice>[];
+    final shown = {for (final n in above.take(3)) n.id};
     List<Notice> pick(bool Function(Notice) test, int count) {
       final found = d.local
           .where((n) => !shown.contains(n.id) && test(n))
@@ -1322,7 +1331,11 @@ class _CitizenChanges extends StatelessWidget {
             children: [
               const UiIcon('bell', size: 17, color: Palette.green),
               const SizedBox(width: 8),
-              Text('달라진 소식', style: type(16, weight: FontWeight.w600)),
+              // 화면 읽기의 제목 이동에 잡히게 제목으로 표시한다.
+              Semantics(
+                header: true,
+                child: Text('달라진 소식', style: type(16, weight: FontWeight.w600)),
+              ),
             ],
           ),
           const SizedBox(height: 4),

@@ -436,9 +436,39 @@ void main() {
     expect(calendar, findsNothing);
     expect(strip, findsOneWidget);
     expect(find.text('오늘부터 7일 안에 신청 마감이 확인된 공지는 없어요.'), findsOneWidget);
-    // 띠에 나온 공지는 예전처럼 아래 카드에도 그대로 있다.
+    // 띠의 공지가 이 동네의 전부면(3건 이하) 채울 공지가 없으므로 아래 카드에도 그대로 둔다.
     expect(cardTitles(tester), ['합성 시민 공지 😀']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('공개 공지 띠에 나온 공지도 아래 미리보기에서 빼고 다음 공지로 채운다', (tester) async {
+    // 신청 마감이 확인된 공지가 없는 7건(끝난 행사 1건은 지난 소식이라 빠진다).
+    await home(
+      tester,
+      390,
+      browser: homeBrowser(notices.where((n) => n.$4 == null).toList()),
+    );
+    expect(calendar, findsNothing);
+    final above = tester
+        .widgetList<Pressable>(
+          find.descendant(of: strip, matching: find.byType(Pressable)),
+        )
+        .map((p) => p.label ?? '')
+        .where((label) => label.endsWith(', 상세 보기'))
+        .map((label) => label.split(', ').first)
+        .toList();
+    expect(above, ['긴 글 안내 교육', '도로 공사 하나', '도로 공사 둘']);
+    final traffic = tester
+        .widgetList<SupportRow>(find.byType(SupportRow))
+        .map((r) => r.notice.title)
+        .toList();
+    // 띠에 나온 3건은 아래에 다시 나오지 않고, 그 자리는 다음 공지가 채운다.
+    expect(traffic, ['도로 공사 셋', '도로 공사 넷']);
+    expect(cardTitles(tester), ['도로 공사 다섯', '생활 안내']);
+    // 건수와 전체 목록에는 띠의 공지도 들어 있다.
+    await tapFirst(tester, button('전체 보기'));
+    expect(cardTitles(tester), containsAll(above));
+    expect(cardTitles(tester), hasLength(7));
   });
 
   testWidgets('API 오류는 0건 안내가 아니라 다시 시도로 보이고 성공하면 일정표가 나온다', (tester) async {
@@ -757,17 +787,21 @@ void main() {
       tester.getSemantics(find.bySemanticsLabel(sentence)),
       isSemantics(isHeader: true, label: sentence),
     );
+    // 구역 제목은 화면 읽기의 제목 이동에 잡히고 한 번씩만 나온다.
     for (final title in [
       '우리 동네 소식',
+      '달라진 소식',
       '가까운 곳에서 배우고, 즐겨요',
       '이동 전에 확인해요',
       '공개된 소식',
-    ])
+    ]) {
       expect(
         tester.getSemantics(find.text(title)),
         isSemantics(isHeader: true),
         reason: title,
       );
+      expect(find.bySemanticsLabel(title), findsOneWidget, reason: title);
+    }
     // 요일 칸은 이름 하나로 읽히고(선택 여부도 이름에 한 번), 마감이 없는 날은 누를 수 없다.
     expect(
       tester.getSemantics(day(1)),
