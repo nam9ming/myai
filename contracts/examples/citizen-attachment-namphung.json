@@ -49,7 +49,10 @@
           "att1-item5"
         ],
         "reason": null,
-        "purpose": "열람 및 의견서 제출 장소"
+        "purpose": "열람 및 의견서 제출 장소",
+        "place_purposes": [
+          "submission"
+        ]
       },
       "residency_requirement": {
         "value": null,
@@ -125,11 +128,12 @@
           "parent_document_version_id": "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
           "position": 1,
           "file_name": "주민공고문(남풍저수지).hwpx",
-          "official_url": "https://eminwon.anseong.go.kr/emwp/jsp/ofr/FileDown.jsp?user_file_nm=%EC%A3%BC%EB%AF%BC%EA%B3%B5%EA%B3%A0%EB%AC%B8(%EB%82%A8%ED%92%8D%EC%A0%80%EC%88%98%EC%A7%80).hwpx&sys_file_nm=%EC%A3%BC%EB%AF%BC%EA%B3%B5%EA%B3%A0%EB%AC%B8(%EB%82%A8%ED%92%8D%EC%A0%80%EC%88%98%EC%A7%80)_ofr_ofr_DFWz3lBMGuQSDwAu_20261127114444175_1.hwpx&file_path=/ntishome/file/upload/ofr/ofr/20261127",
+          "official_url": null,
           "file_sha256": "257826881033badb7a9cb283d4ea669640c93f758b5f102107433647475d6aaa",
           "document_version_id": "a77a0000-0000-4000-8000-000000000012",
           "role": "notice",
           "read_status": "read",
+          "disclosure": "public",
           "status_reason": null
         }
       ],
@@ -384,7 +388,10 @@
                   "att1-item5"
                 ],
                 "reason": null,
-                "purpose": "열람 및 의견서 제출 장소"
+                "purpose": "열람 및 의견서 제출 장소",
+                "place_purposes": [
+                  "submission"
+                ]
               },
               "residency_requirement": {
                 "value": null,
@@ -460,11 +467,12 @@
                   "parent_document_version_id": "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
                   "position": 1,
                   "file_name": "주민공고문(남풍저수지).hwpx",
-                  "official_url": "https://eminwon.anseong.go.kr/emwp/jsp/ofr/FileDown.jsp?user_file_nm=%EC%A3%BC%EB%AF%BC%EA%B3%B5%EA%B3%A0%EB%AC%B8(%EB%82%A8%ED%92%8D%EC%A0%80%EC%88%98%EC%A7%80).hwpx&sys_file_nm=%EC%A3%BC%EB%AF%BC%EA%B3%B5%EA%B3%A0%EB%AC%B8(%EB%82%A8%ED%92%8D%EC%A0%80%EC%88%98%EC%A7%80)_ofr_ofr_DFWz3lBMGuQSDwAu_20261127114444175_1.hwpx&file_path=/ntishome/file/upload/ofr/ofr/20261127",
+                  "official_url": null,
                   "file_sha256": "257826881033badb7a9cb283d4ea669640c93f758b5f102107433647475d6aaa",
                   "document_version_id": "a77a0000-0000-4000-8000-000000000012",
                   "role": "notice",
                   "read_status": "read",
+                  "disclosure": "public",
                   "status_reason": null
                 }
               ],

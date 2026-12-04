@@ -45,7 +45,10 @@
           "att1-item3"
         ],
         "reason": null,
-        "purpose": "행사장"
+        "purpose": "행사장",
+        "place_purposes": [
+          "event_venue"
+        ]
       },
       "residency_requirement": {
         "value": null,
@@ -110,6 +113,7 @@
           "document_version_id": "40000000-0000-4000-8000-000000000012",
           "role": "notice",
           "read_status": "partial",
+          "disclosure": "public",
           "status_reason": "2쪽 스캔이 흐려 제4항 이후를 읽을 수 없습니다."
         },
         {
@@ -121,6 +125,7 @@
           "document_version_id": null,
           "role": "unknown",
           "read_status": "failed",
+          "disclosure": "public",
           "status_reason": "파일을 열 수 없어 판독하지 못했습니다."
         },
         {
@@ -132,7 +137,20 @@
           "document_version_id": null,
           "role": "unknown",
           "read_status": "unread",
+          "disclosure": "public",
           "status_reason": "공식 서버가 자동 요청을 거부해 파일을 받지 못했습니다."
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+          "position": 4,
+          "file_name": null,
+          "official_url": null,
+          "file_sha256": null,
+          "document_version_id": null,
+          "role": "other",
+          "read_status": "read",
+          "disclosure": "restricted",
+          "status_reason": "개인정보가 있어 파일명과 내용을 공개하지 않습니다."
         }
       ],
       "source_version_ids": [
@@ -363,7 +381,10 @@
                   "att1-item3"
                 ],
                 "reason": null,
-                "purpose": "행사장"
+                "purpose": "행사장",
+                "place_purposes": [
+                  "event_venue"
+                ]
               },
               "residency_requirement": {
                 "value": null,
@@ -428,6 +449,7 @@
                   "document_version_id": "40000000-0000-4000-8000-000000000012",
                   "role": "notice",
                   "read_status": "partial",
+                  "disclosure": "public",
                   "status_reason": "2쪽 스캔이 흐려 제4항 이후를 읽을 수 없습니다."
                 },
                 {
@@ -439,6 +461,7 @@
                   "document_version_id": null,
                   "role": "unknown",
                   "read_status": "failed",
+                  "disclosure": "public",
                   "status_reason": "파일을 열 수 없어 판독하지 못했습니다."
                 },
                 {
@@ -450,7 +473,20 @@
                   "document_version_id": null,
                   "role": "unknown",
                   "read_status": "unread",
+                  "disclosure": "public",
                   "status_reason": "공식 서버가 자동 요청을 거부해 파일을 받지 못했습니다."
+                },
+                {
+                  "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+                  "position": 4,
+                  "file_name": null,
+                  "official_url": null,
+                  "file_sha256": null,
+                  "document_version_id": null,
+                  "role": "other",
+                  "read_status": "read",
+                  "disclosure": "restricted",
+                  "status_reason": "개인정보가 있어 파일명과 내용을 공개하지 않습니다."
                 }
               ],
               "source_version_ids": [

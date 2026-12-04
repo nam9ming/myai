@@ -39,13 +39,20 @@
         "reason": "본문과 모든 첨부에 적용 지역이 없습니다."
       },
       "locations": {
-        "value": "합성문화센터",
+        "value": [
+          "합성문화센터",
+          "합성문화센터 1층 안내실"
+        ],
         "knowledge": "known",
         "evidence_ids": [
-          "att1-item3"
+          "att1-item3",
+          "att1-item2"
         ],
         "reason": null,
-        "purpose": "시상식 장소"
+        "place_purposes": [
+          "event_venue",
+          "application_office"
+        ]
       },
       "residency_requirement": {
         "value": null,
@@ -66,7 +73,7 @@
         "reason": "본문과 모든 첨부에 신청 자격이 없습니다."
       },
       "application_method": {
-        "value": "전자우편 접수",
+        "value": "전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
         "knowledge": "known",
         "evidence_ids": [
           "att1-item2"
@@ -108,6 +115,7 @@
           "document_version_id": "40000000-0000-4000-8000-000000000112",
           "role": "notice",
           "read_status": "read",
+          "disclosure": "public",
           "status_reason": null
         },
         {
@@ -119,6 +127,7 @@
           "document_version_id": "40000000-0000-4000-8000-000000000122",
           "role": "form",
           "read_status": "read",
+          "disclosure": "public",
           "status_reason": null
         },
         {
@@ -130,6 +139,7 @@
           "document_version_id": "40000000-0000-4000-8000-000000000132",
           "role": "form",
           "read_status": "read",
+          "disclosure": "public",
           "status_reason": null
         }
       ],
@@ -189,7 +199,7 @@
           "quote": "접수 기간: 2026. 12. 8. ~ 2026. 12. 18. 18:00까지",
           "start_char": 3,
           "end_char": 46,
-          "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+          "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
           "locator": {
             "kind": "text",
             "item": "1",
@@ -204,10 +214,10 @@
           "evidence_id": "att1-item2",
           "document_version_id": "40000000-0000-4000-8000-000000000112",
           "block_id": "item-2",
-          "quote": "접수 방법: 전자우편 접수",
+          "quote": "접수 방법: 전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
           "start_char": 3,
-          "end_char": 17,
-          "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+          "end_char": 41,
+          "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
           "locator": {
             "kind": "text",
             "item": "2",
@@ -225,7 +235,7 @@
           "quote": "시상식: 2026. 12. 28.(월) 14:00, 합성문화센터",
           "start_char": 3,
           "end_char": 38,
-          "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+          "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
           "locator": {
             "kind": "text",
             "item": "3",
@@ -305,7 +315,7 @@
         "official_number": null,
         "published_date": "2026-12-02",
         "collected_at": "2026-12-02T01:10:00Z",
-        "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+        "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
         "last_verified_at": "2026-12-04T02:00:00Z",
         "latest_check_attempt_at": "2026-12-04T02:00:00Z",
         "check_result": "verified",
@@ -313,7 +323,7 @@
           {
             "checked_at": "2026-12-04T02:00:00Z",
             "result": "verified",
-            "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a"
+            "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c"
           }
         ]
       },
@@ -411,13 +421,20 @@
                 "reason": "본문과 모든 첨부에 적용 지역이 없습니다."
               },
               "locations": {
-                "value": "합성문화센터",
+                "value": [
+                  "합성문화센터",
+                  "합성문화센터 1층 안내실"
+                ],
                 "knowledge": "known",
                 "evidence_ids": [
-                  "att1-item3"
+                  "att1-item3",
+                  "att1-item2"
                 ],
                 "reason": null,
-                "purpose": "시상식 장소"
+                "place_purposes": [
+                  "event_venue",
+                  "application_office"
+                ]
               },
               "residency_requirement": {
                 "value": null,
@@ -438,7 +455,7 @@
                 "reason": "본문과 모든 첨부에 신청 자격이 없습니다."
               },
               "application_method": {
-                "value": "전자우편 접수",
+                "value": "전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
                 "knowledge": "known",
                 "evidence_ids": [
                   "att1-item2"
@@ -480,6 +497,7 @@
                   "document_version_id": "40000000-0000-4000-8000-000000000112",
                   "role": "notice",
                   "read_status": "read",
+                  "disclosure": "public",
                   "status_reason": null
                 },
                 {
@@ -491,6 +509,7 @@
                   "document_version_id": "40000000-0000-4000-8000-000000000122",
                   "role": "form",
                   "read_status": "read",
+                  "disclosure": "public",
                   "status_reason": null
                 },
                 {
@@ -502,6 +521,7 @@
                   "document_version_id": "40000000-0000-4000-8000-000000000132",
                   "role": "form",
                   "read_status": "read",
+                  "disclosure": "public",
                   "status_reason": null
                 }
               ],
@@ -561,7 +581,7 @@
                   "quote": "접수 기간: 2026. 12. 8. ~ 2026. 12. 18. 18:00까지",
                   "start_char": 3,
                   "end_char": 46,
-                  "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+                  "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
                   "locator": {
                     "kind": "text",
                     "item": "1",
@@ -576,10 +596,10 @@
                   "evidence_id": "att1-item2",
                   "document_version_id": "40000000-0000-4000-8000-000000000112",
                   "block_id": "item-2",
-                  "quote": "접수 방법: 전자우편 접수",
+                  "quote": "접수 방법: 전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
                   "start_char": 3,
-                  "end_char": 17,
-                  "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+                  "end_char": 41,
+                  "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
                   "locator": {
                     "kind": "text",
                     "item": "2",
@@ -597,7 +617,7 @@
                   "quote": "시상식: 2026. 12. 28.(월) 14:00, 합성문화센터",
                   "start_char": 3,
                   "end_char": 38,
-                  "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+                  "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
                   "locator": {
                     "kind": "text",
                     "item": "3",
@@ -677,7 +697,7 @@
                 "official_number": null,
                 "published_date": "2026-12-02",
                 "collected_at": "2026-12-02T01:10:00Z",
-                "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a",
+                "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
                 "last_verified_at": "2026-12-04T02:00:00Z",
                 "latest_check_attempt_at": "2026-12-04T02:00:00Z",
                 "check_result": "verified",
@@ -685,7 +705,7 @@
                   {
                     "checked_at": "2026-12-04T02:00:00Z",
                     "result": "verified",
-                    "text_sha256": "bb9a0aa350cc380300659d4dca8ee3e128ad883f66a68e715dfd17129978ea3a"
+                    "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c"
                   }
                 ]
               },
