@@ -148,6 +148,35 @@ class CitizenAttachmentEvidenceTest {
     }
 
     @Test
+    void restrictingOnlyTheOlderVersionKeepsTheDocumentWithItsPublicVersion() throws Exception {
+        // 공개 결정의 단위는 문서 버전이다. 같은 첨부 문서의 옛 버전(가리기 전)만 제한하고 새 버전은 공개한다.
+        JsonNode example = examples.example("partial");
+        String attachmentDocument = "40000000-0000-4000-8000-000000000011";
+        var input = examples.input(example, "synthetic", 0);
+        for (var document : input.path("documents")) {
+            if (document.path("document_version_id").asText().equals(RESTRICTED_VERSION)) ((ObjectNode) document).put("document_id", attachmentDocument);
+            else if (document.path("document_id").asText().equals(attachmentDocument)) ((ObjectNode) document).put("version_no", 2);
+        }
+        var links = (ArrayNode) input.path("events").get(0).path("document_links");
+        links.remove(2);
+        var cited = (ArrayNode) links.get(1).path("evidence_ids");
+        cited.add("private-" + RESTRICTED_VERSION);
+        var row = approved(input);
+        assertThat(row.payload()).contains("private-" + RESTRICTED_VERSION);
+        var snapshot = snapshot(UUID.randomUUID().toString(), Instant.parse("2026-12-05T00:00:00Z"), row);
+        // 제한한 버전과 그 인용만 빠지고, 문서 연결은 공개 버전의 인용으로 남는다(계약 예시의 공개 상세와 같다).
+        String quote = examples.texts.get(RESTRICTED_VERSION).path("block_index").get(0).path("text").asText();
+        assertThat(snapshot.canonical()).doesNotContain(RESTRICTED_VERSION, quote);
+        assertThat(mapper.readTree(snapshot.canonical()).path("notices").get(0)).isEqualTo(example.path("notice"));
+        assertThat(mapper.readTree(snapshot.canonical()).path("sources")).isEqualTo(example.path("sources"));
+        // 공개 버전의 인용이 하나도 남지 않는 문서 연결은 입력에서 거부한다(발행에서 처음 막히지 않게).
+        cited.removeAll().add("private-" + RESTRICTED_VERSION);
+        examples.writeSources(input, root);
+        assertThatThrownBy(() -> reader.read(input.toString().getBytes(StandardCharsets.UTF_8), root))
+                .isInstanceOfSatisfying(ImportException.class, failure -> assertThat(failure.field()).isEqualTo("document_links.evidence_ids"));
+    }
+
+    @Test
     void sameDocumentVersionMustHaveOneDisclosureDecisionInOnePublication() throws Exception {
         JsonNode partial = examples.example("partial");
         var first = approved(examples.input(partial, "synthetic", 0));
@@ -176,7 +205,8 @@ class CitizenAttachmentEvidenceTest {
             "forms,place_count,locations.place_purposes", "namphung,place_value_not_quoted,locations.place_purposes.value",
             "namphung,place_code_unknown,locations.place_purposes", "namphung,place_pairs_on_other_fact,field_value",
             "namphung,locator_missing,evidence.locator", "namphung,locator_item_phone,evidence.locator.item",
-            "partial,locator_cell_row_missing,evidence.locator.table", "namphung,review_version_null,attachments.document_version_id",
+            "partial,locator_cell_row_missing,evidence.locator.table", "partial,locator_page_differs_from_block,evidence.locator.page",
+            "partial,locator_page_missing_for_paged_block,evidence.locator.page", "namphung,review_version_null,attachments.document_version_id",
             "partial,failed_with_version,attachments.document_version_id", "partial,public_without_approved_name,attachments.public_file_name",
             "partial,restricted_version_not_listed,attachments.disclosure", "partial,restricted_evidence_as_fact,field_value.evidence_ids",
             "forms,form_evidence_as_fact,field_value.evidence_ids", "conflict,role_differs_from_parent,document_links.role",
@@ -202,6 +232,9 @@ class CitizenAttachmentEvidenceTest {
             case "locator_missing" -> ((ObjectNode) input.path("evidence").get(1)).remove("locator");
             case "locator_item_phone" -> ((ObjectNode) input.path("evidence").get(1).path("locator")).put("item", "010-1234-5678");
             case "locator_cell_row_missing" -> ((ObjectNode) input.path("evidence").get(4).path("locator")).putNull("row");
+            // D03 블록(p2-item4)은 2쪽이다. 쪽이 확인된 블록의 인용을 다른 쪽으로 표시할 수 없다.
+            case "locator_page_differs_from_block" -> ((ObjectNode) input.path("evidence").get(5).path("locator")).put("page", 1);
+            case "locator_page_missing_for_paged_block" -> ((ObjectNode) input.path("evidence").get(5).path("locator")).putNull("page");
             case "review_version_null" -> attachment(attachments, 0).putNull("document_version_id");
             case "failed_with_version" -> attachment(attachments, 1).put("document_version_id", "40000000-0000-4000-8000-000000000012");
             case "public_without_approved_name" -> attachment(attachments, 0).putNull("public_file_name");

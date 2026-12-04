@@ -79,11 +79,13 @@ public final class CitizenAttachmentRules {
     }
 
     /**
-     * 검토본 revision을 공개 notice로 투영한다. 공개 제한 문서와 그 연결·관계·인용은 뺀다.
+     * 검토본 revision을 공개 notice로 투영한다. 공개 제한 문서 버전과 그 인용, 공개 버전이 남지 않은 문서의 연결·관계는 뺀다.
      * 선택 키는 있을 때만 싣는다. 선택 키가 없는 revision은 예전과 같은 키·순서(같은 canonical bytes)를 낸다.
      */
     public static ObjectNode project(JsonNode event, JsonNode revision, Iterable<JsonNode> evidence, Map<String, String> documentOf, Check check) {
         var restricted = strings(revision.path("restricted_document_version_ids"));
+        var withheld = new HashSet<String>();
+        for (JsonNode item : evidence) if (restricted.contains(item.path("document_version_id").asText())) withheld.add(item.path("evidence_id").asText());
         var notice = JsonNodeFactory.instance.objectNode();
         for (String field : ("event_id revision_id title categories " + ReviewedImportReader.CITIZEN_FACT_NAMES).split(" ")) copy(notice, revision, field, check);
         if (revision.has("other_periods")) notice.set("other_periods", revision.get("other_periods").deepCopy());
@@ -98,11 +100,21 @@ public final class CitizenAttachmentRules {
             if (restricted.contains(id.asText())) hidden.add(document);
             else { shown.add(document); versions.add(id.deepCopy()); }
         }
-        // shortcut: 한 문서의 버전 일부만 제한하는 경우는 받지 않는다(문서 연결이 문서 단위라서). 필요해지면 연결의 근거를 버전별로 거른다.
-        check.check(Collections.disjoint(hidden, shown), "restricted_document_version_ids");
+        // 공개 결정의 단위는 문서 버전이다. 공개 버전이 하나라도 남은 문서는 연결·관계를 유지하고 제한한 버전의 인용만 뺀다.
+        hidden.removeAll(shown);
         check.check(event.has("document_links"), "document_links");
         var links = notice.putArray("document_links");
-        for (JsonNode link : event.path("document_links")) if (!hidden.contains(link.path("document_id").asText())) links.add(link.deepCopy());
+        for (JsonNode link : event.path("document_links")) {
+            if (hidden.contains(link.path("document_id").asText())) continue;
+            JsonNode copy = link.deepCopy();
+            if (!withheld.isEmpty() && copy.path("evidence_ids").isArray()) {
+                var kept = ((ObjectNode) copy).putArray("evidence_ids");
+                for (JsonNode id : link.path("evidence_ids")) if (!withheld.contains(id.asText())) kept.add(id.deepCopy());
+                // 공개 인용이 하나도 남지 않으면 그 문서를 공개 출처로 둘 근거가 없다.
+                check.check(!kept.isEmpty(), "document_links.evidence_ids");
+            }
+            links.add(copy);
+        }
         check.check(event.path("relations").isArray(), "relations");
         var relations = notice.putArray("relations");
         for (JsonNode relation : event.path("relations")) {

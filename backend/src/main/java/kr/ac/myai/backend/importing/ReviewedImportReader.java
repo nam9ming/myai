@@ -249,10 +249,15 @@ public class ReviewedImportReader {
             check(hash(item, "text_sha256").equals(doc.path("text_sha256").asText()), "evidence.text_sha256");
             String blockId = text(item, "block_id", 128);
             String blockText = null;
+            JsonNode blockPage = null;
             for (JsonNode block : doc.path("block_index")) {
-                if (block.path("block_id").asText().equals(blockId)) blockText = block.path("text").asText();
+                if (block.path("block_id").asText().equals(blockId)) { blockText = block.path("text").asText(); blockPage = block.path("page"); }
             }
             check(blockText != null, "evidence.block_id");
+            // 쪽이 확인된 D03 블록의 인용은 위치도 같은 쪽이어야 한다(시민에게 다른 쪽으로 안내하지 않게).
+            if (item.hasNonNull("locator") && blockPage.isIntegralNumber()) {
+                check(item.path("locator").path("page").asLong(0) == blockPage.asLong(), "evidence.locator.page");
+            }
             int start = (int) integer(item, "start_char", 0, Integer.MAX_VALUE);
             int end = (int) integer(item, "end_char", 1, Integer.MAX_VALUE);
             check(start < end && end <= blockText.codePointCount(0, blockText.length()), "evidence.end_char");
