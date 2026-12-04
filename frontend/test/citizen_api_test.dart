@@ -303,6 +303,17 @@ void main() {
     expect(state.current, [notice]);
   });
 
+  testWidgets('홈도 지난 소식은 카드로 띄우지 않는다', (tester) async {
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    appClock = () => DateTime.utc(2026, 12, 3, 3);
+    await mount(tester, '/home', 1200, browser: FakeBrowser(), mode: 'api');
+    expect(find.byType(NoticeCard), findsNothing);
+    appClock = () => DateTime.utc(2026, 12, 1, 3);
+    await mount(tester, '/home', 1201, browser: FakeBrowser(), mode: 'api');
+    expect(find.byType(NoticeCard), findsWidgets);
+  });
+
   testWidgets('지난 소식도 상세 주소로는 그대로 연다', (tester) async {
     final clock = appClock;
     addTearDown(() => appClock = clock);

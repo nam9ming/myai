@@ -256,15 +256,19 @@ class Notice {
       final utc = DateTime.utc(day.year, day.month, day.day);
       if (published == null || utc.isAfter(published)) published = utc;
     }
-    final lastDate = citizenLastDate([
-      for (final key in ['occurrences', 'application_period'])
-        if (j[key] is Map && (j[key] as Map)['knowledge'] == 'known')
-          ...switch ((j[key] as Map)['value']) {
-            final List list => list.map((e) => '$e'),
+    List<String> texts(String key) =>
+        j[key] is Map && (j[key] as Map)['knowledge'] == 'known'
+        ? switch ((j[key] as Map)['value']) {
+            final List list => list.map((e) => '$e').toList(),
             null => const <String>[],
             final value => ['$value'],
-          },
-    ], published: published);
+          }
+        : const <String>[];
+    final lastDate = citizenLastDate(
+      schedule: texts('occurrences'),
+      application: texts('application_period'),
+      published: published,
+    );
     final raw = jsonDecode(jsonEncode(j)) as Map<String, dynamic>
       ..['citizen'] = true
       ..['source_refs'] = refs;

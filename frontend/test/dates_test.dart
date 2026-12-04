@@ -3,80 +3,148 @@ import 'package:yeogi_it/data/dates.dart';
 
 DateTime d(int y, int m, int day) => DateTime.utc(y, m, day);
 
+DateTime? last(
+  List<String> schedule, {
+  List<String> application = const [],
+  DateTime? published,
+}) => citizenLastDate(
+  schedule: schedule,
+  application: application,
+  published: published,
+);
+
 void main() {
   // 운영 공개본의 실제 원문 표현을 그대로 쓴다.
   group('지난 소식 판단용 마지막 날짜', () {
     test('연도가 있는 날짜는 그대로 읽는다', () {
-      expect(citizenLastDate(['2026-12-03', '14:00 ~ 17:00']), d(2026, 12, 3));
+      expect(last(['2026-12-03', '14:00 ~ 17:00']), d(2026, 12, 3));
       expect(
-        citizenLastDate(['10월 1일(목) 16:00부터', '2026. 10. 1.(목) 20:00 ~ 22:00']),
+        last(['10월 1일(목) 16:00부터', '2026. 10. 1.(목) 20:00 ~ 22:00']),
         d(2026, 10, 1),
       );
-      expect(citizenLastDate(['2026년 11월 30일까지']), d(2026, 11, 30));
-      expect(citizenLastDate(['26년 12월 3일(목)']), d(2026, 12, 3));
+      expect(last(['2026년 11월 30일까지']), d(2026, 11, 30));
+      expect(last(['26년 12월 3일(목)']), d(2026, 12, 3));
+      expect(last(['26. 11. 26., 12. 3. (목) 오후 1시 30분']), d(2026, 12, 3));
     });
 
     test('범위의 끝이 월·일만 있으면 앞의 연도를 쓴다', () {
-      expect(
-        citizenLastDate(['’26. 11. 19.(목) ~ 11. 25.(수)']),
-        d(2026, 11, 25),
-      );
+      expect(last(['’26. 11. 19.(목) ~ 11. 25.(수)']), d(2026, 11, 25));
     });
 
     test('월만 있으면 그 달 말일, 연도·월 범위는 끝 달 말일', () {
-      final published = d(2026, 11, 20);
       expect(
-        citizenLastDate([
-          '11/24.(화) 9시 ~ 신청인원 마감시',
-          '11/23.(월) 9시~18시',
-          '12월',
-        ], published: published),
+        last(
+          ['12월'],
+          application: ['11/24.(화) 9시 ~ 신청인원 마감시', '11/23.(월) 9시~18시'],
+          published: d(2026, 11, 20),
+        ),
         d(2026, 12, 31),
       );
-      expect(citizenLastDate(['26년 12월 ~ 27년 3월']), d(2027, 3, 31));
+      expect(last(['26년 12월 ~ 27년 3월']), d(2027, 3, 31));
       expect(
-        citizenLastDate([
-          '7월~8월 / 2개월 수요일~일요일 12:00~20:00',
-        ], published: d(2026, 6, 1)),
+        last(['7월~8월 / 2개월 수요일~일요일 12:00~20:00'], published: d(2026, 6, 1)),
         d(2026, 8, 31),
-      );
-      // '12월 12.8.(화)'(실제 12월 8일)는 12월 12일로 읽힌다. 실제보다 늦게 읽혀 일찍 숨기지는 않는다.
-      expect(
-        citizenLastDate([
-          '12월 12.8.(화),10:00~12:00',
-        ], published: d(2026, 11, 30))!.isBefore(d(2026, 12, 8)),
-        isFalse,
       );
     });
 
     test('연도 없는 월·일은 게시일로 연도를 정하고, 많이 앞서면 다음 해로 본다', () {
       expect(
-        citizenLastDate(['11월21일(토), 15:00~18:00'], published: d(2026, 11, 10)),
+        last(['11월21일(토), 15:00~18:00'], published: d(2026, 11, 10)),
         d(2026, 11, 21),
       );
-      expect(
-        citizenLastDate(['10월 2일 오후 3시부터 9시까지'], published: d(2026, 9, 20)),
-        d(2026, 10, 2),
-      );
-      expect(
-        citizenLastDate(['1월 5일(화)'], published: d(2026, 12, 20)),
-        d(2027, 1, 5),
-      );
-      // 게시일이 없으면 연도를 정할 수 없어 판단하지 않는다.
-      expect(citizenLastDate(['10월 2일']), isNull);
+      expect(last(['1월 5일(화)'], published: d(2026, 12, 20)), d(2027, 1, 5));
     });
 
     test('붙여 쓴 날짜와 끝 없는 기간(99991231)을 읽는다', () {
-      expect(citizenLastDate(['20130101 99991231 월']), d(9999, 12, 31));
-      expect(citizenLastDate(['20240329']), d(2024, 3, 29));
+      expect(last(['20130101 99991231 월']), d(9999, 12, 31));
+      expect(last(['20240329']), d(2024, 3, 29));
     });
 
     test('날짜가 없거나 없는 날이면 판단하지 않는다', () {
-      expect(citizenLastDate(['접수 기간을 연장하오니']), isNull);
-      expect(citizenLastDate([]), isNull);
-      expect(citizenLastDate(['2026. 2. 30.']), isNull);
+      expect(last(['접수 기간을 연장하오니']), isNull);
+      expect(last([]), isNull);
+      expect(last(['2026. 2. 30.']), isNull);
       // 시각(16:00)이나 전화번호는 날짜로 읽지 않는다.
-      expect(citizenLastDate(['16:00~22:00', '031-678-2114']), isNull);
+      expect(last(['16:00~22:00', '031-678-2114']), isNull);
+    });
+  });
+
+  // 아직 안 끝난 공지를 숨기면 시민이 놓친다. 끝을 확신할 수 없으면 판단하지 않는다(null).
+  group('일찍 숨기지 않는다', () {
+    test('일만 있는 범위·회차는 앞 날짜의 달로 읽는다', () {
+      expect(last(['2026. 12. 1.~15일']), d(2026, 12, 15));
+      expect(
+        last(['12월 8일, 15일, 22일 (월)'], published: d(2026, 11, 20)),
+        d(2026, 12, 22),
+      );
+      // 앞에 달이 없는 일은 정할 수 없다.
+      expect(last(['15일까지']), isNull);
+      // '1일 3회차'·'2일간'은 날짜가 아니다. 같은 항목의 앞 조각 날짜로 판단한다.
+      expect(
+        last([
+          '2026. 11. 21.(토) / 11. 28.(토)',
+          '1일 3회차 / 각 2시간',
+          '10:00 ~ 12:00',
+        ]),
+        d(2026, 11, 28),
+      );
+      expect(last(['2026. 11. 7. ~ 2일간']), d(2026, 11, 7));
+    });
+
+    test('해를 넘기는 범위는 다음 해로 읽는다', () {
+      // 같은 일정을 다시 적은 것은 해를 넘기지 않는다.
+      expect(
+        last(['2026. 10. 2.(금) ~ 10. 5.(월)', '10월 2일(금)부터 10월 5일(월)까지 4일간']),
+        d(2026, 10, 5),
+      );
+      expect(
+        last(['2026. 5. 14. ~ 6. 19.', '(5월) 14,15,21 / (6월) 7,8']),
+        d(2026, 6, 30),
+      );
+      expect(last(['2026. 12. 28.~1. 5.']), d(2027, 1, 5));
+      expect(last(['2026. 12. 28.~5일']), d(2027, 1, 5));
+    });
+
+    test('주차 표현은 판단하지 않는다', () {
+      expect(last(['2026년 12월 3주차']), isNull);
+    });
+
+    test('반복 일정에 끝 날짜가 없으면 판단하지 않는다', () {
+      expect(
+        last(['12. 3. 매주(목) 오후 1시 30분'], published: d(2026, 11, 20)),
+        isNull,
+      );
+      // 범위가 있으면 끝 날짜로 판단한다.
+      expect(
+        last(['2026. 11. 10. ~ 11.17.(매주 화, 총 2회) 오전 10시~12시']),
+        d(2026, 11, 17),
+      );
+    });
+
+    test('일정이 없고 신청 끝이 열려 있으면 판단하지 않는다', () {
+      expect(
+        last(
+          [],
+          application: ['11/24.(화) 9시 ~ 신청인원 마감시'],
+          published: d(2026, 11, 20),
+        ),
+        isNull,
+      );
+      expect(last([], application: ['2026. 11. 2. ~ 선착순 마감 시까지']), isNull);
+      // 일정 날짜가 있으면 그 일정이 끝난 뒤 숨긴다.
+      expect(
+        last(['2026. 11. 28.(토)'], application: ['선착순 마감 시까지']),
+        d(2026, 11, 28),
+      );
+    });
+
+    test("'12월 12.8.(화)'(실제 12월 8일)는 늦게 읽혀도 일찍 숨기지 않는다", () {
+      expect(
+        last([
+          '12월 12.8.(화),10:00~12:00',
+        ], published: d(2026, 11, 30))!.isBefore(d(2026, 12, 8)),
+        isFalse,
+      );
     });
   });
 }

@@ -210,7 +210,8 @@ class AppState extends ChangeNotifier {
           found = await repo.changes(limit: 100);
         }
         if (generation == _generation) {
-          changes = found.where(shown).take(6).toList();
+          // 지난 소식을 뺀 뒤 화면이 앞에서부터 자른다(currentChanges). 여기서 먼저 자르지 않는다.
+          changes = found.where(shown).toList();
           notifyListeners();
         }
       } on ApiFailure {
