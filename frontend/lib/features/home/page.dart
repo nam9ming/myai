@@ -454,6 +454,8 @@ class _HomePageState extends State<HomePage> {
       mobile(context) ? 2 : 4,
     );
     final rest = pick((n) => true, 12);
+    // 장소를 못 받아 관심 동네의 공지를 고를 수 없는 상태(안내는 FeedGate가 한다).
+    final unplaced = district != citywide && app.placesMissing;
     void list(NoticeQuery query) => env.go('/list', query.params);
     return FeedGate(
       home: true,
@@ -486,7 +488,7 @@ class _HomePageState extends State<HomePage> {
               ),
             )
           // 장소를 못 받아 동네 공지를 고를 수 없으면 '0건·없어요' 띠 대신 위 안내(FeedGate)만 둔다.
-          else if (district == citywide || !app.placesMissing) ...[
+          else if (!unplaced) ...[
             // 확인된 마감이 없으면 일정표 대신 공개 공지 띠를 보인다.
             _HomeNoticeStrip(
               notices: d.local,
@@ -545,8 +547,8 @@ class _HomePageState extends State<HomePage> {
             _TrafficRows(traffic),
             const SizedBox(height: 40),
           ],
-          // 위 구역에서 다 보였거나 장소를 못 받아 고를 공지가 없으면 제목만 남기지 않는다.
-          if (rest.isNotEmpty) ...[
+          // 장소를 못 받아 고를 공지가 없으면 빈 구역의 제목만 남기지 않는다.
+          if (!unplaced) ...[
             SectionHeading(
               '공개된 소식',
               description:
