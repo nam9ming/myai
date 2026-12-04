@@ -7,6 +7,8 @@ import '../../app/app_state.dart';
 import '../../core/keep_focus.dart';
 import '../../core/maintenance.dart';
 import '../../core/ui.dart';
+import '../../data/changes.dart' show otherPeriodsLabel, otherPeriodsText;
+import '../../data/citizen_detail.dart' show placeLabel;
 import '../../data/models.dart';
 import '../../core/skeleton.dart';
 import '../shorts/page.dart' show shortsParams;
@@ -1508,14 +1510,27 @@ class _CitizenChanges extends StatelessWidget {
         .where((f) => f['field'] is String)
         .toList();
     final field = fields.isEmpty ? null : fields.first['field'] as String;
-    final label = field == null
-        ? null
-        : citizenFactLabels[field] ??
-              (field == 'title'
-                  ? '제목'
-                  : field == 'categories'
-                  ? '분야'
-                  : field);
+    final label = switch (field) {
+      null => null,
+      'title' => '제목',
+      'categories' => '분야',
+      'other_periods' => otherPeriodsLabel,
+      // 장소가 한 가지 용도뿐이면 상세와 같은 이름(제출처·방문 접수처 등)으로 부른다.
+      'locations' =>
+        placeLabel(
+              env.state.items
+                  .where((n) => n.id == c['event_id'])
+                  .firstOrNull
+                  ?.api?['locations'],
+            ) ??
+            citizenFactLabels[field]!,
+      _ => citizenFactLabels[field] ?? field,
+    };
+    // 그 밖의 기간의 값은 이미 '용도: 값' 줄이라 이름 뒤에 쌍점을 겹쳐 쓰지 않는다.
+    String line(dynamic value) =>
+        field == 'other_periods' && value is List && value.isNotEmpty
+        ? '$label · ${otherPeriodsText(value)}'
+        : '$label: ${_text(field!, value)}';
     return Pressable(
       returnTag: 'citizen-change:${c['event_id']}',
       // visibleChanges가 지금 목록에 있는 공지만 남기므로 같은 공개본으로 상세를 연다.
@@ -1541,8 +1556,8 @@ class _CitizenChanges extends StatelessWidget {
             const SizedBox(height: 4),
             if (c['kind'] == 'changed' && field != null)
               _ChangeValues(
-                '$label: ${_text(field, fields.first['before'])}',
-                '$label: ${_text(field, fields.first['after'])}',
+                line(fields.first['before']),
+                line(fields.first['after']),
               )
             else
               Text(

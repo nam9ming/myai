@@ -63,6 +63,27 @@ String? placeLabel(dynamic locations) {
   return codes.length == 1 ? placePurposeLabels[codes.single] : null;
 }
 
+/// 장소(`locations`)의 확인된 값을 상세와 같은 이름의 줄(이름, 값들)로 나눈다: 장소·사업 대상지·방문 접수처·제출처.
+/// 목록 카드의 검색 일치와 쇼츠가 접수 창구를 '장소'로 부르지 않게 한다. 줄 순서는 용도가 처음 나온 순서이고,
+/// 쌍이 없으면(기존 공개본) 지금처럼 '장소' 한 줄이다.
+List<(String, List<String>)> placeLines(dynamic locations) {
+  if (locations is! Map || locations['knowledge'] != 'known') return const [];
+  final pairs = _placePairs(locations['place_purposes']);
+  final lines = <String, List<String>>{};
+  if (pairs == null) {
+    final value = locations['value'];
+    lines['장소'] = [
+      for (final v in value is List ? value : [?value]) '$v',
+    ];
+  }
+  for (final p in pairs ?? const <Map>[]) {
+    lines
+        .putIfAbsent(placePurposeLabels[p['code']] ?? '장소', () => [])
+        .add(p['value'] as String);
+  }
+  return [for (final e in lines.entries) (e.key, e.value)];
+}
+
 /// 첨부 하나(`notice.attachments[]`). 형식이 틀린 값은 모르는 것(null·확인 전·비공개)으로 읽는다.
 class CitizenAttachment {
   final String? parentVersionId,

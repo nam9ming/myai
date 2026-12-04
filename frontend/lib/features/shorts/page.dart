@@ -12,6 +12,7 @@ import '../../app/router.dart';
 import '../../core/maintenance.dart';
 import '../../core/skeleton.dart';
 import '../../core/ui.dart';
+import '../../data/citizen_detail.dart' show placeLines;
 import '../../data/models.dart';
 import '../notices/detail_page.dart' show showSource, sourceRefs;
 
@@ -61,8 +62,15 @@ List<(String, String)> shortsFacts(Notice n) {
   return [
     if (known('application_period') case final value?) ('신청 기간', value),
     if (schedule != null) ('진행 일정', schedule),
-    if ((n.citizen ? known('locations') : n.place) case final value?)
-      ('장소', value),
+    // 시민 공지의 장소는 상세와 같은 이름으로 나눈다(제출처·방문 접수처를 '장소'로 부르지 않는다).
+    for (final (label, values)
+        in n.citizen
+            ? placeLines(n.api?['locations'])
+            : [
+                ('장소', [?n.place]),
+              ])
+      if (values.join(' · ') case final value when value.trim().isNotEmpty)
+        (label, value),
     if ((n.citizen
             ? known('cost')
             : n.cost == null

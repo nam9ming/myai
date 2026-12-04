@@ -10,6 +10,8 @@ import '../../app/app_context.dart';
 import '../../app/app_state.dart';
 import '../../core/maintenance.dart';
 import '../../core/ui.dart';
+import '../../data/changes.dart'
+    show otherPeriodLines, otherPeriodsLabel, otherPeriodsText;
 import '../../data/citizen_detail.dart';
 import '../../data/models.dart';
 import '../../core/skeleton.dart';
@@ -1911,6 +1913,15 @@ List<({String before, String after, String label})> citizenDetailChanges(
         label: '$name · ${kstText(entry['published_at'])}',
       ));
     }
+    // 그 밖의 기간은 변경 피드와 같은 줄('용도: 값')로 견준다. 줄에 용도가 있어 값 앞에 이름표를 또 붙이지 않는다.
+    final was = otherPeriodLines(oldNotice['other_periods']),
+        now = otherPeriodLines(newNotice['other_periods']);
+    if (was.join('\n') != now.join('\n'))
+      changes.add((
+        before: otherPeriodsText(was),
+        after: otherPeriodsText(now),
+        label: '$otherPeriodsLabel · ${kstText(entry['published_at'])}',
+      ));
   }
   return changes;
 }

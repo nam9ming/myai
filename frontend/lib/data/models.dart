@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'citizen_detail.dart' show placeLines;
 import 'dates.dart';
 import 'illustrations.dart';
 
@@ -266,6 +267,47 @@ class Notice {
           },
         )
         .toList();
+    // 기관명과 '원문 보기' 주소는 첫 출처가 아니라 본문 문서(원 공고 우선)에서 고른다. 백엔드는 출처를 문서 버전 ID
+    // 순으로 주므로 첨부 문서가 맨 앞에 올 수 있다. 첨부 문서는 상세의 attachments로 가리고, 그 키가 없는 목록에서는
+    // 근거가 모두 위치(locator)를 가진 문서로 가린다(계약: 첨부 근거에는 위치가 필수).
+    // 첨부 문서가 없는 기존 공개본은 순서 그대로다.
+    final located = <dynamic, bool>{};
+    for (final e
+        in (j['evidence'] is List ? j['evidence'] as List : const [])
+            .whereType<Map>()) {
+      located[e['document_version_id']] =
+          (located[e['document_version_id']] ?? true) && e['locator'] is Map;
+    }
+    final attached = j['attachments'] is List
+        ? {
+            for (final a in (j['attachments'] as List).whereType<Map>())
+              a['document_version_id'],
+          }
+        : {
+            for (final e in located.entries)
+              if (e.value) e.key,
+          };
+    final bodies = refs
+        .where((r) => !attached.contains(r['document_version_id']))
+        .toList();
+    if (bodies.isNotEmpty && bodies.length < refs.length) {
+      final originals = {
+        for (final l
+            in (j['document_links'] is List
+                    ? j['document_links'] as List
+                    : const [])
+                .whereType<Map>())
+          if (l['role'] == 'original') l['document_id'],
+      };
+      final main =
+          bodies
+              .where((r) => originals.contains(r['document_id']))
+              .firstOrNull ??
+          bodies.first;
+      refs
+        ..remove(main)
+        ..insert(0, main);
+    }
     // 원문에 나온 날짜 가운데 가장 늦은 날. 연도 없는 월·일은 원문 게시일로 연도를 정한다.
     DateTime? published;
     for (final r in refs) {
@@ -473,7 +515,11 @@ class Notice {
       ('기관', publishers.join(' ')),
       ('지역', [if (scope == 'citywide') citywide, ...districts].join(' ')),
       for (final e in citizenFactLabels.entries)
-        if (api![e.key] case {'knowledge': 'known', 'value': final value})
+        // 장소는 상세와 같은 이름으로 나눈다('일치: 장소'가 제출처·방문 접수처를 가리키지 않게).
+        if (e.key == 'locations')
+          for (final (label, values) in placeLines(api![e.key]))
+            (label, values.join(' '))
+        else if (api![e.key] case {'knowledge': 'known', 'value': final value})
           (e.value, value is List ? value.join(' ') : '${value ?? ''}'),
     ];
   }
