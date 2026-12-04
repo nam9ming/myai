@@ -2,7 +2,7 @@
 
 ## 첨부 근거 계약 예시(`citizen-attachment-*.json`)
 
-`contracts/examples/`의 같은 이름 파일을 **그대로 복사**한 것이다. 내용을 고치지 않는다. 계약 예시가 바뀌면 다시 복사한다(`python3 tool/verify_sources.py`가 두 파일이 같은지 검사한다).
+`contracts/examples/`의 같은 이름 파일을 **그대로 복사**한 것이다. 내용을 고치지 않는다. 계약 예시가 바뀌면 다시 복사하고 아래 표의 SHA-256을 맞춘다. `python3 tool/verify_sources.py`가 네 파일을 모두 이 표의 값과 대조하고(값이 다르거나 표와 파일이 어긋나면 실패), 계약 예시가 같은 저장소에 있으면 그 파일과도 견준다.
 
 - 출처: 브랜치 `contracts/attachment-evidence`(커밋 `2d7c2fb`)의 `contracts/examples/`, 계약 문서 `contracts/citizen-attachment-evidence.md`
 - 복사한 날: 2026-12-05
