@@ -289,6 +289,94 @@ void main() {
       expect(_pick(query), _pick(const NoticeQuery()));
     });
 
+    test('시제품 순서는 관심 동네 가점 없이 같은 점수에서 원래 순서를 지킨다', () {
+      final items = prototype().items;
+      List<String> ids(
+        NoticeQuery query, [
+        Preferences settings = const Preferences(),
+      ]) => [
+        for (final n in filterNotices(
+          items,
+          query,
+          settings,
+          DateTime(2026, 11, 16),
+        ))
+          n.id,
+      ];
+      const relevant = [
+        'edu-pottery',
+        'evt-book',
+        'evt-market',
+        'edu-digital',
+        'sup-youth',
+        'sup-house',
+        'sup-business',
+        'traffic-road',
+        'traffic-bus',
+        'life-library',
+        'edu-photo',
+        'evt-music',
+        'sup-closed',
+        'life-recycle',
+        'life-unknown',
+        'evt-cancel',
+      ];
+      expect(ids(const NoticeQuery(sort: 'relevant')), relevant);
+      expect(
+        ids(
+          const NoticeQuery(sort: 'relevant'),
+          const Preferences(district: '공도읍'),
+        ),
+        relevant,
+      );
+      // 홈(관심 동네로 거른 관련순)과 대표 포스터의 앞 4건.
+      expect(
+        ids(
+          const NoticeQuery(district: '공도읍', sort: 'relevant'),
+          const Preferences(district: '공도읍'),
+        ),
+        [
+          'edu-digital',
+          'sup-youth',
+          'sup-house',
+          'sup-business',
+          'evt-music',
+          'sup-closed',
+          'life-recycle',
+        ],
+      );
+      expect(ids(const NoticeQuery(sort: 'deadline')).take(10), [
+        'sup-closed',
+        'sup-house',
+        'edu-pottery',
+        'edu-photo',
+        'edu-digital',
+        'sup-business',
+        'sup-youth',
+        'evt-book',
+        'evt-market',
+        'traffic-road',
+      ]);
+      expect(ids(const NoticeQuery(sort: 'start')), [
+        'traffic-road',
+        'life-recycle',
+        'evt-cancel',
+        'evt-book',
+        'traffic-bus',
+        'evt-market',
+        'life-library',
+        'edu-pottery',
+        'edu-photo',
+        'evt-music',
+        'edu-digital',
+        'sup-business',
+        'sup-youth',
+        'sup-house',
+        'sup-closed',
+        'life-unknown',
+      ]);
+    });
+
     test('예전 저장본의 연령·성별을 읽고 다시 저장할 때 지킨다', () {
       final old = Preferences.fromJson({
         'onboarded': true,

@@ -614,15 +614,18 @@ List<Notice> filterNotices(
   }).toList();
   int score(Notice n) =>
       (n.allCategories.any(settings.interests.contains) ? 10 : 0) +
-      (n.confirmedIn(settings.district) ? 5 : 0) +
+      // 관심 동네 가점·게시일 순은 시민 공지만. 시제품은 예전 관련순을 그대로 둔다.
+      (n.citizen && n.confirmedIn(settings.district) ? 5 : 0) +
       (settings.age.isNotEmpty && n.age.contains(settings.age) ? 2 : 0) -
       (n.cancelled
           ? 100
           : n.uncertain
           ? 50
           : 0);
-  // 게시일 최신 → 게시일 미상 → event_id. 같은 자료를 다시 받아도 순서가 같다.
+  final order = {for (final (i, n) in result.indexed) n.id: i};
+  // 게시일 최신 → 게시일 미상 → event_id. 같은 자료를 다시 받아도 순서가 같다. 시제품은 원래 순서.
   int latest(Notice a, Notice b) {
+    if (!a.citizen) return order[a.id]!.compareTo(order[b.id]!);
     final x = a.publishedDate, y = b.publishedDate;
     if (x != y) return x == null ? 1 : (y == null ? -1 : y.compareTo(x));
     return a.id.compareTo(b.id);
