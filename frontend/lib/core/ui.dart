@@ -733,7 +733,9 @@ class NoticeCard extends StatefulWidget {
   final Notice notice;
   // 지금 고른·검색한 읍면동(여러 지역 공지에서 그 읍면동을 먼저 보인다).
   final String? focus;
-  const NoticeCard(this.notice, {super.key, this.focus});
+  // 이 카드가 목록에 든 이유(검색 일치 위치·내 관심순 이유). 없으면 줄을 만들지 않는다.
+  final String? note;
+  const NoticeCard(this.notice, {super.key, this.focus, this.note});
   @override
   State<NoticeCard> createState() => _NoticeCardState();
 }
@@ -761,6 +763,16 @@ class _NoticeCardState extends State<NoticeCard> {
           '${n.agency} · ${n.districtLabelFor(widget.focus)}',
           style: type(small ? 10 : 11, color: Palette.sub),
         ),
+        if (n.otherCategories.isNotEmpty)
+          Text(
+            '관련 분야: ${n.allCategories.map((c) => categories[c] ?? c).join(', ')}',
+            style: type(small ? 10 : 11, color: Palette.sub),
+          ),
+        if (widget.note != null)
+          Text(
+            widget.note!,
+            style: type(small ? 10 : 11, color: Palette.green),
+          ),
         const SizedBox(height: 6),
         ConstrainedBox(
           constraints: BoxConstraints(
@@ -908,6 +920,8 @@ class NoticeGrid extends StatefulWidget {
   final String? memory;
   // 지금 고른·검색한 읍면동. 카드가 여러 지역 공지에서 이 읍면동을 먼저 보인다.
   final String? focus;
+  // 카드마다 덧붙일 한 줄(NoticeCard.note).
+  final String? Function(Notice)? note;
   const NoticeGrid(
     this.notices, {
     super.key,
@@ -915,6 +929,7 @@ class NoticeGrid extends StatefulWidget {
     this.step,
     this.memory,
     this.focus,
+    this.note,
   });
   @override
   State<NoticeGrid> createState() => _NoticeGridState();
@@ -969,6 +984,7 @@ class _NoticeGridState extends State<NoticeGrid> {
                           visible[i],
                           key: ValueKey(visible[i].id),
                           focus: widget.focus,
+                          note: widget.note?.call(visible[i]),
                         ),
                       ),
                     ],

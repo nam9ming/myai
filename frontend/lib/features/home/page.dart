@@ -64,9 +64,10 @@ class HomePage extends StatelessWidget {
     final env = AppContext.of(context), app = env.state;
     final local = filterNotices(
       app.current,
+      // 홈은 관심 분야·확인된 관심 동네를 먼저, 같으면 최신 게시일 순으로 모은다.
       app.isPrototype || app.mode == 'api'
-          ? NoticeQuery(district: app.settings.district)
-          : const NoticeQuery(),
+          ? NoticeQuery(district: app.settings.district, sort: 'relevant')
+          : const NoticeQuery(sort: 'relevant'),
       app.settings,
       app.day,
     );
@@ -86,7 +87,9 @@ class HomePage extends StatelessWidget {
     // api 홈 상단 그림 카드: 교육·행사 공지 4건(분류 그림).
     final learn = app.mode == 'api'
         ? local
-              .where((n) => n.category == 'education' || n.category == 'event')
+              .where(
+                (n) => n.allCategories.any(['education', 'event'].contains),
+              )
               .take(4)
               .toList()
         : const <Notice>[];
@@ -126,7 +129,10 @@ class HomePage extends StatelessWidget {
                 '/list',
                 closing != null
                     ? deadlineQuery.params
-                    : NoticeQuery(district: app.settings.district).params,
+                    : NoticeQuery(
+                        district: app.settings.district,
+                        sort: 'relevant',
+                      ).params,
               ),
             ),
             const SizedBox(height: 32),

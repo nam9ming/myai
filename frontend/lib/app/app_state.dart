@@ -255,6 +255,12 @@ class AppState extends ChangeNotifier {
       _placesRetry ??= _retryOrReload().whenComplete(() => _placesRetry = null);
   Future<void>? _placesRetry;
 
+  /// 목록은 받았는데 장소(동네)를 못 받았는지. 이때 동네 0건은 실제 0건이 아니다.
+  bool get placesMissing => switch (repository) {
+    final CitizenNoticeRepository r => r.placesMissing,
+    _ => false,
+  };
+
   Future<void> _retryOrReload() async {
     try {
       await _retryPlaces();

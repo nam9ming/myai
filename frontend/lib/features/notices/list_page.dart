@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
@@ -36,10 +38,44 @@ class _NoticeListPageState extends State<NoticeListPage> {
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
-    final f = app.districts.contains(widget.query.district)
-        ? widget.query
-        : widget.query.copyWith(district: citywide);
-    final items = filterNotices(app.current, f, app.settings, app.day);
+    final api = app.mode == 'api';
+    // 주소의 동네가 먼저다. 없거나 모르는 값이면 api는 이 브라우저의 관심 동네를 쓴다(시제품은 전체).
+    final f = widget.query.copyWith(
+      district: app.districts.contains(widget.query.district)
+          ? widget.query.district
+          : api
+          ? app.settings.district
+          : '',
+    );
+    final district = f.district.isEmpty ? citywide : f.district;
+    // api 기본은 최신순. 내 관심순은 관심 분야·동네를 고른 사람만 고를 수 있다. 시제품은 관련순이 기본이다.
+    final sorts = {
+      if (api) 'latest': '최신순',
+      if (!api ||
+          app.settings.interests.isNotEmpty ||
+          app.settings.district != citywide)
+        'relevant': api ? '내 관심순' : '관련순',
+      'deadline': '마감순',
+      'start': '시작일순',
+    };
+    final sort = sorts.containsKey(f.sort) ? f.sort : sorts.keys.first;
+    final items = filterNotices(
+      app.current,
+      f.copyWith(sort: sort),
+      app.settings,
+      app.day,
+    );
+    // 장소를 못 받으면 동네를 가려낼 수 없다. 이때 동네 0건은 실제 0건이 아니라 조회 실패다.
+    final missing = api && app.placesMissing;
+    void retryPlaces() => unawaited(app.retryPlaces().catchError((_) {}));
+    String? note(Notice n) {
+      final parts = [
+        if (f.q.isNotEmpty) '일치: ${(n.matchedFields(f.q) ?? []).join(', ')}',
+        if (api && sort == 'relevant') ...interestReasons(n, app.settings),
+      ];
+      return parts.isEmpty ? null : parts.join(' · ');
+    }
+
     final beforeSearch =
         widget.search &&
         f.q.isEmpty &&
@@ -57,7 +93,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
               (['education', 'support', 'life'].contains(f.category) ||
                   interpretive ||
                   f.q.isNotEmpty ||
-                  f.district != citywide);
+                  district != citywide);
     final chips = <(String, NoticeQuery)>[
       if (f.category != 'all')
         (categories[f.category]!, f.copyWith(category: 'all')),
@@ -66,7 +102,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
       if (f.open) ('모집 중', f.copyWith(open: false)),
       if (f.period != 'all')
         (f.period == 'week' ? '이번 주 진행' : '7일 내 마감', f.copyWith(period: 'all')),
-      if (f.district != citywide) (f.district, f.copyWith(district: citywide)),
+      if (district != citywide)
+        ('동네: $district', f.copyWith(district: citywide)),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -89,7 +126,9 @@ class _NoticeListPageState extends State<NoticeListPage> {
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               labelText: '소식 검색',
-              hintText: '소식, 기관, 대상, 동네로 검색',
+              hintText: api
+                  ? '제목, 기관, 대상, 동네, 신청 방법, 장소로 검색'
+                  : '소식, 기관, 대상, 동네로 검색',
               prefixIcon: const Padding(
                 padding: EdgeInsets.all(14),
                 child: UiIcon('search'),
@@ -148,8 +187,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
               SizedBox(
                 width: 145,
                 child: DropdownButtonFormField<String>(
-                  initialValue: f.sort,
-                  key: ValueKey(f.sort),
+                  initialValue: sort,
+                  key: ValueKey(sort),
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: '정렬',
@@ -159,11 +198,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
                     ),
                   ),
                   items: [
-                    for (final e in const {
-                      'relevant': '관련순',
-                      'deadline': '마감순',
-                      'start': '시작일순',
-                    }.entries)
+                    for (final e in sorts.entries)
                       DropdownMenuItem(
                         value: e.key,
                         child: Text(e.value, style: type(12)),
@@ -175,11 +210,24 @@ class _NoticeListPageState extends State<NoticeListPage> {
             ],
           ),
           const SizedBox(height: 16),
-          if (chips.isNotEmpty) ...[
+          if (chips.isNotEmpty || api) ...[
             Wrap(
               spacing: 8,
               runSpacing: 5,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                // 지금 적용한 동네. 안성시 전체일 때 관심 동네가 있으면 그 동네로 돌아갈 수 있다.
+                if (api && district == citywide)
+                  app.settings.district == citywide
+                      ? Text('동네: $citywide', style: type(12))
+                      : UiButton(
+                          '동네: $citywide · ${app.settings.district}만 보기',
+                          quiet: true,
+                          icon: 'pin',
+                          onTap: () => _apply(
+                            f.copyWith(district: app.settings.district),
+                          ),
+                        ),
                 for (final chip in chips)
                   UiButton(
                     chip.$1,
@@ -187,11 +235,12 @@ class _NoticeListPageState extends State<NoticeListPage> {
                     icon: 'close',
                     onTap: () => _apply(chip.$2),
                   ),
-                UiButton(
-                  '조건 초기화',
-                  quiet: true,
-                  onTap: () => _apply(f.resetConditions()),
-                ),
+                if (chips.isNotEmpty)
+                  UiButton(
+                    '조건 초기화',
+                    quiet: true,
+                    onTap: () => _apply(f.resetConditions()),
+                  ),
               ],
             ),
             const SizedBox(height: 16),
@@ -218,7 +267,22 @@ class _NoticeListPageState extends State<NoticeListPage> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  if (items.isEmpty)
+                  if (missing && district == citywide) ...[
+                    Text(
+                      '동네 정보를 불러오지 못해 지역이 ‘지역 확인 필요’로 보여요.',
+                      style: type(12, color: Palette.sub),
+                    ),
+                    UiButton('동네 정보 다시 불러오기', quiet: true, onTap: retryPlaces),
+                    const SizedBox(height: 12),
+                  ],
+                  if (missing && district != citywide)
+                    EmptyPanel(
+                      '동네 정보를 불러오지 못했어요.',
+                      '$district 소식인지 확인할 수 없어요. 다시 불러오거나 안성시 전체에서 찾아보세요.',
+                      action: '동네 정보 다시 불러오기',
+                      onTap: retryPlaces,
+                    )
+                  else if (items.isEmpty)
                     EmptyPanel(
                       '조건에 맞는 소식이 없어요.',
                       '검색어나 필터를 바꿔 다시 살펴보세요.',
@@ -234,11 +298,13 @@ class _NoticeListPageState extends State<NoticeListPage> {
                       // 상세에서 돌아와도 펼쳐 둔 건수를 그대로 둔다(같은 조건일 때).
                       memory: '${widget.search}|${f.params}',
                       // 고른 동네, 아니면 검색어가 읍면동 이름일 때 그 읍면동을 카드에 먼저 보인다.
-                      focus: f.district != citywide
-                          ? f.district
-                          : app.districts.contains(f.q.trim())
-                          ? f.q.trim()
-                          : null,
+                      focus: district != citywide
+                          ? district
+                          : f.q
+                                .split(' ')
+                                .where(app.districts.contains)
+                                .firstOrNull,
+                      note: note,
                     ),
                 ],
               ),

@@ -335,7 +335,11 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ),
                 ),
-                IconAction('search', '검색', onTap: () => env.go('/search')),
+                IconAction(
+                  'search',
+                  '검색',
+                  onTap: () => env.go('/search', _districtParam()),
+                ),
                 IconAction(
                   'bookmark',
                   '관심정보',
@@ -381,8 +385,10 @@ class _AppShellState extends State<AppShell> {
                   label: e.value,
                   icon: icons[e.key]!,
                   selected: selected == e.key,
-                  onTap: () =>
-                      env.go('/list', e.key == 'all' ? {} : {'cat': e.key}),
+                  onTap: () => env.go('/list', {
+                    if (e.key != 'all') 'cat': e.key,
+                    ..._districtParam(),
+                  }),
                 ),
               ),
           ],
@@ -390,6 +396,12 @@ class _AppShellState extends State<AppShell> {
       ),
     );
   }
+
+  // 목록·검색의 주소에 적힌 동네를 분야 탭·검색으로 옮길 때도 유지한다(없으면 관심 동네 기본).
+  Map<String, String> _districtParam() => {
+    if (widget.route.params['district'] case final district?)
+      'district': district,
+  };
 
   Widget _mobileNav(BuildContext context) {
     final env = AppContext.of(context);

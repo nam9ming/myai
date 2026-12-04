@@ -485,7 +485,9 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            categories[n.category] ?? '공개 소식',
+            categories[n.category] == null
+                ? '공개 소식'
+                : n.allCategories.map((c) => categories[c] ?? c).join(' · '),
             style: type(12, color: Palette.green, weight: FontWeight.w500),
           ),
           NoticeBadge(n),

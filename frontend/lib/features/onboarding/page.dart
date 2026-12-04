@@ -284,39 +284,47 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     ),
                   ),
                   const SizedBox(height: 25),
-                  _primary('다음', () => _step(5)),
-                  _secondary('지금 바로 둘러보기', () => _finish()),
+                  // api 모드는 연령·성별이 순서에 쓰이지 않아 묻지 않고 바로 시작한다.
+                  if (app.mode == 'api')
+                    _primary('시작하기', () => _finish())
+                  else ...[
+                    _primary('다음', () => _step(5)),
+                    _secondary('지금 바로 둘러보기', () => _finish()),
+                  ],
                 ] else if (step == 6) ...[
                   _symbol('pin'),
                   _title('${draft.province} ${draft.city} 소식이 맞으세요?'),
                   _intro('이 지역의 소식을 보거나 지도에서 다른 지역을 고를 수 있어요.'),
                   const SizedBox(height: 16),
-                  _primary('네', () => _step(7)),
+                  _primary('네', () => app.mode == 'api' ? _finish() : _step(7)),
                   _secondary('아니오', () => _step(0)),
                 ] else ...[
                   _title('조금 더\n나에게 맞게.'),
                   _intro('선택한 정보는 추천 순서를 정하는 데 참고해요.'),
-                  _label('연령대 · 선택'),
-                  _choices(
-                    ages,
-                    draft.age,
-                    (v) => setState(
-                      () => app.onboarding = app.onboarding.copyWith(
-                        age: v == draft.age || v == '선택 안 함' ? '' : v,
+                  // 연령·성별은 api 공지에 쓰이지 않아 숨긴다. 저장된 값은 그대로 읽고 다시 저장한다.
+                  if (app.mode != 'api') ...[
+                    _label('연령대 · 선택'),
+                    _choices(
+                      ages,
+                      draft.age,
+                      (v) => setState(
+                        () => app.onboarding = app.onboarding.copyWith(
+                          age: v == draft.age || v == '선택 안 함' ? '' : v,
+                        ),
                       ),
                     ),
-                  ),
-                  _label('성별 · 선택'),
-                  _choices(
-                    genders,
-                    draft.gender,
-                    (v) => setState(
-                      () => app.onboarding = app.onboarding.copyWith(
-                        gender: v == draft.gender || v == '선택 안 함' ? '' : v,
+                    _label('성별 · 선택'),
+                    _choices(
+                      genders,
+                      draft.gender,
+                      (v) => setState(
+                        () => app.onboarding = app.onboarding.copyWith(
+                          gender: v == draft.gender || v == '선택 안 함' ? '' : v,
+                        ),
                       ),
                     ),
-                  ),
-                  _fine('성별은 현재 추천 순서에 사용하지 않아요.\n실제 신청 자격은 상세에서 확인해주세요.'),
+                    _fine('성별은 현재 추천 순서에 사용하지 않아요.\n실제 신청 자격은 상세에서 확인해주세요.'),
+                  ],
                   const SizedBox(height: 15),
                   Row(
                     children: [
