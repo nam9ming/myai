@@ -269,10 +269,27 @@ class Notice {
       application: texts('application_period'),
       published: published,
     );
+    // 새 선택 키(attachments·other_periods·locator·purpose·check_note·place_purposes)는 응답째 api에 담기고
+    // 상세 화면이 CitizenDetail로 읽는다. 목록·저장 카드가 쓰는 아래 값들은 그 키와 상관없이 그대로다.
     final raw = jsonDecode(jsonEncode(j)) as Map<String, dynamic>
       ..['citizen'] = true
       ..['source_refs'] = refs;
     if (history != null) raw['citizen_history'] = history;
+    // 제출처·방문 접수처는 상세에만 보이고 지도 핀에는 쓰지 않는다(계약 결정 4).
+    // 서버 /places가 먼저 빼지만, 응답에 남아 있어도 핀이 생기지 않게 같은 기준으로 한 번 더 거른다.
+    final pairs =
+        (j['locations'] is Map &&
+                    (j['locations'] as Map)['place_purposes'] is List
+                ? (j['locations'] as Map)['place_purposes'] as List
+                : const [])
+            .whereType<Map>();
+    Set<String> placed(Set<String> codes) => {
+      for (final p in pairs)
+        if (codes.contains(p['code']) && p['value'] is String)
+          p['value'] as String,
+    };
+    final offices = placed(const {'submission', 'application_office'})
+        .difference(placed(const {'event_venue', 'project_area'}));
     return Notice(
       id: j['event_id'] as String,
       category:
@@ -318,6 +335,7 @@ class Notice {
           .whereType<Map>()
           .map((p) => NoticePlace.fromJson(Map<String, dynamic>.from(p)))
           .whereType<NoticePlace>()
+          .where((p) => !offices.contains(p.label))
           .toList(),
     );
   }
@@ -438,8 +456,22 @@ const citizenFactLabels = {
   'lifecycle': '진행·취소',
 };
 
+/// 다 확인하지 못한 첨부가 있는지. 전체를 읽었고(read) 공개된(public) 첨부만 확인한 것으로 센다.
+/// 형식이 틀린 항목은 확인하지 못한 것으로 본다(미기재로 잘못 단정하지 않게).
+bool attachmentsNeedCheck(List attachments) => attachments.any(
+  (a) => a is! Map || a['read_status'] != 'read' || a['disclosure'] != 'public',
+);
+
 /// 시민 FieldValue를 화면 글자로 바꾼다. 값은 원문 그대로이며 knowledge별 문구는 해석하지 않은 상태를 알린다.
-String? citizenFactText(dynamic field, {String notStated = '확인한 자료에 미기재'}) {
+///
+/// [attachments]는 상세 응답의 `notice.attachments`다(목록 응답에는 없다). 배열이 아니면(키 생략·null)
+/// 첨부를 확인하지 않은 기존 공개본이라 [notStated]를 그대로 쓰고, 배열이면 계약의 표대로 고른다:
+/// 첨부가 없거나 모두 확인했으면 '확인한 자료에 미기재', 다 확인하지 못한 첨부가 있으면 '첨부파일 확인 필요'.
+String? citizenFactText(
+  dynamic field, {
+  String notStated = '확인한 자료에 미기재',
+  Object? attachments,
+}) {
   if (field is! Map) return null;
   final value = field['value'];
   return switch (field['knowledge']) {
@@ -449,7 +481,12 @@ String? citizenFactText(dynamic field, {String notStated = '확인한 자료에 
                 ? '없음 (명시됨)'
                 : value.map((e) => e.toString()).join(' · '))
           : value?.toString(),
-    'not_stated' => notStated,
+    'not_stated' =>
+      attachments is! List
+          ? notStated
+          : attachmentsNeedCheck(attachments)
+          ? '첨부파일 확인 필요'
+          : '확인한 자료에 미기재',
     'ambiguous' => '원문 확인 필요',
     'not_applicable' => '해당 없음',
     _ => null,

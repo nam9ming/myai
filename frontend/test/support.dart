@@ -12,6 +12,22 @@ import 'package:yeogi_it/data/repositories.dart';
 Map<String, dynamic> fixture(String name) =>
     jsonDecode(File('test/fixtures/$name').readAsStringSync())
         as Map<String, dynamic>;
+
+/// 상세 응답과 같은 공개본의 목록 응답을 만든다. 계약대로 목록의 공지에는 attachments가 없고 나머지 키는 상세와 같다.
+Map<String, dynamic> listFromDetail(Map<String, dynamic> detail) {
+  final data = Map<String, dynamic>.from(detail['data'] as Map);
+  final notice = Map<String, dynamic>.from(data.remove('notice') as Map)
+    ..remove('attachments');
+  data.remove('history');
+  return {
+    ...detail,
+    'data': {
+      ...data,
+      'notices': [notice],
+    },
+  };
+}
+
 PrototypeData prototype() => PrototypeData(
   jsonDecode(File('assets/prototype/notices.json').readAsStringSync()),
 );

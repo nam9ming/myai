@@ -70,6 +70,49 @@ curl -s https://noctide.dev/api/v1/citizen/notices -o /tmp/notices.json
 NOTICES_JSON=/tmp/notices.json flutter test tool/last_dates_report_test.dart
 ```
 
+## 첨부 근거 표시
+
+시민 상세는 공지 본문에 없어 첨부에서 확인한 값과 그 근거를 함께 보여 줍니다. 계약은 [citizen-attachment-evidence.md](../contracts/citizen-attachment-evidence.md)입니다(통합 전에는 `contracts/attachment-evidence` 브랜치). 아직 운영 응답에는 새 키가 없고, 계약 예시와 합성 자료로만 확인했습니다.
+
+새 표시는 키마다 그 키가 있을 때만 켜집니다. 키가 없거나 `null`인 기존 공개본은 지금 화면과 같습니다(변경 전후 캡처가 픽셀 단위로 같음).
+
+| 새 표시 | 켜지는 조건 |
+| --- | --- |
+| 이름 뒤 용도('신청 기간 · 열람 및 의견서 제출 기간') | 그 사실에 `purpose`가 있음 |
+| `확인 필요 · {메모}`(값은 맞고 다른 표기가 있음) | `known`이고 `check_note`가 있음 |
+| 장소 줄 나눔: 장소 / 사업 대상지 / 방문 접수처 / 제출처 | `locations.place_purposes`가 배열 |
+| 맨 아래 '그 밖의 기간' 줄 | `other_periods`가 비어 있지 않음 |
+| 미기재 문구 둘째·셋째 갈래, 출처 카드에서 첨부 문서 제외, 충돌 문장 나란히 | `attachments`가 배열(`[]` 포함) |
+| 출처 꼬리표(`근거 4 · 첨부 4항`), 문서별 근거 묶음, 첨부 머리, 요약의 '첨부' 줄 | `attachments`가 비어 있지 않은 배열 |
+
+- **미기재 세 갈래.** `attachments`가 없으면 지금처럼 '확인한 자료에 미기재'와 첨부 안내 줄, 첨부가 없거나 모두 확인했으면 안내 줄 없이 '확인한 자료에 미기재', 다 확인하지 못했거나 공개하지 않는 첨부가 있으면 '첨부파일 확인 필요'와 그 첨부로 가는 단추입니다. 어느 경우에도 비용을 '무료'로 채우지 않습니다.
+- **원문 근거.** 본문 문서 → 그 첨부(원문 순서) 순으로 묶고, 첨부 파일 하나가 묶음의 머리입니다. 머리에는 파일명(없으면 '공개하지 않는 첨부'), 아이콘과 상태 글자, 역할, 사유, 열기 단추가 있습니다. 서식의 근거는 문장으로 만들지 않고, 공개하지 않는 첨부에는 여는 단추를 두지 않습니다. 첨부가 5개 이상이면 모두 확인했고 근거로 쓰이지 않은 첨부만 접습니다.
+- **근거 번호.** 첨부가 있는 공개본은 화면에 놓인 문서 순서로 매깁니다. 기존 공개본은 지금처럼 사실에서 처음 쓰인 순서입니다.
+- **충돌.** 모호한 사실의 근거 문장이 서로 다르면 값 대신 문장을 같은 모양의 카드로 나란히 둡니다(좁거나 글자를 키우면 위아래).
+- **지난 소식 숨김.** `other_periods`는 계산에 넣지 않습니다. 남풍저수지 예시는 2026-12-12까지 보이고 12-13부터 숨습니다(`test/dates_test.dart`).
+- **지도.** 제출처·방문 접수처(`submission`·`application_office`)는 서버 `/places`가 빼고, 응답에 남아 있어도 핀을 만들지 않습니다. 동네 필터의 읍면동은 서버 값을 그대로 씁니다.
+
+코드는 `lib/data/citizen_detail.dart`(표시 규칙을 옮긴 읽기 모델), `lib/data/models.dart`의 `citizenFactText(field, attachments:)`, `lib/features/notices/detail_page.dart`에 있습니다. 목록·저장 카드가 쓰는 `Notice`의 글자(`applicationText`·`scheduleText`·`costText`·`place`)는 바꾸지 않았습니다.
+
+시험은 `test/attachment_evidence_test.dart`입니다. 자료는 계약 예시를 그대로 복사한 `test/fixtures/citizen-attachment-*.json`이고([출처](test/fixtures/README.md)), 그 밖의 상태는 시험 안에서 고친 합성 자료입니다.
+
+화면은 상세 응답 하나만 폴더에 `detail.json`으로 두고 찍을 수 있습니다. 목록은 그 상세로 만들고 장소·변경은 빈 응답을 씁니다.
+
+```bash
+mkdir -p /tmp/att && cp test/fixtures/citizen-attachment-partial.json /tmp/att/detail.json
+UX_JSON_DIR=/tmp/att UX_OUT=../data/private/design-drafts/<폴더> UX_LABEL=partial UX_FIT=1 flutter test tool/ux_capture_test.dart --plain-name "상세 캡처"
+```
+
+`UX_FIT=1`은 '-full' 이미지를 내용 높이에 맞추고, `UX_SCALE=2`는 글자를 200%로 키우며, `UX_TAP="4개 모두 확인 필요"`는 그 글자를 누른 직후(이동·강조 중)를 찍습니다.
+
+알려진 한계:
+
+- `Notice.place`는 `place_purposes`를 모릅니다(제출처만 있는 공지도 그 값이 들어 있음). 지금은 상세 요약만 이 값을 쓰고 요약은 줄 이름을 따로 정하지만, 이 값을 '장소'로 보여 주는 화면(쇼츠형 상세 등)을 합칠 때는 줄 이름을 맞춰야 합니다.
+- 요약 카드의 이름 칸(68px)은 글자를 키우면 '신청 기간'을 두 줄로 꺾습니다(기존 한계). 장소 줄을 나눈 카드는 키운 만큼 이름과 값 사이만 띄웁니다.
+- '달라진 내용'은 사실 12개만 비교합니다. `other_periods`와 첨부 상태의 변경은 나오지 않습니다.
+- `locations.purpose`는 장소 줄이 하나일 때만 덧붙입니다. 줄이 둘 이상이면 어느 줄의 용도인지 계약에 없습니다.
+- 실제 화면 읽기 프로그램과 실제 브라우저에서는 확인하지 않았습니다(위젯 시험과 위젯 캡처로 확인).
+
 ## 의존성과 자산
 
 | 직접 패키지 | 고정 버전 | 용도와 대안 |

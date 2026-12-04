@@ -1,0 +1,449 @@
+import 'models.dart';
+
+// 시민 상세의 '첨부 근거 표시'를 그리기 위한 읽기 모델(계약: contracts/citizen-attachment-evidence.md).
+// 새 선택 키는 키마다 그 키가 있을 때만 표시를 켠다. 키가 없거나 null인 기존 공개본은 줄·문구·근거 번호가 지금과 같다.
+
+const placePurposeLabels = {
+  'event_venue': '장소',
+  'project_area': '사업 대상지',
+  'application_office': '방문 접수처',
+  'submission': '제출처',
+};
+const attachmentRoleLabels = {'notice': '공고문', 'form': '서식', 'other': '기타 자료'};
+const _bodyHeadings = {
+  'original': '공지 본문',
+  'correction': '정정 공고 본문',
+  'cancellation': '취소 공고 본문',
+  'repost': '재공고 본문',
+};
+const _bodyTails = {
+  'original': '본문',
+  'correction': '정정 공고',
+  'cancellation': '취소 공고',
+  'repost': '재공고',
+};
+
+String? _text(dynamic value) => value is String ? value : null;
+
+/// 근거 위치 글자: '4항', '1쪽 표1 2행 2열', '그림 1'(계약 문서의 예와 같은 꼴). 위치가 없으면 빈 글자.
+String locatorText(dynamic locator) {
+  if (locator is! Map) return '';
+  final table = locator['table'], row = locator['row'], col = locator['column'];
+  return [
+    if (locator['page'] is int) '${locator['page']}쪽',
+    if (locator['kind'] == 'table_cell' &&
+        table is int &&
+        row is int &&
+        col is int)
+      '표$table $row행 $col열'
+    else if (locator['kind'] == 'image' && locator['image'] is int)
+      '그림 ${locator['image']}'
+    else if (locator['item'] is String)
+      '${locator['item']}항',
+  ].join(' ');
+}
+
+/// 장소 쌍 `{value, code, evidence_ids}`. 하나라도 형식이 틀리면 나누지 않는다(용도를 추정하지 않는다).
+List<Map>? _placePairs(dynamic value) {
+  if (value is! List || value.isEmpty) return null;
+  for (final p in value) {
+    if (p is! Map || p['value'] is! String || p['code'] is! String) return null;
+  }
+  return value.cast<Map>();
+}
+
+/// 장소(`locations`)의 쌍이 모두 한 가지 용도일 때 그 줄 이름. 쌍이 없거나 용도가 섞였으면 null.
+String? placeLabel(dynamic locations) {
+  final pairs = locations is Map && locations['knowledge'] == 'known'
+      ? _placePairs(locations['place_purposes'])
+      : null;
+  final codes = {for (final p in pairs ?? const <Map>[]) p['code']};
+  return codes.length == 1 ? placePurposeLabels[codes.single] : null;
+}
+
+/// 첨부 하나(`notice.attachments[]`). 형식이 틀린 값은 모르는 것(null·확인 전·비공개)으로 읽는다.
+class CitizenAttachment {
+  final String? parentVersionId,
+      fileName,
+      officialUrl,
+      fileSha256,
+      documentVersionId,
+      statusReason;
+  final int position;
+  final String role, readStatus;
+  final bool restricted;
+  const CitizenAttachment({
+    this.parentVersionId,
+    this.position = 0,
+    this.fileName,
+    this.officialUrl,
+    this.fileSha256,
+    this.documentVersionId,
+    this.role = 'unknown',
+    this.readStatus = 'unread',
+    this.restricted = true,
+    this.statusReason,
+  });
+  factory CitizenAttachment.fromJson(dynamic json) {
+    // 항목 자체가 틀렸으면 빈 항목으로 읽는다. 항목마다 따로 만들어 서로 다른 첨부로 센다.
+    final j = json is Map ? json : const {};
+    return CitizenAttachment(
+      parentVersionId: _text(j['parent_document_version_id']),
+      position: j['position'] is int ? j['position'] as int : 0,
+      fileName: _text(j['file_name']),
+      officialUrl: _text(j['official_url']),
+      fileSha256: _text(j['file_sha256']),
+      documentVersionId: _text(j['document_version_id']),
+      role: _text(j['role']) ?? 'unknown',
+      readStatus: _text(j['read_status']) ?? 'unread',
+      // 공개(public)라고 밝힌 첨부만 공개로 다룬다.
+      restricted: j['disclosure'] != 'public',
+      statusReason: _text(j['status_reason']),
+    );
+  }
+
+  /// 전체를 확인했고 공개된 첨부([attachmentsNeedCheck]와 같은 기준).
+  bool get complete => readStatus == 'read' && !restricted;
+}
+
+/// '공지에서 확인한 내용'의 한 줄.
+class CitizenFactRow {
+  final String label;
+  final String? purpose;
+  final Map field;
+  final List<String> lines, evidenceIds;
+
+  /// '그 밖의 기간'(other_periods) 줄. 신청·진행 일정이 아니다.
+  final bool other;
+
+  /// place_purposes로 나눈 장소 줄.
+  final bool place;
+  const CitizenFactRow({
+    required this.label,
+    required this.field,
+    required this.lines,
+    required this.evidenceIds,
+    this.purpose,
+    this.other = false,
+    this.place = false,
+  });
+  bool get ambiguous => field['knowledge'] == 'ambiguous';
+  String? get reason => _text(field['reason']);
+
+  /// 값은 근거대로 맞지만 다른 표기가 있어 확인이 필요한 이유(known 값에만 쓴다).
+  String? get checkNote =>
+      field['knowledge'] == 'known' ? _text(field['check_note']) : null;
+}
+
+/// 원문 근거의 묶음 하나. 첨부를 확인하지 않은 기존 공개본은 머리 없는 묶음 하나다.
+class CitizenEvidenceGroup {
+  /// 본문 문서의 머리('공지 본문' 등).
+  final String? heading;
+
+  /// 첨부 묶음이면 그 첨부. 근거가 없으면 머리만 보인다.
+  final CitizenAttachment? attachment;
+  final List<String> ids;
+  const CitizenEvidenceGroup(this.ids, {this.heading, this.attachment});
+}
+
+class CitizenDetail {
+  final Map<String, dynamic> raw;
+
+  /// 화면 순서(본문 문서 순서 → 원문 첨부 순서)의 첨부. null이면 첨부를 확인하지 않은 기존 공개본이다.
+  final List<CitizenAttachment>? attachments;
+  final List<CitizenFactRow> rows;
+  final List<String> missing, notApplicable;
+  final Map<String, Map> evidence;
+  final Map<String, List<String>> usedBy;
+  final List<CitizenEvidenceGroup> groups;
+  final Map<String, int> number;
+
+  /// 근거 단추의 출처 꼬리표('첨부 4항', '본문', '첨부 1의 1쪽 4항'). 첨부가 없으면 비어 있다.
+  final Map<String, String> tails;
+  final Map<String, CitizenAttachment> attachmentOf;
+
+  /// 본문 문서의 출처(첨부 문서 제외).
+  final List<Map<String, dynamic>> bodies;
+
+  /// 접어 두는 첨부: 5개 이상일 때 모두 확인했고 위 사실의 근거로 쓰이지 않은 것만.
+  final Set<CitizenAttachment> folded;
+  const CitizenDetail._({
+    required this.raw,
+    required this.attachments,
+    required this.rows,
+    required this.missing,
+    required this.notApplicable,
+    required this.evidence,
+    required this.usedBy,
+    required this.groups,
+    required this.number,
+    required this.tails,
+    required this.attachmentOf,
+    required this.bodies,
+    required this.folded,
+  });
+
+  /// 문서별 묶음·꼬리표·첨부 머리는 첨부가 하나라도 있을 때만 쓴다.
+  bool get grouped => attachments?.isNotEmpty ?? false;
+
+  /// 다 확인하지 못한 첨부(미기재 항목이 '첨부파일 확인 필요'가 되는 이유).
+  List<CitizenAttachment> get attention => [
+    for (final a in attachments ?? const <CitizenAttachment>[])
+      if (!a.complete) a,
+  ];
+
+  /// 요약 카드의 값. 첨부를 확인한 공개본만 고른다(null이면 기존 문구를 그대로 쓴다).
+  String? summary(String key) => attachments == null
+      ? null
+      : citizenFactText(raw[key], attachments: raw['attachments']);
+  String? purpose(String key) =>
+      raw[key] is Map ? _text((raw[key] as Map)['purpose']) : null;
+  bool checkNoted(String key) =>
+      raw[key] is Map &&
+      (raw[key] as Map)['knowledge'] == 'known' &&
+      (raw[key] as Map)['check_note'] is String;
+
+  /// [api]는 `Notice.api`(상세 notice에 source_refs를 더한 것)다.
+  factory CitizenDetail(Map<String, dynamic> api) {
+    final evidence = <String, Map>{
+      for (final e in (api['evidence'] as List? ?? []).whereType<Map>())
+        if (e['evidence_id'] is String && e['quote'] is String)
+          e['evidence_id'] as String: e,
+    };
+    List<String> ids(dynamic value) =>
+        (value is List ? value : const []).whereType<String>().toList();
+    List<String> lines(Map field) => switch (field['value']) {
+      final List list =>
+        list.isEmpty ? ['없음 (명시됨)'] : list.map((e) => '$e').toList(),
+      // 모호한 항목에 값이 없으면 '원문 확인 필요' 안내만 둔다(같은 말을 두 번 쓰지 않게).
+      null => field['knowledge'] == 'ambiguous' ? [] : ['원문 확인 필요'],
+      final value => ['$value'],
+    };
+
+    final rows = <CitizenFactRow>[];
+    final missing = <String>[], notApplicable = <String>[];
+    for (final entry in citizenFactLabels.entries) {
+      final field = api[entry.key];
+      final knowledge = field is Map ? field['knowledge'] : null;
+      if (field is Map && (knowledge == 'known' || knowledge == 'ambiguous')) {
+        final pairs = entry.key == 'locations' && knowledge == 'known'
+            ? _placePairs(field['place_purposes'])
+            : null;
+        if (pairs == null) {
+          rows.add(
+            CitizenFactRow(
+              label: entry.value,
+              purpose: _text(field['purpose']),
+              field: field,
+              lines: lines(field),
+              evidenceIds: ids(field['evidence_ids']),
+            ),
+          );
+          continue;
+        }
+        // 장소는 용도 코드별로 줄을 나눈다. 줄 순서는 코드가 처음 나온 순서다.
+        final byCode = <String, List<Map>>{};
+        for (final p in pairs) {
+          byCode.putIfAbsent(p['code'] as String, () => []).add(p);
+        }
+        for (final group in byCode.entries) {
+          rows.add(
+            CitizenFactRow(
+              label: placePurposeLabels[group.key] ?? entry.value,
+              // 줄이 둘 이상이면 용도가 어느 줄의 것인지 계약에 없어 붙이지 않는다.
+              purpose: byCode.length == 1 ? _text(field['purpose']) : null,
+              field: field,
+              lines: [for (final p in group.value) p['value'] as String],
+              evidenceIds: {
+                for (final p in group.value) ...ids(p['evidence_ids']),
+              }.toList(),
+              place: true,
+            ),
+          );
+        }
+      } else if (knowledge == 'not_applicable') {
+        final reason = (field as Map)['reason'];
+        notApplicable.add(
+          reason is String ? '${entry.value}: $reason' : entry.value,
+        );
+      } else {
+        missing.add(entry.value);
+      }
+    }
+    for (final field
+        in (api['other_periods'] is List ? api['other_periods'] as List : [])
+            .whereType<Map>()) {
+      if (field['knowledge'] != 'known' && field['knowledge'] != 'ambiguous') {
+        continue;
+      }
+      rows.add(
+        CitizenFactRow(
+          label: '그 밖의 기간',
+          purpose: _text(field['purpose']),
+          field: field,
+          lines: field['value'] == null ? [] : lines(field),
+          evidenceIds: ids(field['evidence_ids']),
+          other: true,
+        ),
+      );
+    }
+
+    final usedBy = <String, List<String>>{};
+    for (final row in rows) {
+      final name = row.other ? row.purpose ?? row.label : row.label;
+      for (final id in row.evidenceIds) {
+        if (!evidence.containsKey(id)) continue;
+        final names = usedBy.putIfAbsent(id, () => []);
+        if (!names.contains(name)) names.add(name);
+      }
+    }
+
+    final rawAttachments = api['attachments'];
+    final listed = rawAttachments is List
+        ? rawAttachments.map(CitizenAttachment.fromJson).toList()
+        : null;
+    final refs = [
+      for (final s in (api['source_refs'] as List? ?? []).whereType<Map>())
+        Map<String, dynamic>.from(s),
+    ];
+    final attachmentDocs = {
+      for (final a in listed ?? const <CitizenAttachment>[])
+        if (a.documentVersionId != null) a.documentVersionId!,
+    };
+    final bodies = [
+      for (final s in refs)
+        if (!attachmentDocs.contains(s['document_version_id'])) s,
+    ];
+    String roleOf(Map source) =>
+        (api['document_links'] is List ? api['document_links'] as List : [])
+            .whereType<Map>()
+            .where((l) => l['document_id'] == source['document_id'])
+            .map((l) => _text(l['role']))
+            .firstOrNull ??
+        'original';
+    List<CitizenAttachment> under(Map body) =>
+        (listed ?? const <CitizenAttachment>[])
+            .where((a) => a.parentVersionId == body['document_version_id'])
+            .toList()
+          ..sort((x, y) => x.position.compareTo(y.position));
+    // 본문을 찾지 못한 첨부도 빠뜨리지 않고 끝에 둔다.
+    final ordered = <CitizenAttachment>[for (final b in bodies) ...under(b)];
+    for (final a in listed ?? const <CitizenAttachment>[]) {
+      if (!ordered.contains(a)) ordered.add(a);
+    }
+    final attachmentOf = <String, CitizenAttachment>{
+      for (final e in evidence.entries)
+        for (final a in ordered)
+          if (a.documentVersionId != null &&
+              a.documentVersionId == e.value['document_version_id'])
+            e.key: a,
+    };
+
+    // 근거 번호. 기존 공개본은 사실에서 처음 쓰인 순서, 첨부가 있으면 화면에 놓인 문서 순서(본문 → 그 첨부)다.
+    final groups = <CitizenEvidenceGroup>[];
+    if (ordered.isEmpty) {
+      groups.add(
+        CitizenEvidenceGroup([
+          ...usedBy.keys,
+          for (final id in evidence.keys)
+            if (!usedBy.containsKey(id)) id,
+        ]),
+      );
+    } else {
+      List<String> from(String? version) => [
+        for (final e in evidence.entries)
+          if (version != null && e.value['document_version_id'] == version)
+            e.key,
+      ];
+      CitizenEvidenceGroup head(CitizenAttachment a) => CitizenEvidenceGroup(
+        // 서식의 근거는 문서 연결용(제목)이라 사실 근거가 아니다. 문장 상자를 만들지 않는다.
+        a.role == 'form' ? const [] : from(a.documentVersionId),
+        attachment: a,
+      );
+      final placed = <CitizenAttachment>{};
+      for (final body in bodies) {
+        final found = from(_text(body['document_version_id']));
+        if (found.isNotEmpty) {
+          groups.add(
+            CitizenEvidenceGroup(
+              found,
+              heading: bodies.length > 1
+                  ? _bodyHeadings[roleOf(body)] ?? '공지 본문'
+                  : '공지 본문',
+            ),
+          );
+        }
+        for (final a in under(body)) {
+          groups.add(head(a));
+          placed.add(a);
+        }
+      }
+      for (final a in ordered) {
+        if (!placed.contains(a)) groups.add(head(a));
+      }
+      // 출처에 없는 문서의 근거도 버리지 않고 끝에 둔다(서식 첨부의 근거는 위 규칙대로 뺀다).
+      final shown = {for (final g in groups) ...g.ids};
+      final rest = [
+        for (final id in evidence.keys)
+          if (!shown.contains(id) && !attachmentOf.containsKey(id)) id,
+      ];
+      if (rest.isNotEmpty) groups.add(CitizenEvidenceGroup(rest));
+    }
+    final number = <String, int>{};
+    for (final group in groups) {
+      for (final id in group.ids) {
+        number[id] = number.length + 1;
+      }
+    }
+
+    // 꼬리표의 첨부 순번은 근거가 실린 첨부가 둘 이상일 때만 붙인다('첨부 1의 1쪽 1항' 같은 숫자 겹침을 줄인다).
+    final several =
+        groups.where((g) => g.attachment != null && g.ids.isNotEmpty).length >
+        1;
+    final tails = <String, String>{};
+    if (ordered.isNotEmpty) {
+      for (final id in number.keys) {
+        final e = evidence[id]!, where = locatorText(e['locator']);
+        final a = attachmentOf[id];
+        if (a != null) {
+          tails[id] = several
+              ? '첨부 ${ordered.indexOf(a) + 1}${where.isEmpty ? '' : '의 $where'}'
+              : ['첨부', if (where.isNotEmpty) where].join(' ');
+          continue;
+        }
+        final body = bodies
+            .where((s) => s['document_version_id'] == e['document_version_id'])
+            .firstOrNull;
+        tails[id] = [
+          bodies.length > 1 && body != null
+              ? _bodyTails[roleOf(body)] ?? '본문'
+              : '본문',
+          if (where.isNotEmpty) where,
+        ].join(' ');
+      }
+    }
+    final usedDocs = {
+      for (final id in usedBy.keys) evidence[id]!['document_version_id'],
+    };
+    return CitizenDetail._(
+      raw: api,
+      attachments: listed == null ? null : ordered,
+      rows: rows,
+      missing: missing,
+      notApplicable: notApplicable,
+      evidence: evidence,
+      usedBy: usedBy,
+      groups: groups,
+      number: number,
+      tails: tails,
+      attachmentOf: attachmentOf,
+      bodies: bodies,
+      folded: ordered.length < 5
+          ? const {}
+          : {
+              for (final a in ordered)
+                if (a.complete && !usedDocs.contains(a.documentVersionId)) a,
+            },
+    );
+  }
+}
