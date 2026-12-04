@@ -402,9 +402,8 @@ def _info(parser: _GosiParser, section: str, label: str) -> str | None:
     return match[1]
 
 
-def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:
-    """표시 문구를 그대로 보관한다. 번호가 바로 보기에만 있어 목록 항목과 머리 항목을 대조한다."""
-    url = gosi_detail_url(notice_id)
+def _parsed_detail(text: str, notice_id: str) -> _GosiParser:
+    gosi_detail_url(notice_id)  # HTML을 읽기 전에 번호 형식을 확인한다.
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError(f"{LABEL} HTML 형식이 올바르지 않습니다.")
     parser = _GosiParser(notice_id)
@@ -419,6 +418,18 @@ def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:
         raise ValueError(f"{LABEL} 본문 영역(view_cont)이 없습니다. 형식이 바뀌었습니다.")
     if not parser.file_section_seen:
         raise ValueError(f"{LABEL} 첨부 영역(view_file)이 없습니다. 형식이 바뀌었습니다.")
+    return parser
+
+
+def parse_gosi_attachments(text: str, *, notice_id: str) -> list[dict]:
+    """목록 행 대조 없이 상세의 첨부 후보만 읽는다(공개 공지 전체 첨부 수집용). 구조 검사는 상세 파서와 같다."""
+    return _parsed_detail(text, notice_id).attachments
+
+
+def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:
+    """표시 문구를 그대로 보관한다. 번호가 바로 보기에만 있어 목록 항목과 머리 항목을 대조한다."""
+    url = gosi_detail_url(notice_id)
+    parser = _parsed_detail(text, notice_id)
     title = _text(parser.parts.get("title", []))
     if not title:
         # 없는 번호도 HTTP 200과 빈 제목·항목의 같은 화면을 돌려준다.

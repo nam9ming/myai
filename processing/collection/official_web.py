@@ -183,10 +183,14 @@ def fetch_listing(category: str, page: int, begin: date | None, end: date | None
 
 
 def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str = _HOST,
-           source: str | None = None) -> bytes:
-    """`source`는 오류 문구에 쓰는 출처 이름이다. 없으면 기존 공식 웹 문구를 그대로 쓴다."""
+           source: str | None = None, received: dict | None = None, max_bytes: int = DETAIL_MAX_BYTES) -> bytes:
+    """`source`는 오류 문구에 쓰는 출처 이름이다. 없으면 기존 공식 웹 문구를 그대로 쓴다.
+
+    `received`를 주면 응답 상태 확인 전에 응답 머리를 담는다(크기 초과·오류 응답의 원인 기록용).
+    `max_bytes`는 `limit`로 줄 수 있는 최댓값이며 큰 첨부를 다시 받는 수집만 올린다.
+    """
     label = source or "공식 웹 상세"
-    if type(limit) is not int or not 1 <= limit <= DETAIL_MAX_BYTES:
+    if type(limit) is not int or not 1 <= limit <= max_bytes:
         raise ValueError("공식 웹 수집의 원문 크기 한도가 유효하지 않습니다.")
 
     headers = {
@@ -202,6 +206,8 @@ def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str 
                 headers["Content-Type"] = "application/x-www-form-urlencoded"
                 connection.request(method, path, body=body, headers=headers)
             with connection.getresponse() as response:
+                if received is not None:
+                    received.update((name.lower(), value) for name, value in response.getheaders())
                 if response.status != 200:
                     raise SourceHTTPError(response.status, source or "공식 웹")
                 if (response.getheader("Content-Encoding") or "identity").lower() != "identity":

@@ -209,6 +209,33 @@ python3.13 -B -m processing.collection.media store \
 
 시청·안성배움e·읍면동 공지는 `inspect --board city|edu|town-<경로 이름> --web-id <공지 번호>`로 같은 방식으로 보관한다(읍면동은 `--batch <묶음 이름>` 필수, 경로·주소 규칙은 아래 게시판 수집 절). 이때 `notice.json`에 `board`(`city`·`edu`·`town-<경로 이름>`)와 해당 게시판 상세 주소가 남고, `store`·D03 준비는 기록된 게시판의 주소와 파서로 다시 대조한다. 게시판 상세는 마크업이 같으므로 본문 영역 밖 `viewForm`의 게시판 주소(시청 `/portal/bbs/view.do?ptIdx=16&mId=0501010000`, 안성배움e `/edu/portal/bbs/view.do?ptIdx=300&mId=0901040000`, 읍면동 `/csc/<경로 이름>/bbs/view.do?ptIdx=16&mId=0500000000`)도 대조한다. 시청·안성배움e·읍면동은 이 표식이 반드시 있어야 하고, 도서관은 표식이 있으면 도서관 주소여야 한다. 도서관 기록은 `board` 없이 기존 형식을 유지한다. 읍면동 상세는 다른 읍면동 경로로도 열려 상세만으로는 소속을 알 수 없으므로, 읍면동 `inspect`는 같은 게시판 `board_batch` 묶음 이름을 `--batch`로 받는다. 그 묶음의 `batch.json`이 같은 게시판이고, 파싱에 성공한 목록 원본(`list-<페이지>.html`)의 해시가 기록과 같고, 그 원본을 지금 파서로 다시 읽은 번호 글·고정 글에 요청 번호가 있어야 상세를 요청한다. 묶음 이름은 `notice.json`의 `listing_batch`로 남고 `store`·D03 준비도 같은 대조를 다시 한다. 이 필드가 없는 이전 읍면동 기록은 거부되므로 `--batch`로 다시 받는다. 시청·안성배움e도 `--batch`를 주면 같은 대조를 한다. 첨부 주소는 페이지 스크립트의 `contextPath`(도서관·시청·읍면동은 빈 값, 안성배움e는 `/edu`)에 `/cmm/fms/FileDown.do`를 붙여 만들고, 페이지가 선언한 값이 게시판과 다르면 매체 목록을 거부한다. 안성배움e는 이 선언이 정확히 한 번 있어야 한다. 선언은 본문 영역 밖 최상위 `<script>` 가운데 내용 전체가 `var yh = {JSON 객체};`인 페이지 설정에서만 읽고, 본문·주석·다른 스크립트의 같은 문자열은 무시한다. 안성배움e 주소는 페이지 스크립트와 `/edu/common/js/common/EgovFileUtils.js`의 정의로 정했다. 그 함수가 먼저 쓰는 `G_CONTEXT_PATH`는 페이지 HTML과 확인한 `lib.js`·`common.js`에 정의가 없었다. 본문 이미지는 HTML의 루트 `/common/imgView.do` 주소만 연결하므로 다른 경로의 이미지는 `source_url=null`로 남는다(안성배움e 표본에는 본문 이미지가 없었다). 자동 확인 요청은 루트와 `/edu` 경로 모두 HTTP 403이라 실제 응답은 운영자가 내려받을 때 확인한다. 2026-11-27 시청 공지 203043(포스터 이미지 1개)과 203050(PDF 2개·HWPX 1개)에서 매체 주소를 모두 확인했다. 시청 묶음 수집에서 본문 텍스트가 없어 `parse_failed`가 된 이미지형 공지는 같은 번호를 `inspect --board city`로 다시 받아 별도 묶음으로 보관한다. 이 묶음은 묶음 수집 기록과 연결되지 않으며, 그 사이 게시물이 바뀌었으면 원본도 다르다.
 
+### 공개 공지 전체 첨부 일괄 수집·형식 판정
+
+운영 공개 API(`https://noctide.dev/api/v1/citizen/notices`)의 공지마다 원문(`sources[].official_url`)을 받아 첨부를 내려받고 공지·원문·첨부 연결 목록을 만든다. 위 `media inspect/store`의 운영자 확인 절차를 대신하지 않는 조사용 수집이며, 결과는 Git 제외 폴더에만 둔다.
+
+```sh
+python3.13 -B -m processing.collection.attachments collect \
+  --out data/private/attachments-<날짜> \
+  --event-archive data/private/collection-event-api/<묶음 이름> \
+  --extra-url '<공개본 밖에서 함께 받을 원문 주소>'
+.venv/bin/python -B -m processing.collection.attachments complete --out data/private/attachments-<날짜>
+python3.13 -B -m processing.collection.attachments report --out data/private/attachments-<날짜> --expect <SHA-256>
+```
+
+`complete` 단계만 선택 의존성 Selenium을 쓴다(2026-12-05 사용자 지시). 저장소 루트의 Git 제외 `.venv`에만 설치하며 다른 명령과 시험은 표준 라이브러리만 쓴다. 확인 버전은 Selenium 4.54.0, Google Chrome 158.0.8127.108(설치본), 드라이버는 Selenium Manager가 고른 ChromeDriver 158.0.8127.107이다.
+
+```sh
+python3.13 -m venv .venv
+.venv/bin/python -m pip install selenium==4.54.0
+```
+
+- 첨부 후보는 원문 종류별 기존 파서로 읽는다(시청·도서관·안성배움e·읍면동·문화도시·축제포털은 `parse_board_media`/`parse_library_media`, 고시·공고는 목록 행 대조를 뺀 `parse_gosi_attachments`, 안성배움e 강좌는 `parse_course_detail`). 기존 파서가 없는 페이지(도로 공사·청년정책·도서관 행사·아트홀 등)나 기존 파서가 거부한 페이지는 같은 내려받기 스크립트 형식(`fn_egov_downFile`, `goDownload`, `FileDown.do` 링크)만 찾는 범용 추출로 대신하고, 거부 사유를 `parser_error`에 남긴다. 행사 팝업 상세 JSON은 `attachId`·`attachFileSn`을, 행사 API 목록은 apiKey 없이 응답하지 않으므로 `--event-archive`의 보관 원본에서 제목이 같은 행의 `THUMBNAIL`을 첨부로 본다.
+- 원문 페이지는 `www.anseong.go.kr`·`reservation.anseong.go.kr`, 첨부는 `www.anseong.go.kr`·`eminwon.anseong.go.kr`만 요청하고 그 밖은 목록에만 남긴다. `collect`는 각 호스트의 robots.txt 원문 규칙을 적용해(원문을 받지 못하면 규칙 없이 진행, `robots.py`의 2026-11-29 결정) 허용된 첨부·본문 이미지만 HTTP로 받는다. 요청은 하나씩 0.8초 간격, 연결 실패·시간 초과·HTTP 5xx만 2회 다시 요청하며 리디렉션은 따르지 않는다. 파일당 한도는 기존 매체 보관과 같은 8MiB다.
+- `complete`는 1차에서 받지 못한 항목을 차례로 보완한다. robots가 막은 주소(본문 이미지 `/common/imgView.do` 등)와 HTTP 401·403·HTML 화면을 돌려준 첨부는 헤드리스 Chrome으로 받고(`fetch_method=browser`), 주소를 만들 수 없는 스크립트 링크(`no_url`)는 원문 페이지에서 표기 이름이 같은 링크 하나를 눌러 받으며(`browser_click`, 같은 이름이 여럿이면 받지 않는다), 8MiB를 넘은 첨부(`too_large`)는 같은 방법으로 50MiB 한도까지 다시 받는다(`size_limit`). 브라우저는 한 번에 한 주소, 1.5초 간격이며 요청마다 수집 폴더 안 `browser-downloads/<번호>/`를 내려받기 위치로 정해 받은 뒤 같은 SHA-256·형식 판정으로 `files/`에 옮기고 임시 폴더는 끝날 때 지운다. 내려받기가 시작되지 않고 화면에 보인 응답(이미지)은 같은 주소를 그 페이지 안 `fetch`로 다시 읽는다. 처음 `collect` 결과는 `manifest-http.jsonl`로 남기고, manifest의 `fetch_method`(`http`·`browser`·`browser_click`)·`size_limit`·`robots`(`allowed`·`disallowed`·`unavailable`)로 받은 방법과 판정을 구분한다. `report`는 단계별 저장 건수(`saved_items_by_stage`)와 끝내 받지 못한 항목의 사유별 건수(`unresolved_by_reason`)를 낸다.
+- 고시·공고 첨부에는 공시송달 명단 같은 개인정보가 있을 수 있다. 파일 이름·게시판 표기·원문 제목에 `공시송달`·`명단`·`체납` 등이 보이면 `personal_data_suspected=true`를 붙이고(내용은 열지 않는다), 파일은 `data/private` 밖으로 옮기지 않는다. 보고서에는 건수만 적는다.
+- 같은 첨부 주소는 한 번만 요청하고 파일은 `files/<SHA-256>.<판정 형식>`으로 한 번만 저장한다. 부모 원문은 `pages/`, robots.txt는 `robots/`, 공개 API 응답은 `notices.json`에 둔다. `manifest.jsonl`은 공지×첨부(첨부가 없거나 원문 실패면 공지당 한 줄)마다 원문 주소·게시판 종류·첨부 순번·게시판 표기 이름·다운로드 주소·저장 경로·크기·SHA-256·응답 머리 파일 이름·형식(확장자/파일 머리/일치)·상태·사유·수집 시각을 남긴다.
+- 형식은 파일 머리와 컨테이너 표식으로 정한다(PDF `%PDF-`, OLE 서명 뒤 `HWP Document File`이면 HWP5, ZIP의 `mimetype`이 `application/hwp+zip`이면 HWPX, `[Content_Types].xml`이면 OOXML, PNG·JPEG·GIF 등). 압축은 항목 이름과 `mimetype`만 읽고 풀거나 실행하지 않는다. HTML 화면이나 빈 응답은 저장하지 않고 `failed`로 남긴다.
+
 ### 도로 공사현황 목록·상세 수집
 
 공사·교통 분야의 공사 사업 정보는 안성시 [도로 공사현황](https://www.anseong.go.kr/depart/contents.do?mId=0901020100)에서 수집한다. 포털 비교 원본 없이 공식 웹만 사용하며, 공식 메뉴의 `예정`·`진행중`·`완료` 구분을 각각 `planned`·`ongoing`·`completed`로 지정한다. 목록은 공식 메뉴가 쓰는 `searchGubun=1`·`state`·`mId` 조합에 수집기가 `page`를 붙인 GET 주소로 요청한다. 공식 화면은 페이지 이동을 POST로 보내지만 같은 GET 주소가 같은 목록을 반환하는 것을 확인했다. 공식 목록은 상세를 `req.post`로 열지만, 수집기는 같은 공사 번호와 구분의 `view.do?idx=…&mId=…&state=…` GET 주소로 요청한다. 리디렉션은 따르지 않는다. 경로는 [robots.txt](https://www.anseong.go.kr/robots.txt)의 제한 목록에 없다.
