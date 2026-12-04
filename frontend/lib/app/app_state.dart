@@ -477,7 +477,7 @@ class AppState extends ChangeNotifier {
   /// 지금 목록에 없어 Notice로 열 수 없는 저장 공지를 ID로 해제한다.
   void removeSaved(String id) {
     saved.remove(id);
-    _write(savedKey, {'version': 2, 'items': saved});
+    savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
     notifyListeners();
   }
 

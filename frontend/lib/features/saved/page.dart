@@ -175,7 +175,12 @@ class SavedPage extends StatelessWidget {
                         '관심정보에서 해제',
                         onTap: () {
                           app.removeSaved(id);
-                          env.toast('관심정보에서 해제했어요.');
+                          // 저장 단추의 해제와 같은 안내: 브라우저에 반영하지 못했으면 성공처럼 알리지 않는다.
+                          env.toast(
+                            app.savedWriteFailed
+                                ? '관심정보에서 뺐지만 이 브라우저에 반영하지 못했어요. 새로고침하면 다시 보일 수 있어요.'
+                                : '관심정보에서 해제했어요.',
+                          );
                         },
                       ),
                     ],

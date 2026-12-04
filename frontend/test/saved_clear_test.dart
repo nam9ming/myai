@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/ui.dart';
@@ -203,6 +204,59 @@ void main() {
     expect(browser.values[current], isNotNull);
     expect(find.text('관심정보 2건을 지웠어요.'), findsNothing);
     expect(find.textContaining('다른 창에서 관심정보가 바뀌었어요'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  // 운영(api) 관심정보: 목록에 있는 저장 공지 하나와, 지금 공개 목록에 없는 저장 공지 하나.
+  FakeBrowser apiSaved() =>
+      FakeBrowser()
+        ..values['yeogi-saved-v2-api'] = jsonEncode({
+          'version': 2,
+          'items': {
+            '20000000-0000-4000-8000-000000000004': {
+              'snapshot_id': 's',
+              'revision_id': 'old',
+            },
+            '20000000-0000-4000-8000-0000000000ff': {
+              'title': '지금 공개 목록에서 찾지 못한 제목이 긴 저장 소식',
+            },
+          },
+        });
+
+  testWidgets('390px·200% 글자에서도 운영 관심정보의 탭 줄과 목록에 없는 저장 공지 단추가 넘치지 않는다', (
+    tester,
+  ) async {
+    for (final path in ['/saved', '/saved?changed=1']) {
+      await tester.pumpWidget(const SizedBox());
+      await mount(
+        tester,
+        path,
+        390,
+        scale: 2,
+        browser: apiSaved(),
+        mode: 'api',
+      );
+      expect(find.text('전체 2'), findsOneWidget, reason: path);
+      expect(find.text('전체 삭제'), findsOneWidget, reason: path);
+      expect(tester.takeException(), isNull, reason: path);
+    }
+  });
+
+  testWidgets('목록에 없는 저장 공지의 해제도 저장이 막히면 성공으로 알리지 않는다', (tester) async {
+    final browser = apiSaved();
+    final state = await mount(
+      tester,
+      '/saved',
+      390,
+      browser: browser,
+      mode: 'api',
+    );
+    browser.failWrites = true;
+    await tapText(tester, '관심정보에서 해제');
+    expect(state.saved, hasLength(1));
+    expect(state.savedWriteFailed, isTrue);
+    expect(find.text('관심정보에서 해제했어요.'), findsNothing);
+    expect(find.textContaining('이 브라우저에 반영하지 못했어요'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
   });
 
