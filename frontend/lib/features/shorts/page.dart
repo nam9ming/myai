@@ -202,6 +202,7 @@ class NoticeShortsPage extends StatelessWidget {
       notices: notices,
       // 이 화면에서 연 문서형 상세에서 돌아왔으면 그 공지부터, 아니면 주소의 at부터.
       start: env.returnFocus ?? at,
+      returned: notices.any((n) => n.id == env.returnFocus),
     );
   }
 }
@@ -327,7 +328,14 @@ class _Frame extends StatelessWidget {
 class _Pager extends StatefulWidget {
   final List<Notice> notices;
   final String? start;
-  const _Pager({super.key, required this.notices, this.start});
+  // 이 화면에서 연 문서형 상세에서 돌아왔는지.
+  final bool returned;
+  const _Pager({
+    super.key,
+    required this.notices,
+    this.start,
+    this.returned = false,
+  });
   @override
   State<_Pager> createState() => _PagerState();
 }
@@ -345,6 +353,19 @@ class _PagerState extends State<_Pager> {
   Duration? wheelAt;
   bool wheelFresh = true, wheelTaken = false;
   double pull = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 문서형 상세에서 돌아온 카드는 한 번만, 떠날 때 보던 끝('전체 내용·근거 보기')에서 시작한다.
+    // 맨 위에서 시작하면 화면보다 긴 카드에서 초점을 받은 단추가 아래 줄 밑에 가린다.
+    if (widget.returned)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final inner = scrolls[index];
+        if (mounted && inner != null && inner.hasClients)
+          inner.jumpTo(inner.position.maxScrollExtent);
+      });
+  }
 
   @override
   void didUpdateWidget(_Pager oldWidget) {

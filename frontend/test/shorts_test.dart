@@ -714,6 +714,39 @@ void main() {
     await tester.pump(AppRouter.backLock);
   });
 
+  testWidgets('상세에서 돌아온 긴 카드는 초점을 받은 단추가 보이는 끝에서 시작한다', (tester) async {
+    final browser = shortsBrowser();
+    await open(tester, '$path&at=$a', browser: browser, height: 600);
+    final shorts = routerOf(tester).route.uri.toString();
+    browser.onBack = () => unawaited(pushRoute(tester, shorts));
+    final more = find.text('전체 내용·근거 보기');
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeDetailPage), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DetailActions),
+        matching: navButton('뒤로'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(focusedButton(tester), '전체 내용·근거 보기');
+    // 맨 위에서 시작하면 화면보다 긴 카드에서 초점이 아래 줄 밑에 가린다.
+    expect(innerOffset(tester), greaterThan(0));
+    expect(
+      tester.getRect(more).bottom,
+      lessThanOrEqualTo(tester.getRect(navButton('다음 공지')).top),
+    );
+    // 그 카드를 떠났다 다시 오면 다른 카드처럼 맨 위에서 시작한다.
+    await tapNav(tester, '다음 공지');
+    await tapNav(tester, '이전 공지');
+    expect(innerOffset(tester), 0);
+    await tester.pump(AppRouter.backLock);
+  });
+
   testWidgets('앱 뒤로를 빠르게 두 번 눌러도 한 번만 돌아간다', (tester) async {
     var backs = 0;
     final browser = FakeBrowser()..onBack = () => backs++;
