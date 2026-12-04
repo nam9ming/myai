@@ -22,6 +22,17 @@ Java 21 / Spring Boot **3.5.16** / Gradle Wrapper **8.14.3** / MySQL **8.4.13**.
 
 같은 시민 API를 화면 연동과 반복 검증에 쓰려면 [합성 HTTP 재현 자료](docs/citizen-api-repro.md)의 시나리오·실행 절차를 따른다.
 
+## 첨부 근거 호환판
+
+[첨부 근거 계약](../contracts/citizen-attachment-evidence.md)의 선택 키(`attachments`·`other_periods`·`locator`·`purpose`·`check_note`·`place_purposes`)를 읽고 검증해 시민 공개본에 싣는다. 버전·테이블은 그대로이고, 선택 키가 없는 기존 revision·공개본의 bytes와 hash는 바뀌지 않는다. 입력 규칙, 공개 제한 투영, 발행 시점에만 하는 검사, 조회 응답의 차이는 [첨부 근거 호환판 안내](docs/citizen-attachment-evidence.md)를 따른다.
+
+- 목록은 `attachments`를 빼고, 상세·이력은 그대로 싣는다. `/places`는 용도 쌍이 있으면 행사장·사업 대상지만 쓰고, 변경 피드는 `other_periods` 값 변경을 `changed`로 보인다.
+- 공개 제한 첨부는 위치·성격·상태만 남기고 그 문서·인용·관계를 공개본에서 뺀다. 같은 공개본에서 같은 문서 버전의 공개 결정이 다르면 발행을 거부한다.
+- 개인정보 패턴·인용 길이·링크 정책·접수처 용도 코드는 **새 발행에만** 적용한다. 과거 공개본과 복구한 공개본의 조회는 막지 않는다.
+- 이 바이너리가 롤백 하한이다. 새 키가 든 공개본을 발행한 뒤에는 이전 바이너리로 내리지 않는다.
+
+**남은 것**(구현하지 않음): 비공개 판정 값의 노출 차단([후속 설계 초안](../contracts/citizen-private-value-withholding.md)), 운영 공개본·이력 전수 대조, 사건·경로 단위 임시 차단 수단, 여러 문서에 걸친 자동 인계 매핑, processing의 첨부 D03 등록 경로, 남풍저수지 revision의 운영 입력·발행, 비공개 검토 보고서의 첨부 상태 표시. 앞의 세 가지는 새 키가 든 공개본을 운영에 발행하기 전의 선행 조건이다. 시험은 계약 예시와 합성 자료만 썼고 실제 자료는 넣지 않았다.
+
 ## 시민 추출 원본 등록
 
 [시민 수동 추출 계약](../contracts/citizen-extraction.md)의 `extract-citizen-v1`을 기존 D05 등록·수동 파일 업로드·S10에 연결한다. 원문5키 입력은 재사용하며 metadata의 schema로 출력 검증기를 선택한다. 실제 prompt bytes·제공한 prompt_version 라벨·12개 원문 사실·근거·실패를 보존한다. 새 모델/API·DB migration은 추가하지 않는다.
@@ -203,6 +214,8 @@ java -jar build/libs/myai-backend-0.1.0.jar --spring.profiles.active=fixture
 ```
 
 일반 `test`도 실제 자식 프로세스·archive 시험에 **Python3.13**이 필요하다. 프로세스와 공개 조회의 검증·오류를 시험하며 DB 없는 fixture API·import·공개 명령 검사도 유지한다. `MySqlFoundationTest`·`ReviewedImportMySqlTest`·`PublicationMySqlTest`·`CalculationMySqlTest`·`ExtractionRunMySqlTest`·`HumanHandoffMySqlTest`·`SourceReviewMySqlTest`는 전용 MySQL 테스트 DB와 `MYAI_MYSQL_TESTS=true`일 때 실행한다. 운영·공유 DB에서는 실행하지 않는다. CI는 매 실행 분리된 `myai_test` DB를 준비해 저장·공개·복구·실제 조회와 Python 계산을 검증한다.
+
+첨부 근거 호환판은 `CitizenAttachmentEvidenceTest`(DB 없음)와 `CitizenAttachmentMySqlTest`(전용 DB)가 계약 예시 `../contracts/examples/citizen-attachment-*.json`으로 검증한다.
 
 `MYAI_MYSQL_TESTS=true`일 때는 외부 DB 상태를 캐시하지 않고 매번 시험을 실행한다. 검토 입력·사실 응답 예제와 실제 호출하는 Python 소스·계산 입력 예제도 Gradle 시험 입력에 포함한다.
 
