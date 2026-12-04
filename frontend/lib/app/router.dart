@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_state.dart';
 import 'shell.dart';
 import '../data/models.dart';
+import '../features/shorts/page.dart';
 
 class AppRoute {
   final Uri uri;
@@ -88,8 +89,15 @@ class AppRouter extends RouterDelegate<AppRoute>
       Uri(path: path, queryParameters: params.isEmpty ? null : params),
     );
     if (next.uri == route.uri) return;
-    if (next.path == '/detail' && next.params['id'] != null)
-      openedFrom[route.uri.toString()] = next.params['id']!;
+    // 상세·쇼츠로 떠나는 화면에는 돌아올 때 초점을 줄 공지를 남긴다(쇼츠는 처음 연 공지 at).
+    final opened = switch (next.path) {
+      '/detail' => next.params['id'],
+      '/shorts' => next.params['at'],
+      _ => null,
+    };
+    if (opened != null) openedFrom[route.uri.toString()] = opened;
+    // 쇼츠를 새로 열면 지난번 상세에서 돌아온 자리 대신 at부터 시작한다.
+    if (next.path == '/shorts') openedFrom.remove(next.uri.toString());
     _unlock();
     if (history.isEmpty) history.add(route);
     history.add(next);
@@ -141,7 +149,10 @@ class AppRouter extends RouterDelegate<AppRoute>
     pages: [
       MaterialPage<void>(
         key: ValueKey(route.path),
-        child: AppShell(state: state, router: this, route: route),
+        // 쇼츠는 세로 넘김이 화면 높이를 다 쓰도록 셸 밖 화면으로 연다.
+        child: route.path == '/shorts'
+            ? ShortsShell(state: state, router: this, route: route)
+            : AppShell(state: state, router: this, route: route),
       ),
     ],
     onDidRemovePage: (_) {},
