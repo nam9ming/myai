@@ -8,12 +8,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/features/notices/list_page.dart';
+import 'package:yeogi_it/data/models.dart';
+import 'package:yeogi_it/features/notices/detail_page.dart';
 
 import 'screens_test.dart' show choose, mount, tapText;
 import 'support.dart';
 
 Finder verticalScrollable() => find.byWidgetPredicate(
   (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+);
+
+PlatformRouteInformationProvider routeProvider(WidgetTester tester) =>
+    tester
+            .widgetList<Router<dynamic>>(
+              find.byWidgetPredicate((w) => w is Router<dynamic>),
+            )
+            .first
+            .routeInformationProvider!
+        as PlatformRouteInformationProvider;
+
+Finder barButton(String label) => find.descendant(
+  of: find.byType(DetailActions),
+  matching: find.widgetWithText(UiButton, label),
 );
 
 void main() {
@@ -329,48 +345,190 @@ void main() {
       await mount(tester, '/home', width);
       await tester.tap(find.byType(NoticeCard).first);
       await tester.pumpAndSettle();
-      expect(find.text('목록으로'), findsOneWidget);
+      // 홈에서 들어왔으므로 목록이 아니라 '뒤로'다.
+      expect(find.text('뒤로'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
-  testWidgets('목록→상세→브라우저 뒤로에서 조건과 스크롤을 복원한다', (tester) async {
+  for (final path in ['/list?free=1', '/search?q=도예']) {
+    testWidgets('$path→상세→아래 뒤로에서 조건·스크롤·초점을 복원한다', (tester) async {
+      final browser = FakeBrowser();
+      final state = await mount(tester, path, 390, browser: browser);
+      await tester.drag(verticalScrollable(), const Offset(0, -350));
+      await tester.pumpAndSettle();
+      final before = tester
+          .state<ScrollableState>(verticalScrollable())
+          .position
+          .pixels;
+      if (path.startsWith('/list')) expect(before, greaterThan(100));
+      final card = find.byType(NoticeCard).hitTestable().first;
+      final id = tester.widget<NoticeCard>(card).notice.id;
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      browser.onBack = () => unawaited(
+        routeProvider(tester)
+            .didPushRouteInformation(RouteInformation(uri: Uri.parse(path)))
+            .then((_) {}),
+      );
+      // 목록·검색에서 들어왔으므로 아래 줄은 '뒤로'다.
+      expect(barButton('뒤로'), findsOneWidget);
+      await tester.tap(barButton('뒤로'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.params,
+        NoticeQuery.fromParams(Uri.parse(path).queryParameters).params,
+      );
+      final restored = tester
+          .state<ScrollableState>(verticalScrollable())
+          .position
+          .pixels;
+      expect(restored, closeTo(before, 1));
+      final focused = FocusManager.instance.primaryFocus!.context!;
+      expect(
+        focused.findAncestorWidgetOfExactType<NoticeCard>()?.notice.id,
+        id,
+      );
+      expect(state.items, isNotEmpty);
+    });
+  }
+  testWidgets('링크 직접 진입·새로고침 뒤 아래 뒤로는 목록으로 간다', (tester) async {
+    await mount(tester, '/list', 390);
+    await tester.tap(find.byType(NoticeCard).hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(barButton('뒤로'), findsOneWidget);
+    final id = tester
+        .widget<NoticeDetailPage>(find.byType(NoticeDetailPage))
+        .id;
+    // 같은 주소를 새로 열면(새로고침·링크) 앱 안 기록이 없다. 앞 앱을 완전히 내린 뒤 다시 연다.
+    await tester.pumpWidget(const SizedBox());
+    await mount(tester, '/detail?id=$id', 390);
+    expect(barButton('뒤로'), findsNothing);
+    expect(barButton('목록으로'), findsOneWidget);
+    await tester.tap(barButton('목록으로'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeListPage), findsOneWidget);
+    expect(routeProvider(tester).value.uri.path, '/list');
+  });
+  testWidgets('앱 뒤로·시스템 뒤로·브라우저 뒤로를 섞어 눌러도 한 번씩만 이동한다', (tester) async {
     final browser = FakeBrowser();
-    final state = await mount(tester, '/list?free=1', 390, browser: browser);
-    await tester.drag(verticalScrollable(), const Offset(0, -350));
-    await tester.pumpAndSettle();
-    final before = tester
-        .state<ScrollableState>(verticalScrollable())
-        .position
-        .pixels;
-    expect(before, greaterThan(100));
-    final card = find.byType(NoticeCard).hitTestable().first;
-    await tester.tap(card);
-    await tester.pumpAndSettle();
-    final router = tester
-        .widgetList<Router<dynamic>>(
-          find.byWidgetPredicate((w) => w is Router<dynamic>),
-        )
-        .first;
-    final provider =
-        router.routeInformationProvider! as PlatformRouteInformationProvider;
-    browser.onBack = () => unawaited(
-      provider
-          .didPushRouteInformation(
-            RouteInformation(uri: Uri.parse('/list?free=1')),
-          )
-          .then((_) {}),
-    );
-    await tapText(tester, '목록으로');
+    await mount(tester, '/home', 390, browser: browser);
+    final provider = routeProvider(tester);
+    // 브라우저 기록. 앱 뒤로(history.back)는 실제 브라우저처럼 잠시 뒤에 이전 주소를 알린다.
+    final stack = ['/home'];
+    var appBacks = 0;
+    Future<void> browserBack() async {
+      stack.removeLast();
+      await provider.didPushRouteInformation(
+        RouteInformation(uri: Uri.parse(stack.last)),
+      );
+    }
+
+    browser.onBack = () {
+      appBacks++;
+      Timer(const Duration(milliseconds: 50), () => unawaited(browserBack()));
+    };
+    Future<void> openDetail() async {
+      await tester.tap(find.byType(NoticeCard).hitTestable().first);
+      await tester.pumpAndSettle();
+      stack.add(provider.value.uri.toString());
+      expect(find.byType(NoticeDetailPage), findsOneWidget);
+    }
+
+    Future<void> settle() async {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
+    void expectHome() {
+      expect(find.byType(NoticeDetailPage), findsNothing);
+      expect(provider.value.uri.path, '/home');
+      expect(stack, ['/home']);
+    }
+
+    // 1) 아래 줄 뒤로를 빠르게 두 번 눌러도 한 번만 간다.
+    await openDetail();
+    await tester.tap(barButton('뒤로'));
+    await tester.tap(barButton('뒤로'), warnIfMissed: false);
+    expect(appBacks, 1);
+    await settle();
+    expectHome();
+    // 2) 시스템 뒤로 직후 아래 줄 뒤로를 눌러도 한 번만 간다.
+    await openDetail();
+    await tester.binding.handlePopRoute();
+    await tester.tap(barButton('뒤로'), warnIfMissed: false);
+    expect(appBacks, 2);
+    await settle();
+    expectHome();
+    // 3) 브라우저 자체 뒤로 뒤에도 앱 뒤로가 다시 동작한다.
+    await openDetail();
+    await browserBack();
+    await settle();
+    expectHome();
+    await openDetail();
+    await tester.tap(barButton('뒤로'));
+    expect(appBacks, 3);
+    await settle();
+    expectHome();
+  });
+  testWidgets('모바일 상세의 Tab·화면 읽기 순서는 본문→저장→아래 줄이고 저장·해제를 알린다', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final state = await mount(tester, '/detail?id=edu-pottery', 390);
+    final labels = tester.semantics
+        .simulatedAccessibilityTraversal()
+        .map((node) => '${node.label} ${node.value}')
+        .toList();
+    int at(String text) => labels.indexWhere((label) => label.contains(text));
+    expect(at('퇴근 후, 나를 위한 생활 도예'), greaterThanOrEqualTo(0));
+    expect(at('퇴근 후, 나를 위한 생활 도예'), lessThan(at('관심정보에 저장')));
+    expect(at('관심정보에 저장'), lessThan(at('목록으로')));
+    // 아래 줄 뒤로 가기는 탭(선택 상태)이 아니라 일반 단추로 읽힌다.
     expect(
-      tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.free,
-      isTrue,
+      tester.getSemantics(barButton('목록으로')),
+      isSemantics(isButton: true, hasSelectedState: false),
     );
-    final restored = tester
-        .state<ScrollableState>(verticalScrollable())
-        .position
-        .pixels;
-    expect(restored, closeTo(before, 1));
-    expect(state.items, isNotEmpty);
+    String zone() {
+      final context = FocusManager.instance.primaryFocus?.context;
+      if (context == null) return 'none';
+      if (context.findAncestorWidgetOfExactType<DetailActions>() != null)
+        return 'bar';
+      if (context.findAncestorWidgetOfExactType<SaveButton>() != null)
+        return 'save';
+      if (context.findAncestorWidgetOfExactType<NoticeDetailPage>() != null)
+        return 'content';
+      return 'other';
+    }
+
+    final zones = <String>[];
+    for (var i = 0; i < 80; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      zones.add(zone());
+      if (zones.contains('bar') && zones.last != 'bar') break;
+    }
+    final firstBar = zones.indexOf('bar');
+    expect(firstBar, greaterThan(0), reason: '$zones');
+    expect(zones.indexOf('save'), inInclusiveRange(0, firstBar - 1));
+    // 아래 줄 다음에 본문으로 되돌아가지 않는다(본문을 다 지난 뒤 아래 줄).
+    expect(zones.last, isNot(anyOf('content', 'save')), reason: '$zones');
+    // Tab 이동으로 스크롤이 내려갔으므로 저장 단추를 다시 화면에 둔다.
+    await tester.ensureVisible(find.byType(SaveButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(SaveButton));
+    await tester.pumpAndSettle();
+    expect(state.saved.containsKey('edu-pottery'), isTrue);
+    expect(
+      tester.getSemantics(find.text('관심정보에 저장했어요.')),
+      isSemantics(isLiveRegion: true),
+    );
+    expect(find.bySemanticsLabel('관심정보 저장됨, 해제'), findsOneWidget);
+    await tester.tap(find.byType(SaveButton));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('관심정보에서 해제했어요.')),
+      isSemantics(isLiveRegion: true),
+    );
+    expect(find.bySemanticsLabel('관심정보에 저장'), findsOneWidget);
+    semantics.dispose();
   });
   testWidgets('저장 토글은 스크롤을 이동시키지 않는다', (tester) async {
     final state = await mount(tester, '/list', 390);

@@ -49,6 +49,11 @@ class AppRouter extends RouterDelegate<AppRoute>
   AppRoute route = AppRoute(Uri(path: '/'));
   final List<AppRoute> history = [];
   final Map<String, double> scrollOffsets = {};
+  // 상세로 떠난 화면 주소 → 연 공지. 돌아오면 그 카드로 초점을 돌려준다.
+  final Map<String, String> openedFrom = {};
+  // 브라우저가 이전 화면을 알려 주기 전 앱 뒤로를 또 눌러도 두 번 가지 않게 한다.
+  // shortcut: 브라우저가 이동을 끝내 알리지 않으면 다음 화면 이동 전까지 앱 뒤로가 멈춘다. 그런 경로가 생기면 시간 제한을 둔다.
+  bool _leaving = false;
   final toastMessage = ValueNotifier<String?>(null);
   Timer? _toastTimer;
   AppRouter(this.state);
@@ -76,14 +81,22 @@ class AppRouter extends RouterDelegate<AppRoute>
       Uri(path: path, queryParameters: params.isEmpty ? null : params),
     );
     if (next.uri == route.uri) return;
+    if (next.path == '/detail' && next.params['id'] != null)
+      openedFrom[route.uri.toString()] = next.params['id']!;
+    _leaving = false;
     if (history.isEmpty) history.add(route);
     history.add(next);
     route = next;
     notifyListeners();
   }
 
+  /// 앱 안에 돌아갈 이전 화면이 있는지. 없으면(링크 직접 진입·새로고침) 뒤로 가기는 목록으로 간다.
+  bool get canGoBack => history.length > 1;
+
   void back() {
-    if (history.length > 1) {
+    if (_leaving) return;
+    if (canGoBack) {
+      _leaving = true;
       state.browser.back();
     } else {
       go('/list');
@@ -92,6 +105,7 @@ class AppRouter extends RouterDelegate<AppRoute>
 
   @override
   Future<void> setNewRoutePath(AppRoute configuration) async {
+    _leaving = false;
     if (configuration.path == '/') {
       route = AppRoute(
         Uri(path: state.settings.onboarded ? '/home' : '/start'),

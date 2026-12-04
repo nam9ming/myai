@@ -12,6 +12,7 @@ import 'package:yeogi_it/main.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/features/notices/list_page.dart';
+import 'package:yeogi_it/features/notices/detail_page.dart';
 import 'package:yeogi_it/data/models.dart';
 
 import 'package:yeogi_it/features/onboarding/korea_regions.dart';
@@ -597,9 +598,75 @@ void main() {
     await tapText(tester, '목록으로');
     expect(find.byType(NoticeListPage), findsOneWidget);
   });
+  testWidgets('모바일 상세는 아래 고정 줄에서 뒤로 가고 위쪽 목록 단추는 두지 않는다', (tester) async {
+    await mount(tester, '/detail?id=edu-pottery', 390);
+    final back = find.widgetWithText(UiButton, '목록으로');
+    expect(back, findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(DetailActions), matching: back),
+      findsOneWidget,
+    );
+    expect(tester.getSize(back).height, greaterThanOrEqualTo(44));
+    expect(tester.getSize(back).width, greaterThanOrEqualTo(44));
+    expect(
+      find.descendant(
+        of: find.byType(DetailActions),
+        matching: find.byType(SaveButton),
+      ),
+      findsNothing,
+    );
+    // 링크로 바로 들어와 앱 안 기록이 없으면 목록으로 간다.
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeListPage), findsOneWidget);
+  });
+  testWidgets('모바일 상세 저장 단추는 요약 안 첫 화면에서 저장·해제하고 머리글 관심정보와 이름이 다르다', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final state = await mount(tester, '/detail?id=edu-pottery', 390);
+    final save = find.byType(SaveButton);
+    expect(save, findsOneWidget);
+    expect(tester.getSize(save).height, greaterThanOrEqualTo(44));
+    expect(tester.getSize(save).width, greaterThanOrEqualTo(44));
+    // 요약 상자 안쪽 선에 있고, 스크롤 없이 아래 고정 줄 바로 위에서 닿는다.
+    expect(
+      tester.getTopLeft(save).dx,
+      tester.getTopLeft(find.text('한눈에 보기')).dx,
+    );
+    expect(
+      tester.getTopLeft(save).dy,
+      greaterThan(tester.getTopLeft(find.text('한눈에 보기')).dy),
+    );
+    expect(
+      tester.getBottomLeft(save).dy,
+      lessThan(tester.getTopLeft(find.byType(DetailActions)).dy),
+    );
+    expect(find.bySemanticsLabel('관심정보에 저장'), findsOneWidget);
+    expect(find.bySemanticsLabel('관심정보'), findsOneWidget);
+    expect(find.text('저장'), findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(state.saved.containsKey('edu-pottery'), isTrue);
+    expect(find.bySemanticsLabel('관심정보 저장됨, 해제'), findsOneWidget);
+    expect(find.bySemanticsLabel('관심정보 1개'), findsOneWidget);
+    expect(find.text('저장됨'), findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(state.saved.containsKey('edu-pottery'), isFalse);
+    semantics.dispose();
+  });
   testWidgets('없는 상세 ID는 복구 동작을 제공한다', (tester) async {
     await mount(tester, '/detail?id=missing', 390);
     expect(find.text('소식을 찾을 수 없어요.'), findsOneWidget);
+    // 위쪽 목록 단추가 없는 모바일에서도 아래 줄의 뒤로 가기는 남는다.
+    expect(
+      find.descendant(
+        of: find.byType(DetailActions),
+        matching: find.widgetWithText(UiButton, '목록으로'),
+      ),
+      findsOneWidget,
+    );
   });
   testWidgets('200% 글자와 긴 제목에서도 주요 화면이 깨지지 않는다', (tester) async {
     final state = await mount(tester, '/list', 360, scale: 2);

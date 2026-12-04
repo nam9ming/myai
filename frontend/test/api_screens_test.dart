@@ -177,7 +177,8 @@ void main() {
     // 아래 고정 줄도 본문 좌우 여백을 따른다.
     final open = find.widgetWithText(UiButton, '원문 보기').last;
     expect(tester.getTopRight(open).dx, 390 - gutter);
-    expect(tester.getTopLeft(find.byType(SaveButton).last).dx, gutter);
+    // 저장은 요약 상자 안쪽 선에 맞춘다.
+    expect(tester.getTopLeft(find.byType(SaveButton)).dx, inner);
     expect(tester.takeException(), isNull);
   });
   testWidgets('데스크톱 상세의 왼쪽 열 상자들은 안쪽 글자 선이 같다', (tester) async {

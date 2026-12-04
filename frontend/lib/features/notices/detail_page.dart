@@ -248,8 +248,16 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 화살표를 글자 앞에 둔 테두리 단추로, 상자 왼쪽 선을 본문 왼쪽 선에 맞춘다.
-        UiButton('목록으로', icon: 'back', iconFirst: true, onTap: env.back),
-        const SizedBox(height: 18),
+        // 모바일은 아래 고정 줄(DetailActions)에 둔다.
+        if (!mobile(context)) ...[
+          UiButton(
+            _backLabel(env),
+            icon: 'back',
+            iconFirst: true,
+            onTap: env.back,
+          ),
+          const SizedBox(height: 18),
+        ],
         FutureBuilder<Notice?>(
           future: pending,
           builder: (context, result) {
@@ -296,12 +304,11 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               );
             }
             final n = result.data;
+            // 돌아가기는 위(데스크톱)·아래 고정 줄(모바일)의 뒤로 가기 하나로 둔다.
             if (n == null)
-              return EmptyPanel(
+              return const EmptyPanel(
                 '소식을 찾을 수 없어요.',
                 '주소가 잘못되었거나 공개되지 않은 소식이에요.',
-                action: '목록으로',
-                onTap: () => env.go('/list'),
               );
             shown = n;
             // 상세를 받았으면 상세 흐름의 업데이트 안내 자동 확인 횟수를 새로 센다.
@@ -454,10 +461,9 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                 ],
               ),
             ),
-          if (!mobile(context)) ...[
-            const SizedBox(height: 15),
-            _actions(context, n),
-          ],
+          const SizedBox(height: 15),
+          // 모바일은 아래 고정 줄을 뒤로 가기에 쓰므로 저장만 요약 안(첫 화면 아래쪽, 엄지가 닿는 곳)에 둔다.
+          small ? SaveButton(n, labeled: true) : _actions(context, n),
           const SizedBox(height: 13),
           Text(
             n.synthetic
@@ -1213,18 +1219,21 @@ List<({String before, String after, String label})> citizenDetailChanges(
   return changes;
 }
 
+// 앱 안 이전 화면이 있으면 그곳으로, 링크로 바로 들어왔거나 새로고침했으면 목록으로 간다(AppRouter.back).
+String _backLabel(AppContext env) => env.canGoBack ? '뒤로' : '목록으로';
+
+Widget _openSource(BuildContext context, Notice n) => UiButton(
+  n.api != null && sourceRefs(n).isEmpty ? '원문 미제공' : '원문 보기',
+  primary: true,
+  icon: 'external',
+  onTap: () => unawaited(showSource(context, n)),
+);
+
 Widget _actions(BuildContext context, Notice n) => Row(
   children: [
     SaveButton(n),
     const SizedBox(width: 9),
-    Expanded(
-      child: UiButton(
-        n.api != null && sourceRefs(n).isEmpty ? '원문 미제공' : '원문 보기',
-        primary: true,
-        icon: 'external',
-        onTap: () => unawaited(showSource(context, n)),
-      ),
-    ),
+    Expanded(child: _openSource(context, n)),
   ],
 );
 
@@ -1234,30 +1243,41 @@ class DetailActions extends StatelessWidget {
   const DetailActions({super.key, required this.id, this.snapshot});
   @override
   Widget build(BuildContext context) {
-    final app = AppContext.of(context).state;
-    if (!app.isPrototype && app.loading && snapshot == null)
-      return const SizedBox.shrink();
+    final env = AppContext.of(context), app = env.state;
+    // 뒤로 가기(앱 안 기록이 없으면 목록)는 불러오는 중·오류에도 둔다. 원문 보기는 상세가 있을 때만.
+    Widget bar(Notice? n) => Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Palette.line)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: pageGutter(context),
+            vertical: 12,
+          ),
+          child: Row(
+            children: [
+              UiButton(
+                _backLabel(env),
+                icon: 'back',
+                iconFirst: true,
+                onTap: env.back,
+              ),
+              if (n != null) ...[
+                const SizedBox(width: 9),
+                Expanded(child: _openSource(context, n)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!app.isPrototype && app.loading && snapshot == null) return bar(null);
     return FutureBuilder<Notice?>(
       future: app.detail(id, snapshot: snapshot),
-      builder: (context, result) {
-        if (result.data == null) return const SizedBox.shrink();
-        return Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            border: Border(top: BorderSide(color: Palette.line)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: pageGutter(context),
-                vertical: 12,
-              ),
-              child: _actions(context, result.data!),
-            ),
-          ),
-        );
-      },
+      builder: (context, result) => bar(result.data),
     );
   }
 }
