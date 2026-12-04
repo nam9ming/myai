@@ -4,7 +4,7 @@
 
 [시민 목록·상세 구현 검토안](citizen-api.md)은 별도 `citizen-api-v1` 경로·고정 출처·확보된 공개 이력을 제공합니다. 화면별 최종 계약 대조는 남아 있으며 아래 기존3 API·계산 계약은 유지합니다. 새 합성 응답2개도 기존 예제와 함께 `validate_examples.py`로 검사합니다.
 
-[첨부 근거 계약 제안](citizen-attachment-evidence.md)은 상세 응답에 첨부 목록·판독 상태·근거 위치·기간/장소 용도를 더하는 합의 전 제안입니다. 예제4개·원문 고정본·revision별 비공개 검토본 고정본과 기존 상세의 호환 형태도 같은 검사와 자체 시험을 받습니다. 규민·상헌 님 송부용 [요약](citizen-attachment-evidence-summary.md)도 있습니다. 기존 운영 이력의 개인정보 차단은 별도 [노출 차단 후속 설계 초안](citizen-private-value-withholding.md)에서 다룹니다.
+[첨부 근거 계약](citizen-attachment-evidence.md)은 상세 응답에 첨부 목록·판독 상태·근거 위치·기간/장소 용도를 더하는 확정 계약(2026-12-05)입니다. 예제4개·원문 고정본·revision별 비공개 검토본 고정본과 기존 상세의 호환 형태도 같은 검사와 자체 시험을 받습니다. [결정 요약](citizen-attachment-evidence-summary.md)도 있습니다. 기존 운영 이력의 개인정보 차단은 별도 [노출 차단 후속 설계 초안](citizen-private-value-withholding.md)에서 다룹니다.
 
 [현행 업무] 김윤기가 기존 백엔드·계약 재사용 범위를 조사하고 이상헌과 화면별 필드/API/오류를 합의합니다. 명묵은 반복 시나리오를 검증하고 남규민은 우선 분야·수집처·개인화·변경추적·일정을 합의합니다. 새 경로·필드·enum은 아래 보완 대상이며 이 문서 변경으로 구현 완료되지 않습니다.
 
