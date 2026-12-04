@@ -576,6 +576,23 @@ class CitizenAttachmentEvidenceTest {
         assertThat(field.path("after")).isEqualTo(mapper.readTree("[\"시설 사용 기간: 2026년 6월\",\"공사 기간: 2026년 7월, 2026년 8월\"]"));
     }
 
+    @Test
+    void changeFeedSeesAPeriodValueSplitInTwo() throws Exception {
+        JsonNode example = examples.example("partial");
+        Instant at = Instant.parse("2026-12-05T00:00:00Z");
+        // 합성 기간: 쉼표가 든 값 하나가 값 둘로 나뉜다. 표시 줄은 전후가 같지만 값 목록이 다르므로 변경이다.
+        var before = snapshot(UUID.randomUUID().toString(), at, approved(withPeriods(example, "40000000-0000-4000-8000-000000000005",
+                List.of("2026년 6월, 2026년 7월 제외"), List.of("2026년 8월"))));
+        var after = snapshot(UUID.randomUUID().toString(), at.plusSeconds(3600), approved(withPeriods(example, "40000000-0000-4000-8000-0000000000c5",
+                List.of("2026년 6월", "2026년 7월 제외"), List.of("2026년 8월"))));
+        publish(before, at, "publish");
+        publish(after, at.plusSeconds(3600), "publish");
+        var changes = service.changes(null, 20).path("data").path("changes");
+        assertThat(changes).hasSize(1);
+        assertThat(changes.get(0).path("fields")).hasSize(1);
+        assertThat(changes.get(0).path("fields").get(0).path("field").asText()).isEqualTo("other_periods");
+    }
+
     private ObjectNode withPeriods(JsonNode example, String revisionId, List<String> use, List<String> construction) {
         var input = examples.input(example, "synthetic", 0);
         var revision = ((ObjectNode) input.path("events").get(0).path("revision")).put("revision_id", revisionId);

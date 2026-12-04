@@ -292,7 +292,9 @@ public class CitizenNoticeService {
         var result = mapper.createArrayNode();
         for (var name : names) {
             JsonNode was = value(before.path(name), name), now = value(after.path(name), name);
-            if (Objects.equals(was, now)) continue;
+            // 그 밖의 기간은 값 목록으로 견준다. 표시 줄은 쉼표가 든 값 하나와 값 둘을 구분하지 못한다.
+            boolean same = name.equals("other_periods") ? periods(before.path(name)).equals(periods(after.path(name))) : Objects.equals(was, now);
+            if (same) continue;
             var item = result.addObject().put("field", name);
             item.set("before", was);
             item.set("after", now);
@@ -305,15 +307,22 @@ public class CitizenNoticeService {
             // 기간마다 '용도: 값' 한 줄로 둔다. 값을 모두 이어 붙이면 날짜가 다른 기간으로 옮겨 가도 전후가 같아 보인다.
             // 키 생략·null·빈 목록·값 없는 기간은 모두 null이라 확인 상태만 바뀐 경우는 변경이 아니다.
             var values = mapper.createArrayNode();
-            for (var period : field) {
-                var texts = known(period);
-                if (!texts.isEmpty()) values.add(period.path("purpose").asText() + ": " + String.join(", ", texts));
-            }
+            for (var period : periods(field)) values.add(period.getKey() + ": " + String.join(", ", period.getValue()));
             return values.isEmpty() ? mapper.nullNode() : values;
         }
         // title·categories는 값 자체, 12사실은 FieldValue의 value만 비교·표시한다.
         JsonNode value = name.equals("title") || name.equals("categories") ? field : field.path("value");
         return value.isMissingNode() ? mapper.nullNode() : value.deepCopy();
+    }
+
+    /** 그 밖의 기간에서 확정한 값이 있는 기간만, (용도, 값 목록)으로. */
+    private List<Map.Entry<String, List<String>>> periods(JsonNode field) {
+        var result = new ArrayList<Map.Entry<String, List<String>>>();
+        for (var period : field) {
+            var texts = known(period);
+            if (!texts.isEmpty()) result.add(Map.entry(period.path("purpose").asText(), texts));
+        }
+        return result;
     }
 
     /** 지도 핀과 동네 산정에 쓸 장소. 용도 쌍이 있으면 행사장·사업 대상지만 남기고 접수처·제출처 자리는 null로 둔다(place_id 순번 유지). */
