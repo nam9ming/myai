@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
@@ -48,6 +49,15 @@ class _NoticeListPageState extends State<NoticeListPage> {
           : '',
     );
     final district = f.district.isEmpty ? citywide : f.district;
+    // 주소에 동네가 없으면 적용한 관심 동네를 주소에 적는다(기록은 늘리지 않음). 링크를 나눠도 범위가 같다.
+    if (api && widget.query.district.isEmpty)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.query.district.isEmpty)
+          env.replace(
+            widget.search ? '/search' : '/list',
+            widget.query.copyWith(district: app.settings.district).params,
+          );
+      });
     // api 기본은 최신순. 내 관심순은 관심 분야·동네를 고른 사람만 고를 수 있다. 시제품은 관련순이 기본이다.
     final sorts = {
       if (api) 'latest': '최신순',
@@ -105,6 +115,56 @@ class _NoticeListPageState extends State<NoticeListPage> {
       if (district != citywide)
         ('동네: $district', f.copyWith(district: citywide)),
     ];
+    // api의 빈 동네는 관심 동네로 다시 채워지므로 초기화는 안성시 전체를 명시한다.
+    final reset = api
+        ? f.resetConditions().copyWith(district: citywide)
+        : f.resetConditions();
+    // api는 지금 조건이나 칩 하나를 누른 것과 같은 초기화를 숨긴다(바뀌지 않거나 겹친다).
+    final showReset =
+        chips.isNotEmpty &&
+        !(api &&
+            [
+              f.copyWith(sort: sort),
+              for (final c in chips) c.$2,
+            ].any((q) => mapEquals(q.params, reset.params)));
+    // 읍면동 이름을 찾으면 그 동네 소식을 찾는 것이라 지금 동네 대신 안성시 전체에서 찾는다.
+    NoticeQuery searchFor(String q) => f.copyWith(
+      q: q,
+      district:
+          api &&
+              q
+                  .split(RegExp(r'\s+'))
+                  .any((t) => t != district && app.districts.contains(t))
+          ? citywide
+          : null,
+    );
+    final chipRow = Wrap(
+      spacing: 8,
+      runSpacing: 5,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        // 지금 적용한 동네. 안성시 전체일 때 관심 동네가 있으면 그 동네로 돌아갈 수 있다.
+        if (api && district == citywide)
+          app.settings.district == citywide
+              ? Text('동네: $citywide', style: type(12))
+              : UiButton(
+                  '동네: $citywide · ${app.settings.district}만 보기',
+                  quiet: true,
+                  icon: 'pin',
+                  onTap: () =>
+                      _apply(f.copyWith(district: app.settings.district)),
+                ),
+        for (final chip in chips)
+          UiButton(
+            chip.$1,
+            quiet: true,
+            icon: 'close',
+            onTap: () => _apply(chip.$2),
+          ),
+        if (showReset)
+          UiButton('조건 초기화', quiet: true, onTap: () => _apply(reset)),
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -136,14 +196,16 @@ class _NoticeListPageState extends State<NoticeListPage> {
               suffixIcon: IconAction(
                 'arrow',
                 '검색 실행',
-                onTap: () => _apply(f.copyWith(q: input.text.trim())),
+                onTap: () => _apply(searchFor(input.text.trim())),
               ),
             ),
-            onSubmitted: (v) => _apply(f.copyWith(q: v.trim())),
+            onSubmitted: (v) => _apply(searchFor(v.trim())),
           ),
           const SizedBox(height: 20),
         ],
         if (beforeSearch) ...[
+          // 검색 전에도 어느 동네에서 찾는지 보인다.
+          if (api) ...[chipRow, const SizedBox(height: 16)],
           Text('이런 소식은 어떠세요?', style: type(14, weight: FontWeight.w600)),
           const SizedBox(height: 14),
           Wrap(
@@ -154,7 +216,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
                 UiButton(
                   word,
                   onTap: () => _apply(
-                    word == '무료' ? f.copyWith(free: true) : f.copyWith(q: word),
+                    word == '무료' ? f.copyWith(free: true) : searchFor(word),
                   ),
                 ),
             ],
@@ -210,41 +272,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
             ],
           ),
           const SizedBox(height: 16),
-          if (chips.isNotEmpty || api) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 5,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // 지금 적용한 동네. 안성시 전체일 때 관심 동네가 있으면 그 동네로 돌아갈 수 있다.
-                if (api && district == citywide)
-                  app.settings.district == citywide
-                      ? Text('동네: $citywide', style: type(12))
-                      : UiButton(
-                          '동네: $citywide · ${app.settings.district}만 보기',
-                          quiet: true,
-                          icon: 'pin',
-                          onTap: () => _apply(
-                            f.copyWith(district: app.settings.district),
-                          ),
-                        ),
-                for (final chip in chips)
-                  UiButton(
-                    chip.$1,
-                    quiet: true,
-                    icon: 'close',
-                    onTap: () => _apply(chip.$2),
-                  ),
-                if (chips.isNotEmpty)
-                  UiButton(
-                    '조건 초기화',
-                    quiet: true,
-                    onTap: () => _apply(f.resetConditions()),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
+          if (chips.isNotEmpty || api) ...[chipRow, const SizedBox(height: 16)],
           if (unsupported)
             const ApiErrorPanel(
               ApiFailure(
@@ -283,12 +311,20 @@ class _NoticeListPageState extends State<NoticeListPage> {
                       onTap: retryPlaces,
                     )
                   else if (items.isEmpty)
-                    EmptyPanel(
-                      '조건에 맞는 소식이 없어요.',
-                      '검색어나 필터를 바꿔 다시 살펴보세요.',
-                      action: '조건 초기화',
-                      onTap: () => _apply(f.resetConditions().copyWith(q: '')),
-                    )
+                    // 동네로 좁힌 0건은 그 동네 기준임을 밝히고 범위를 넓히게 한다.
+                    api && district != citywide
+                        ? EmptyPanel(
+                            '조건에 맞는 소식이 없어요.',
+                            '$district 소식 중에서 찾았어요. 안성시 전체에서 다시 살펴보세요.',
+                            action: '안성시 전체에서 보기',
+                            onTap: () => _apply(f.copyWith(district: citywide)),
+                          )
+                        : EmptyPanel(
+                            '조건에 맞는 소식이 없어요.',
+                            '검색어나 필터를 바꿔 다시 살펴보세요.',
+                            action: '조건 초기화',
+                            onTap: () => _apply(reset.copyWith(q: '')),
+                          )
                   else
                     // 조건이 바뀌면 처음 24건부터 다시 보인다.
                     NoticeGrid(

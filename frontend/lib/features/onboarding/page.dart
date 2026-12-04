@@ -223,7 +223,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
                 ] else if (step == 3) ...[
                   _symbol('spark'),
                   _title('거의 다 됐어요!'),
-                  _intro('관심사와 연령대를 알려주시면\n나에게 맞는 소식을 먼저 보여드릴게요.'),
+                  // api 모드는 연령대를 묻지도 순서에 쓰지도 않는다.
+                  _intro(
+                    app.mode == 'api'
+                        ? '관심 분야를 알려주시면\n관련 소식을 먼저 보여드릴게요.'
+                        : '관심사와 연령대를 알려주시면\n나에게 맞는 소식을 먼저 보여드릴게요.',
+                  ),
                   Wrap(
                     spacing: 7,
                     runSpacing: 7,

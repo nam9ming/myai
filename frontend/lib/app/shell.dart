@@ -71,6 +71,8 @@ class _AppShellState extends State<AppShell> {
 
   void _go(String path, Map<String, String> params) =>
       Router.navigate(context, () => widget.router.go(path, params));
+  void _replace(String path, Map<String, String> params) =>
+      Router.neglect(context, () => widget.router.replace(path, params));
   Future<void> _region() async {
     final result = await showRegionPicker(context, widget.state);
     if (!mounted || result == null) return;
@@ -90,6 +92,7 @@ class _AppShellState extends State<AppShell> {
       return AppContext(
         state: state,
         navigate: _go,
+        replace: _replace,
         back: widget.router.back,
         toast: widget.router.toast,
         region: _region,
@@ -397,9 +400,12 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  // 목록·검색의 주소에 적힌 동네를 분야 탭·검색으로 옮길 때도 유지한다(없으면 관심 동네 기본).
+  // 목록·검색의 주소에 적힌 동네를 분야 탭·검색으로 옮길 때도 유지한다.
+  // 주소에 없으면 api는 적용될 관심 동네를 링크에 적는다(시제품은 비워 둔다).
   Map<String, String> _districtParam() => {
-    if (widget.route.params['district'] case final district?)
+    if (widget.route.params['district'] ??
+            (widget.state.mode == 'api' ? widget.state.settings.district : null)
+        case final district?)
       'district': district,
   };
 

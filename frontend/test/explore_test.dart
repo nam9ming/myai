@@ -1,6 +1,7 @@
 // 2.0 기획 05(여러 분야·동네), 06(최신·관심 정렬), 11(공개 사실 검색)의 수용 기준.
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/router.dart';
@@ -456,6 +457,111 @@ void main() {
       expect(find.text('동네: 공도읍'), findsOneWidget);
     });
 
+    testWidgets('관심 동네를 쓰면 주소에 동네를 넣되 뒤로 가기 기록은 늘리지 않는다', (tester) async {
+      final reports = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.navigation,
+        (call) async {
+          if (call.method == 'routeInformationUpdated')
+            reports.add(call.arguments);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.navigation,
+          null,
+        ),
+      );
+      await mount(
+        tester,
+        '/list?cat=education',
+        1280,
+        browser: _browser(settings: {'district': '공도읍'}),
+        mode: 'api',
+      );
+      expect(_params(tester), {'cat': 'education', 'district': '공도읍'});
+      expect(reports.last, containsPair('replace', true));
+      expect(find.text('동네: 공도읍'), findsOneWidget);
+      expect(_cards(tester), ['b2', 'a1']);
+    });
+
+    testWidgets('홈에서 분야 탭·검색으로 가도 적용 동네가 주소와 검색 전 화면에 보인다', (tester) async {
+      await mount(
+        tester,
+        '/home',
+        1280,
+        browser: _browser(settings: {'district': '대덕면'}),
+        mode: 'api',
+      );
+      await tester.tap(find.text('교육·배움').first);
+      await tester.pumpAndSettle();
+      expect(_params(tester), {'cat': 'education', 'district': '대덕면'});
+
+      await tester.tap(find.byTooltip('검색'));
+      await tester.pumpAndSettle();
+      expect(_params(tester), {'district': '대덕면'});
+      expect(find.text('이런 소식은 어떠세요?'), findsOneWidget);
+      expect(find.text('동네: 대덕면'), findsOneWidget);
+
+      // 읍면동 이름을 찾으면 관심 동네가 아니라 안성시 전체에서 찾는다.
+      await tapText(tester, '공도읍');
+      expect(_params(tester), {'q': '공도읍', 'district': citywide});
+      expect(_cards(tester), ['a1']);
+    });
+
+    testWidgets('관심 동네 0건은 그 동네 기준임을 밝히고 안성시 전체에서 보게 한다', (tester) async {
+      await mount(
+        tester,
+        '/list?cat=support',
+        1280,
+        browser: _browser(settings: {'district': '대덕면'}),
+        mode: 'api',
+      );
+      expect(find.text('조건에 맞는 소식이 없어요.'), findsOneWidget);
+      expect(find.textContaining('대덕면 소식'), findsOneWidget);
+      await tapText(tester, '안성시 전체에서 보기');
+      expect(_params(tester), {'cat': 'support', 'district': citywide});
+      expect(_cards(tester), ['a1']);
+    });
+
+    testWidgets('조건 초기화는 안성시 전체로 넓히고 바뀌는 것이 없으면 숨긴다', (tester) async {
+      await mount(
+        tester,
+        '/list?free=1',
+        1280,
+        browser: _browser(settings: {'district': '공도읍'}),
+        mode: 'api',
+      );
+      await tapText(tester, '조건 초기화');
+      expect(_params(tester), {'district': citywide});
+      expect(_cards(tester), ['b2', 'a1', 'c3', 'd4']);
+
+      // 관심 동네 칩 하나뿐이면 초기화는 칩과 같은 일이라 숨긴다.
+      await tapText(tester, '동네: 안성시 전체 · 공도읍만 보기');
+      expect(find.text('동네: 공도읍'), findsOneWidget);
+      expect(find.text('조건 초기화'), findsNothing);
+
+      // 안성시 전체를 직접 고른 뒤에는 초기화가 관심 동네로 좁히지 않는다(바뀔 것이 없어 숨김).
+      await tester.tap(find.text('교육·배움').first);
+      await tester.pumpAndSettle();
+      await tapText(tester, '동네: 공도읍');
+      expect(_params(tester), {'cat': 'education', 'district': citywide});
+      expect(find.text('조건 초기화'), findsNothing);
+    });
+
+    testWidgets('api 온보딩 3단계는 연령대를 묻는다고 하지 않는다', (tester) async {
+      await mount(
+        tester,
+        '/start?step=3',
+        390,
+        browser: _browser(),
+        mode: 'api',
+      );
+      expect(find.textContaining('연령대'), findsNothing);
+      expect(find.text('관심 분야를 알려주시면\n관련 소식을 먼저 보여드릴게요.'), findsOneWidget);
+    });
+
     testWidgets('공유 링크의 동네가 관심 동네보다 앞선다', (tester) async {
       await mount(
         tester,
@@ -528,6 +634,8 @@ void main() {
         state.settings.copyWith(interests: ['support'], district: '공도읍'),
       );
       await tester.pumpAndSettle();
+      // 들어올 때 주소에 적힌 안성시 전체가 남아 있어 새 관심 동네로 좁힌다.
+      await tapText(tester, '동네: 안성시 전체 · 공도읍만 보기');
       await tester.tap(find.byType(DropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('내 관심순').last);
