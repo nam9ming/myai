@@ -197,7 +197,7 @@ class CitizenAttachmentMySqlTest {
         var period = changes.get(1).path("fields").get(1);
         assertThat(period.path("field").asText()).isEqualTo("other_periods");
         assertThat(period.path("before").isNull()).isTrue();
-        assertThat(period.path("after")).isEqualTo(mapper.readTree("[\"사용개시일로부터 2031년 12월 31일까지\"]"));
+        assertThat(period.path("after")).isEqualTo(mapper.readTree("[\"시설 사용 기간: 사용개시일로부터 2031년 12월 31일까지\"]"));
         assertThat(ok("/api/v1/citizen/notices/places").path("data").path("notices")).hasSize(1);
 
         // 내보내기는 복구 뒤에도 B의 canonical bytes·hash 그대로다.

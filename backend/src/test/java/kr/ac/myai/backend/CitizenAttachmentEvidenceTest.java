@@ -191,7 +191,10 @@ class CitizenAttachmentEvidenceTest {
             } else {
                 // 한 공지는 제한하고 다른 공지는 공개하면 공유 출처로 제한 문서가 새므로 발행 전에 거부한다.
                 assertThatThrownBy(() -> snapshot(UUID.randomUUID().toString(), at, first, second))
-                        .isInstanceOfSatisfying(PublicationException.class, failure -> assertThat(failure.field()).isEqualTo("restricted_document_version_ids"));
+                        .isInstanceOfSatisfying(PublicationException.class, failure -> {
+                            assertThat(failure.field()).isEqualTo("restricted_document_version_ids");
+                            assertThat(failure.getMessage()).contains("document_version_id=" + RESTRICTED_VERSION);
+                        });
                 // 그 공지만 따로 발행하면 공개 결정이 하나라서 통과한다.
                 assertThat(snapshot(UUID.randomUUID().toString(), at, second).canonical()).contains(RESTRICTED_VERSION);
             }
@@ -294,6 +297,31 @@ class CitizenAttachmentEvidenceTest {
         var row = approved(input);
         assertThatThrownBy(() -> snapshot(UUID.randomUUID().toString(), Instant.parse("2026-12-05T00:00:00Z"), row))
                 .isInstanceOfSatisfying(PublicationException.class, failure -> assertThat(failure.field()).isEqualTo(field));
+    }
+
+    @Test
+    void newPublicationFailureNamesTheNoticeOrSource() throws Exception {
+        Instant at = Instant.parse("2026-12-05T00:00:00Z");
+        // 공개본은 전부 아니면 전무다. 세 공지 가운데 어느 것이 막았는지 메시지에서 바로 찾을 수 있어야 한다.
+        var partial = approved(examples.input(examples.example("partial"), "synthetic", 0));
+        var forms = approved(examples.input(examples.example("forms"), "synthetic", 0));
+        var broken = examples.input(examples.example("conflict"), "synthetic", 0);
+        ((ObjectNode) broken.path("events").get(0).path("revision").path("cost")).put("reason", "문의 someone@example.org");
+        var conflict = approved(broken);
+        assertThatThrownBy(() -> snapshot(UUID.randomUUID().toString(), at, partial, forms, conflict))
+                .isInstanceOfSatisfying(PublicationException.class, failure -> {
+                    assertThat(failure.field()).isEqualTo("field_value.reason");
+                    assertThat(failure.getMessage()).contains("event_id=40000000-0000-4000-8000-000000000204", "revision_id=40000000-0000-4000-8000-000000000205")
+                            .doesNotContain("someone@example.org");
+                });
+        var input = examples.input(examples.example("forms"), "synthetic", 0);
+        input.path("documents").forEach(document -> ((ObjectNode) document).put("official_url", "https://example.org/synthetic-attachment?serviceKey=abc"));
+        var keyed = approved(input);
+        assertThatThrownBy(() -> snapshot(UUID.randomUUID().toString(), at, keyed))
+                .isInstanceOfSatisfying(PublicationException.class, failure -> {
+                    assertThat(failure.field()).isEqualTo("sources.official_url");
+                    assertThat(failure.getMessage()).contains("document_version_id=40000000-0000-4000-8000-000000000102").doesNotContain("serviceKey");
+                });
     }
 
     @Test
@@ -522,9 +550,42 @@ class CitizenAttachmentEvidenceTest {
         assertThat(fields).extracting(item -> item.path("field").asText())
                 .containsExactly("application_period", "other_periods", "locations", "application_method");
         assertThat(fields.get(1).path("before").isNull()).isTrue();
-        assertThat(fields.get(1).path("after")).isEqualTo(mapper.readTree("[\"사용개시일로부터 2031년 12월 31일까지\"]"));
+        assertThat(fields.get(1).path("after")).isEqualTo(mapper.readTree("[\"시설 사용 기간: 사용개시일로부터 2031년 12월 31일까지\"]"));
         assertThat(changes.get(0).path("fields").get(1).path("after").isNull()).isTrue();
         assertThat(changes.toString()).doesNotContain("read_status", "attachments");
+    }
+
+    @Test
+    void changeFeedKeepsEachOtherPeriodApart() throws Exception {
+        JsonNode example = examples.example("partial");
+        Instant at = Instant.parse("2026-12-05T00:00:00Z");
+        // 합성 기간: 7월이 시설 사용 기간에서 공사 기간으로 옮겨 간다. 값을 한 줄로 이으면 전후가 같아 보인다.
+        var before = snapshot(UUID.randomUUID().toString(), at, approved(withPeriods(example, "40000000-0000-4000-8000-000000000005",
+                List.of("2026년 6월", "2026년 7월"), List.of("2026년 8월"))));
+        var after = snapshot(UUID.randomUUID().toString(), at.plusSeconds(3600), approved(withPeriods(example, "40000000-0000-4000-8000-0000000000c5",
+                List.of("2026년 6월"), List.of("2026년 7월", "2026년 8월"))));
+        publish(before, at, "publish");
+        publish(after, at.plusSeconds(3600), "publish");
+        var changes = service.changes(null, 20).path("data").path("changes");
+        assertThat(changes).hasSize(1);
+        assertThat(changes.get(0).path("fields")).hasSize(1);
+        var field = changes.get(0).path("fields").get(0);
+        assertThat(field.path("field").asText()).isEqualTo("other_periods");
+        // 기간마다 '용도: 값' 한 줄이라 어느 기간이 바뀌었는지 보인다.
+        assertThat(field.path("before")).isEqualTo(mapper.readTree("[\"시설 사용 기간: 2026년 6월, 2026년 7월\",\"공사 기간: 2026년 8월\"]"));
+        assertThat(field.path("after")).isEqualTo(mapper.readTree("[\"시설 사용 기간: 2026년 6월\",\"공사 기간: 2026년 7월, 2026년 8월\"]"));
+    }
+
+    private ObjectNode withPeriods(JsonNode example, String revisionId, List<String> use, List<String> construction) {
+        var input = examples.input(example, "synthetic", 0);
+        var revision = ((ObjectNode) input.path("events").get(0).path("revision")).put("revision_id", revisionId);
+        var periods = revision.putArray("other_periods");
+        for (var entry : List.of(Map.entry("시설 사용 기간", use), Map.entry("공사 기간", construction))) {
+            var period = periods.addObject();
+            period.set("value", mapper.valueToTree(entry.getValue()));
+            period.put("knowledge", "known").putNull("reason").put("purpose", entry.getKey()).putArray("evidence_ids").add("att1-item2");
+        }
+        return input;
     }
 
     private void longAttachmentQuotes(ObjectNode input, int count, int length) {

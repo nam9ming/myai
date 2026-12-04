@@ -75,7 +75,7 @@ public class CitizenPublicationContent {
         }
         check(selected.equals(requested), "revision_ids");
         // 같은 문서 버전을 한 공지는 제한하고 다른 공지는 공개하면 제한이 무의미하다. 공개 결정은 문서 버전 단위로 하나여야 한다.
-        check(Collections.disjoint(restricted, used), "restricted_document_version_ids");
+        for (String version : restricted) located("document_version_id=" + version, () -> check(!used.contains(version), "restricted_document_version_ids"));
         var sources = root.putArray("sources");
         for (String versionId : used.stream().sorted().toList()) {
             var view = documents.get(versionId);
@@ -98,10 +98,22 @@ public class CitizenPublicationContent {
                 ReviewedImportReader.sha256(canonical.getBytes(StandardCharsets.UTF_8)), command.dataKind(), null, null);
         for (String version : restricted) check(!canonical.contains(version), "restricted_document_version_ids");
         verifySnapshot(snapshot, SCHEMA_VERSION, createdAt);
-        // 새 발행 검증(개인정보 패턴·길이·링크 정책·접수처 용도 코드)은 이번 발행에만 적용한다. 조회 검증에는 넣지 않는다.
-        for (var notice : notices) CitizenAttachmentRules.publish(notice, this::check);
-        for (var source : sources) check(CitizenAttachmentRules.publishUrl(source.path("official_url").asText()), "sources.official_url");
+        // 새 발행 검증(개인정보 패턴·길이·링크 정책·접수처 용도 쌍)은 이번 발행에만 적용한다. 조회 검증에는 넣지 않는다.
+        for (var notice : notices) {
+            located("event_id=" + notice.path("event_id").asText() + ", revision_id=" + notice.path("revision_id").asText(),
+                    () -> CitizenAttachmentRules.publish(notice, this::check));
+        }
+        for (var source : sources) {
+            located("document_version_id=" + source.path("document_version_id").asText(),
+                    () -> check(CitizenAttachmentRules.publishUrl(source.path("official_url").asText()), "sources.official_url"));
+        }
         return snapshot;
+    }
+
+    /** 공개본은 전부 아니면 전무다. 발행 때 처음 걸리는 검사는 막은 공지·출처의 ID를 메시지에 붙인다(필드 이름과 값은 그대로 둔다). */
+    private void located(String target, Runnable validation) {
+        try { validation.run(); }
+        catch (PublicationException ex) { throw new PublicationException(ex.code(), ex.getMessage() + " 대상: " + target, ex.field()); }
     }
 
     public void verifySnapshot(PublicationRepository.Snapshot snapshot, String dbSchema, Instant dbCreatedAt) {

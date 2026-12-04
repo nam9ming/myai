@@ -286,7 +286,7 @@ public class CitizenNoticeService {
 
     private ArrayNode fields(JsonNode before, JsonNode after) {
         var names = new ArrayList<>(ReviewedImportReader.CITIZEN_FIELDS.subList(0, 14));
-        // 첨부의 판독·공개 상태는 비교하지 않는다(상세 이력에만 남는다). 그 밖의 기간은 값이 바뀔 때만 변경으로 본다.
+        // 첨부의 판독·공개 상태는 비교하지 않는다(상세 이력에만 남는다). 그 밖의 기간은 어느 기간의 값이 바뀔 때만 변경으로 본다.
         names.add("other_periods");
         names.sort(Comparator.comparingInt(name -> { int at = CHANGE_PRIORITY.indexOf(name); return at < 0 ? CHANGE_PRIORITY.size() : at; }));
         var result = mapper.createArrayNode();
@@ -302,9 +302,13 @@ public class CitizenNoticeService {
 
     private JsonNode value(JsonNode field, String name) {
         if (name.equals("other_periods")) {
-            // 기간 값만 차례로 모은다. 키 생략·null·빈 목록·값 없는 기간은 모두 null이라 확인 상태나 용도 이름만 바뀐 경우는 변경이 아니다.
+            // 기간마다 '용도: 값' 한 줄로 둔다. 값을 모두 이어 붙이면 날짜가 다른 기간으로 옮겨 가도 전후가 같아 보인다.
+            // 키 생략·null·빈 목록·값 없는 기간은 모두 null이라 확인 상태만 바뀐 경우는 변경이 아니다.
             var values = mapper.createArrayNode();
-            for (var period : field) for (var text : known(period)) values.add(text);
+            for (var period : field) {
+                var texts = known(period);
+                if (!texts.isEmpty()) values.add(period.path("purpose").asText() + ": " + String.join(", ", texts));
+            }
             return values.isEmpty() ? mapper.nullNode() : values;
         }
         // title·categories는 값 자체, 12사실은 FieldValue의 value만 비교·표시한다.
