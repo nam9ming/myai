@@ -327,6 +327,7 @@ def _jpeg_components(data):
 def picture(doc, location, name, data, size=None):
     """문서 안 그림: 위치·이름·크기를 가진 picture 블록을 내고, 읽을 수 있으면 같은 위치의 ocr_line 블록으로 OCR한다."""
     spot = doc.picture(location, name, size)
+    done = (doc.media or {}).setdefault("ocr_done", set())  # 이 문서에서 이미 OCR한 BinData
     reason = None
     try:
         width, height = image_size(data) if data else (0, 0)
@@ -338,6 +339,8 @@ def picture(doc, location, name, data, size=None):
             reason = "missing"
         elif width * height < 20_000 or min(width, height) < 24:
             reason = "small"  # 아이콘·선·장식
+        elif name in done:
+            reason = "repeat"  # 같은 그림을 여러 칸·쪽에 다시 쓴 경우. 글자는 처음 위치에 이미 있다
         elif tessdata() is None:
             reason = "model"
         elif doc.stats["pictures_ocr"] >= MAX_PICTURES:
@@ -349,8 +352,11 @@ def picture(doc, location, name, data, size=None):
                 reason = "pixels"
             else:
                 doc.stats["pictures_ocr"] += 1
+                done.add(name)
                 ocr(image, None, Path(folder), doc, tessdata(), location=spot, track=False)
-    if reason and reason != "small":
+    if reason == "repeat":
+        doc.stats["pictures_repeated"] += 1
+    elif reason and reason != "small":
         doc.stats[f"pictures_unread_{reason}"] += 1
         doc.flags.add("picture_text_unread")  # 그림 속 글자를 읽지 못한 그림이 있다(사람 확인)
 

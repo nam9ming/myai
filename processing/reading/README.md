@@ -46,6 +46,7 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 - `file.sha256`: 상한(50,000,000바이트) 안의 파일을 판독할 때 읽은 바이트로 한 번만 계산한다. 상한을 넘거나 작업자가 결과 없이 끝나면 `null`이다(부모가 상한 밖에서 다시 읽지 않는다).
 - `quoted: true`: 공고 항 안에 인용한 법령 영역의 블록. `「공직선거법」제60조(…)`처럼 「법령명」 뒤 조문으로 시작하는 짧은 줄(공백 제거 60자 이하, `…다.` 문장 아님)부터, 같은 형식의 다음 공고 항(직전 값+1, 시작 때 그 형식이 없었으면 1)이 20자 이하 제목으로 나오거나 서식·구역 경계를 만날 때까지다. 이 블록의 `numbering`은 인용 법령의 번호이고 `outline`은 인용을 시작한 공고 항으로 고정한다(공고 "제2항" 안의 법령 "제4호"가 공고 제4항으로 연결되지 않게).
 - 블록 `kind`: `paragraph`(HWPX·HWP·HWPML·DOCX 문단), `table_cell`(표 칸 하나, 칸 안 문단은 줄바꿈으로 이음. 칸 안에서 번호로 시작하는 줄은 `line_numbering: [[줄 순번, 번호], …]`), `sheet_cell`(XLSX 셀), `line`(PDF 글자층·평문 한 줄), `ocr_line`(OCR 한 줄, `confidence` 0~100 포함), `picture`(HWPX·HWP 문서 안 그림 표시. 글자 없음, `binary`(BinData 이름)·`size_mm`(알면)).
+- 위치 미상 그림: HWP·HWPX에서 본문 어디에도 잇지 못한 BinData 그림(그림으로 채운 도형 등, OLE 개체 제외)은 문서 끝에 `location: {"unplaced": true, "picture": N}`으로 내고 OCR한다. 번호 맥락(outline)·서식 구간은 물려받지 않는다.
 - 블록 덧붙임: `page_break: true`(원본 문단에 쪽 나누기 표시. 조판으로 넘어가는 쪽은 알 수 없다), `attachment_list: true`(`붙임  1. …`부터 `끝.`까지의 첨부 목록 줄. 그 번호는 본문 항이 아니라 outline에 쌓지 않는다), `form: "서식 제목"`(서식 제목 블록부터 다음 공고·서식 경계까지의 서식 구간. 근거가 아니라 빈 서식일 수 있다). PDF 줄은 첫 단어의 `x`·`y`(pt, `pdftotext -bbox` 좌표)를 싣고, 넓은 공백(3칸 이상)으로 토막이 붙은 줄은 `table_like: true`와 `cells: [[x, 토막], …]`(행·열 구조는 복원하지 않음), `- 3 -`·`3/10` 같은 쪽 번호 줄은 `page_furniture: true`를 단다.
 - 결과 덧붙임: `unread_pages`(PDF에서 못 읽은 쪽: OCR 실패·모델 없음·크기 미상·시간 초과·100쪽 밖), `ocr_quality`(OCR한 쪽·그림마다 `source`·`lines`·`median_confidence`·`usable_lines`(신뢰도 80 이상·한글 4자 이상)·`evidence_ready`(중앙 75 이상이고 쓸 만한 줄 5개 이상: 근거 후보)·`nothing_usable`(쓸 만한 줄 0개: OCR로 얻은 것 없음)), `tools`(쓴 외부 도구 판: `pdftotext`·`tesseract`. PDF 줄 번호는 poppler 판에 묶인다). `stats.empty_table_cells`는 표가 있으면 0도 적는다.
 - `location`은 모두 1부터 센다.
@@ -75,8 +76,8 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 
 | 형식 | 지원 | 범위·한계 |
 | --- | --- | --- |
-| HWPX | 지원 | 구역 XML 문단·표 칸(중첩 표 포함)·머리말/꼬리말·각주·글상자. 숨은 설명 제외. 그림 개체(`hp:pic`)와 표 칸 배경 그림(`borderFill`의 `hc:img`)은 `picture` 블록으로 표시하고 PNG·JPEG면 OCR해 같은 위치의 `ocr_line`으로 낸다(문서당 20장, 작은 아이콘 제외, outline은 그림이 놓인 문단을 따름) |
-| HWP 5.x | 지원 | 같은 범위. 압축 본문 해제. 그림 개체(`SHAPE_COMPONENT_PICTURE`의 BinData 순번 → DocInfo `BIN_DATA` → `BinData/BINxxxx.ext`, 압축 속성대로 풀기)는 HWPX와 같이 표시·OCR. 표 칸 배경 그림은 아직 읽지 않는다. 암호·배포용·DRM·인증서 보호는 `encrypted` |
+| HWPX | 지원 | 구역 XML 문단·표 칸(중첩 표 포함)·머리말/꼬리말·각주·글상자. 숨은 설명 제외. 그림 개체(`hp:pic`)와 표 칸 배경 그림(`borderFill`의 `hc:img`)은 `picture` 블록으로 표시하고 PNG·JPEG면 OCR해 같은 위치의 `ocr_line`으로 낸다(문서당 20장, 작은 아이콘 제외, 같은 BinData는 처음 한 번만(`stats.pictures_repeated`), outline은 그림이 놓인 문단을 따름) |
+| HWP 5.x | 지원 | 같은 범위. 압축 본문 해제. 그림 개체(`SHAPE_COMPONENT_PICTURE`의 BinData 순번 → DocInfo `BIN_DATA` → `BinData/BINxxxx.ext`, 압축 속성대로 풀기)와 표 칸 배경 그림(칸의 테두리/배경 번호 → DocInfo `BORDER_FILL`의 그림 채우기)은 HWPX와 같이 표시·OCR. 암호·배포용·DRM·인증서 보호는 `encrypted` |
 | HWP 3.x | 미지원 | `unsupported` |
 | HWPML(.hml, 한글 XML) | 지원 | 머리로 판정(`<HWPML`). `BODY/SECTION/P/TEXT/CHAR` 문단, `TABLE/ROW/CELL`(`ColAddr`·`RowAddr`·병합) 표 칸, 머리말·꼬리말·각주·글상자(`PARALIST`), 캡션, 자동 번호(`HeadingType` Outline·Number) 표시. XML 안전 규칙은 그대로 쓰고, XML 선언 바로 뒤의 표준 DOCTYPE(내부 엔터티 `nbsp` 하나)만 떼어 `&nbsp;`를 `&#160;`으로 바꾼다. 다른 DOCTYPE·엔터티가 있으면 `xml_declaration`으로 거부한다 |
 | 평문(UTF-8) | 지원 | 널·제어 문자가 없고 UTF-8로 읽히면 `text`, 빈 줄을 뺀 줄 단위 `line` 블록. 300자 미만에 오류 문구(`찾을 수 없`·`오류`·`not found` 등)면 `unsupported/error_page`. HTML 화면은 `html`(미지원). CP949 평문은 `unknown` |
@@ -149,7 +150,7 @@ PDF 3쪽을 300dpi 그림으로 바꿔 OCR한 시험에서도 `10:00 까지 도�
 - Docker 격리가 아니라 네트워크 차단·읽기 전용 파일 시스템이 없고, macOS에서는 메모리 상한(RLIMIT_AS)이 걸리지 않는다. 운영 서버(Linux)에서 컨테이너·전용 계정으로 돌릴지는 따로 정한다.
 - XML은 표준 라이브러리 expat으로 읽는다. 보안 점검 도구는 `defusedxml`을 권하지만, expat 사전 파싱에서 DOCTYPE·엔터티 선언을 만나면 바로 멈추고 그 뒤에야 나무를 만들므로 XXE·엔터티 확장은 막혀 있고, 외부 의존성 0개 원칙을 지킨다.
 - 서식 이름으로 끝나는 제목·별지 표시가 없는 서식은 앞 번호를 물려받을 수 있다. 반대로 공고문 중간의 같은 모양 제목에서는 맥락 번호가 끊긴다(블록 위치는 그대로 남는다). 안내문 안의 `<작 성 요 령>` 같은 소제목은 경계로 보지 않아, 그 아래 `①~⑤`가 앞 항목 `5.` 아래로 묶인다.
-- PDF 표 구조(줄 좌표·토막 위치까지만), 3단 이상·세로 2단 배치(3단 안내지 1건 확인), 자동 번호 값, 그림 속 글자 중 HWP 표 칸 배경 그림·DOCX·HWPML·ZIP 안 그림·WMF/EMF 벡터 그림, QR 해독(표준 라이브러리로 어려워 언급 표시만), XLSX 병합 범위는 복원·판독하지 않는다.
+- PDF 표 구조(줄 좌표·토막 위치까지만), 3단 이상·세로 2단 배치(3단 안내지 1건 확인), 자동 번호 값, 그림 속 글자 중 DOCX·HWPML·ZIP 안 그림·WMF/EMF 벡터 그림, QR 해독(표준 라이브러리로 어려워 언급 표시만), XLSX 병합 범위는 복원·판독하지 않는다.
 - 그림 OCR은 그림 전체를 한 덩어리(psm 6)로 읽어, 괘선 표만 잘라 넣은 그림·여러 단 포스터·세로·회전 글·50만 화소 미만 그림은 품질이 낮다(평가 P5·P12·P23). `ocr_quality`의 `evidence_ready`·`nothing_usable`로 걸러 사람 확인으로 넘긴다.
 - PDF 한 쪽에서 글꼴이 다른 숫자·괄호가 옆 줄로 떨어지는 경우(평가 P20), 한글 전용 기호(PUA)를 글머리로 바꾸는 일(P21의 앞부분)은 하지 않는다. 블록 순서는 "그릇(문단·칸)의 글 먼저, 그 안의 표·글상자·그림은 뒤"다(P18).
 - 머리글 상자: 한 행짜리 표의 첫 칸이 번호뿐이고 둘째 칸이 제목이면(`1 | 채용개요`), 또는 한 칸짜리 표가 짧은 `1. 제목`이면 그 번호를 본문 번호로 쓴다(점 없는 번호와 같은 이어짐 규칙).

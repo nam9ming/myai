@@ -156,8 +156,10 @@ def _para(level, text, shape=0, table=False):
             + _record(67, level + 1, text_body))
 
 
-def _cell(col, row, text):
-    return _record(72, 2, struct.pack("<hHI4H", 1, 0, 0, col, row, 1, 1) + b"\0" * 20) + _para(2, text)
+def _cell(col, row, text, fill=0):
+    # LIST_HEADER(8) + 칸 주소·병합(8) + 너비·높이·여백(16) + 테두리/배경 번호(2)
+    return (_record(72, 2, struct.pack("<hHI4H", 1, 0, 0, col, row, 1, 1) + b"\0" * 16 + struct.pack("<H", fill)
+                    + b"\0" * 2) + _para(2, text))
 
 
 def _deflate(data):
@@ -165,21 +167,23 @@ def _deflate(data):
     return packer.compress(data) + packer.flush()
 
 
-def _hwp(flags=1, version=5, scripts=None, caption=None, cut=0, tail=b"", picture=None):
+def _hwp(flags=1, version=5, scripts=None, caption=None, cut=0, tail=b"", picture=None, place="object"):
     header = b"HWP Document File".ljust(32, b"\0") + bytes([0, 0, 1, version]) + struct.pack("<I", flags)
     control = _record(71, 1, b" lbt" + b"\0" * 40)
     if caption:  # 캡션 리스트는 TABLE 레코드 앞에 온다
         control += _record(72, 2, struct.pack("<hHI", 1, 0, 0) + b"\0" * 8) + _para(2, caption)
     section = (_para(0, "4. 열람 기간: 2026. 11. 28.")
                + _para(0, "", table=True) + control + _record(77, 2, b"\0" * 4 + struct.pack("<HH", 1, 2))
-               + _cell(0, 0, "구분") + _cell(1, 0, "· 응시원서 1부")
+               + _cell(0, 0, "구분", fill=1 if picture and place == "cell" else 0) + _cell(1, 0, "· 응시원서 1부")
                + _para(0, "가. 세부\t사항") + _para(0, "자동 번호", shape=1))
-    if picture:  # 그림 개체: CTRL_HEADER(gso, 너비·높이) > SHAPE_COMPONENT > SHAPE_COMPONENT_PICTURE(71바이트에 BinData 순번)
+    if picture and place == "object":  # 그림 개체: CTRL_HEADER(gso, 너비·높이) > SHAPE_COMPONENT > SHAPE_COMPONENT_PICTURE(71바이트에 BinData 순번)
         section += (_para(0, "위치도") + _record(71, 1, b" osg" + b"\0" * 12 + struct.pack("<2I", 14400, 7200) + b"\0" * 20)
                     + _record(76, 2, b"\0" * 8) + _record(85, 3, b"\0" * 71 + struct.pack("<H", 1) + b"\0" * 18))
     doc_info = _record(25, 1, struct.pack("<I", 0) + b"\0" * 40) + _record(25, 1, struct.pack("<I", 2 << 23) + b"\0" * 40)
     if picture:  # BIN_DATA: 내장(1)·비압축(0x20), 번호 1, 확장자 png
         doc_info += _record(18, 1, struct.pack("<3H", 0x21, 1, 3) + "png".encode("utf-16-le"))
+        # BORDER_FILL 1: 테두리(32) + 채우기 종류 2(그림) + 그림 종류·밝기·대비·효과(4) + BIN_DATA 순번 1
+        doc_info += _record(20, 1, b"\0" * 32 + struct.pack("<I", 2) + bytes([5, 0, 0, 0]) + struct.pack("<H", 1) + b"\0")
     pack = _deflate if flags & 1 else (lambda data: data)
     body = pack(section + tail)
     streams = {"FileHeader": header.ljust(256, b"\0"), "DocInfo": pack(doc_info),
@@ -780,6 +784,18 @@ class HwpTest(ReadingCase):
         self.assertEqual((picture["binary"], picture["size_mm"], picture["location"]["paragraph"]),
                          ("BinData/BIN0001.png", [50.8, 25.4], 5))
 
+    def test_cell_background_and_unplaced_pictures(self):
+        with mock.patch.object(pdf, "tessdata", return_value=None):
+            cell = self.read(_hwp(picture=_png(), place="cell"), "칸.hwp")
+            loose = self.read(_hwp(picture=_png(), place="none"), "끝.hwp")
+        picture = next(b for b in cell["blocks"] if b["kind"] == "picture")
+        self.assertEqual([picture["location"][key] for key in ("table", "row", "col")], [1, 1, 1])  # 칸 배경 그림
+        self.assertEqual(sum(b["kind"] == "picture" for b in cell["blocks"]), 1)  # 위치 미상으로 다시 내지 않는다
+        picture = loose["blocks"][-1]  # 어디에도 놓이지 않은 그림은 문서 끝에 번호 맥락 없이
+        self.assertEqual((picture["kind"], picture["location"], picture["outline"]),
+                         ("picture", {"unplaced": True, "picture": 1}, []))
+        self.assertIn("picture_text_unread", loose["flags"])
+
     def test_caption_records_and_renamed_file(self):
         result = self.read(_hwp(caption="(단위: 천원)"), "원서.hwp")
         caption = self.block(result, "단위: 천원")
@@ -923,6 +939,7 @@ class PdfTest(ReadingCase):
         line = next(b for b in drawn["blocks"] if b["kind"] == "ocr_line" and "deadline" in b["text"])
         self.assertEqual(line["location"], {"section": 1, "paragraph": 1, "picture": 1, "line": 1})
         self.assertEqual(line["outline"], ["1."])  # 그림이 놓인 문단의 번호를 따른다
+        self.assertEqual((drawn["stats"]["pictures_ocr"], drawn["stats"]["pictures_repeated"]), (1, 1))  # 칸 배경에 다시 쓴 그림
 
     def test_missing_ocr_tool_keeps_other_pages(self):
         tools = self.folder / "bin"

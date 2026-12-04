@@ -161,7 +161,8 @@ def read_hwpx(archive, names, doc, budget):
             image = fill.find(f".//{HC}img")
             if image is not None:
                 fills[fill.get("id")] = image.get("binaryItemIDRef")
-    doc.media = {"archive": archive, "names": names, "budget": budget, "binaries": binaries, "fills": fills}
+    doc.media = {"archive": archive, "names": names, "budget": budget, "binaries": binaries, "fills": fills,
+                 "seen": set()}
     sections = sorted((int(m[1]), m[0]) for n in names if (m := re.fullmatch(r"Contents/section(\d{1,6})\.xml", n)))
     if not sections:
         raise Stop("hwpx_no_section")
@@ -178,6 +179,11 @@ def read_hwpx(archive, names, doc, budget):
             doc.add("paragraph", _hwpx_text(paragraph), location, auto=paragraph.get("paraPrIDRef") in auto,
                     **({"page_break": True} if paragraph.get("pageBreak") == "1" else {}))
             _hwpx_objects(paragraph, location, doc)
+    doc.reset()
+    doc.form = None  # 문서 끝 그림이 마지막 문단의 번호·서식 구간을 물려받지 않게
+    for reference, href in binaries.items():  # 위치를 잇지 못한 그림(그리기 개체 채우기 등). OLE 개체는 제외
+        if href not in doc.media["seen"] and not href.lower().endswith(".ole"):
+            _hwpx_picture(doc, {"unplaced": True}, reference, None)
 
 
 def _hwpx_text(paragraph):
@@ -228,6 +234,7 @@ def _number(value):
 def _hwpx_picture(doc, location, reference, size):
     media = doc.media or {}
     href = media.get("binaries", {}).get(reference)
+    media.get("seen", set()).add(href)
     data = read_entry(media["archive"], href, media["budget"]) if href and href in media.get("names", ()) else None
     pdf.picture(doc, location, href or reference, data, base.hwp_size(*size) if size else None)
 

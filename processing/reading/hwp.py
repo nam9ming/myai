@@ -140,7 +140,8 @@ def ole_format(cfb):
 
 # --- HWP 5.x ----------------------------------------------------------------
 
-BIN_DATA, PARA_SHAPE, PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER, TABLE, PICTURE = 18, 25, 66, 67, 71, 72, 77, 85
+BIN_DATA, BORDER_FILL, PARA_SHAPE, PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER, TABLE, PICTURE = (
+    18, 20, 25, 66, 67, 71, 72, 77, 85)
 _PROTECTED = 0x516  # FileHeader 비트 1·2·4·8·10: 암호·배포용·DRM·공인인증서 보호
 _EXTENDED = {1, 2, 3, 11, 12, 14, 15, 16, 17, 18, 21, 22, 23}
 _INLINE = {4, 5, 6, 7, 8, 9, 19, 20}
@@ -172,7 +173,9 @@ def read_hwp(cfb, doc, budget):
         auto = {index for index, body in enumerate(shapes) if len(body) >= 4
                 and (int.from_bytes(body[:4], "little") >> 23) & 3 in (1, 2)}
         binaries = [_bin_entry(body) for tag, _, body in info if tag == BIN_DATA]
-    doc.media = {"cfb": cfb, "budget": budget, "compressed": compressed, "binaries": binaries}
+        fills = [_fill_image(body) for tag, _, body in info if tag == BORDER_FILL]
+    doc.media = {"cfb": cfb, "budget": budget, "compressed": compressed, "binaries": binaries,
+                 "fills": fills if "DocInfo" in cfb.streams else [], "seen": set()}
     sections = sorted((int(m[1]), m[0]) for p in cfb.streams if (m := re.fullmatch(r"BodyText/Section(\d{1,4})", p)))
     if not sections:
         raise Stop("hwp_no_section")
@@ -193,6 +196,13 @@ def read_hwp(cfb, doc, budget):
             page_break = len(node[2]) >= 12 and node[2][11] & 0x04  # 문단 머리 "쪽 나누기"
             doc.add("paragraph", _text(node), location, auto=shape in auto, **({"page_break": True} if page_break else {}))
             _controls(node, location, doc)
+    # 그림으로 채운 사각형 등 위치를 잇지 못한 그림도 글자를 놓치지 않게 문서 끝에 "위치 미상"으로 낸다
+    seen = {name.lower() for name in doc.media["seen"] if name}
+    doc.reset()
+    doc.form = None  # 문서 끝 그림이 마지막 문단의 번호·서식 구간을 물려받지 않게
+    for index, entry in enumerate(binaries, 1):
+        if entry and entry[0] & 0xF == 1 and f"BinData/BIN{entry[1]:04X}.{entry[2]}".lower() not in seen:
+            _picture(doc, {"unplaced": True}, index, None)  # 종류 2(OLE 저장소)는 그림이 아니다
 
 
 def _inflate(raw, compressed, budget):
@@ -311,6 +321,24 @@ def _bin_entry(body):
     return prop, number, body[6:6 + 2 * length].decode("utf-16-le", "replace")
 
 
+def _fill_image(body):
+    """DocInfo BORDER_FILL에서 배경 그림의 BIN_DATA 순번. 테두리(32바이트) 뒤 채우기 종류 비트:
+    1 단색(12바이트), 4 그러데이션(12바이트 + 색 수에 따른 위치·색), 2 그림(종류·밝기·대비·효과 4바이트 뒤 순번)."""
+    if len(body) < 36:
+        return None
+    kind, at = int.from_bytes(body[32:36], "little"), 36
+    if kind & 1:
+        at += 12
+    if kind & 4:
+        if len(body) < at + 12:
+            return None
+        count = max(0, struct.unpack_from("<h", body, at + 10)[0])
+        at += 12 + (4 * count if count > 2 else 0) + 4 * count
+    if kind & 2 and len(body) >= at + 6:
+        return struct.unpack_from("<H", body, at + 4)[0]
+    return None
+
+
 def _picture(doc, anchor, reference, size):
     """그림 개체의 BinData를 꺼내(압축 속성에 따라 풀어) 공통 그림 판독으로 넘긴다."""
     media = doc.media or {}
@@ -321,6 +349,7 @@ def _picture(doc, anchor, reference, size):
         prop, number, extension = entry
         wanted = f"BinData/BIN{number:04X}.{extension}".lower()
         name = next((stream for stream in media["cfb"].streams if stream.lower() == wanted), None)
+        media["seen"].add(name)
         if name:
             mode = (prop >> 4) & 3  # 0: 문서 설정을 따름, 1: 압축, 2: 비압축
             try:
@@ -348,14 +377,18 @@ def _lists(node, anchor, doc):
 def _table(control, anchor, doc):
     doc.tables += 1
     number = doc.tables
-    cells, caption, seen_table = [], [], False
+    cells, caption, seen_table, backgrounds = [], [], False, []
     for child in control[3]:
         if child[0] == TABLE:
             seen_table = True
         elif child[0] == LIST_HEADER and not seen_table:
             cells.append((None, caption))  # TABLE 레코드 앞의 리스트는 표 캡션이다
+            backgrounds.append(None)
         elif child[0] == LIST_HEADER:
             col, row, col_span, row_span = struct.unpack_from("<4H", child[2], 8) if len(child[2]) >= 16 else (None,) * 4
+            fill = struct.unpack_from("<H", child[2], 32)[0] if len(child[2]) >= 34 else 0  # 칸 테두리/배경 번호
+            fills = (doc.media or {}).get("fills", [])
+            backgrounds.append(fills[fill - 1] if 0 < fill <= len(fills) else None)
             cells.append(({**anchor, "table": number, "row": None if row is None else row + 1,
                            "col": None if col is None else col + 1, "row_span": row_span, "col_span": col_span}, []))
         elif child[0] == PARA_HEADER and cells:
@@ -365,7 +398,7 @@ def _table(control, anchor, doc):
         doc.add("paragraph", _text(paragraph), location, track=False)
     box_heading(doc, [(loc["row"], loc["col"], "\n".join(line for line in (_text(p).strip() for p in paras) if line))
                       for loc, paras in cells if loc is not None])
-    for location, paragraphs in cells:
+    for (location, paragraphs), background in zip(cells, backgrounds):
         if location is None:
             continue
         text = "\n".join(line for line in (_text(p).strip() for p in paragraphs) if line)
@@ -373,6 +406,8 @@ def _table(control, anchor, doc):
         if not text:
             doc.stats["empty_table_cells"] += 1
         doc.add("table_cell", text, location, track=False)
+        if background:
+            _picture(doc, location, background, None)  # 칸 배경을 그림으로 채운 경우(도면·안내 그림 등)
         counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
         for paragraph in paragraphs:
             _controls(paragraph, location, doc, counts)
