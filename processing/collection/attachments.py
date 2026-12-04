@@ -20,7 +20,7 @@ import re
 import shutil
 import sys
 import time
-from urllib.parse import parse_qs, unquote, unquote_plus, urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, unquote_plus, urljoin, urlsplit, urlunsplit
 from zipfile import BadZipFile, ZipFile
 import zlib
 
@@ -247,7 +247,8 @@ def _event_api(raw: bytes, title: str | None, all_rows: list[dict]) -> list[dict
         raise ValueError("행사 API 목록 형식이 아닙니다.")
     for pool in (rows, all_rows):
         matched = [row for row in pool if isinstance(row, dict) and _same(row.get("TITLE"), title)]
-        if len({row.get("IDX") for row in matched}) == 1:
+        # 같은 제목의 반복 행사(야시장 등)는 행을 하나로 정할 수 없어도 첨부가 모두 같으면 결과가 같다.
+        if matched and len({(row.get("ATTACH_ID"), row.get("THUMBNAIL")) for row in matched}) == 1:
             break
     else:
         raise ValueError(f"행사 API 보관 목록에서 제목이 같은 행사를 하나로 정할 수 없습니다({len(matched)}건).")
@@ -282,10 +283,32 @@ def page_media(url: str, raw: bytes, *, title: str | None = None,
 
 # --- 요청 ---
 
-def fetch_url(url: str, received: dict, limit: int) -> bytes:
+class RejectedURL(ValueError):
+    """Python과 브라우저의 해석이 갈릴 수 있는 표기이거나 허용 밖 호스트인 주소."""
+
+
+class RejectedHost(ValueError):
+    """브라우저가 허용 밖 호스트로 이동했거나 내려받은 파일의 출처를 확인할 수 없음."""
+
+
+# 역슬래시·제어 문자·공백·ASCII 밖 글자는 브라우저가 Python과 다르게 풀 수 있어 받지 않는다(예: `https://a\@b/`).
+_UNSAFE_URL = re.compile(r"[^\x21-\x7e]|\\")
+
+
+def checked_url(url: object, hosts: frozenset[str]) -> str:
+    """허용 호스트의 https 주소만 받아 검사한 scheme·host·path·query로 다시 조립한다(userinfo·포트·조각 없음)."""
+    if not isinstance(url, str) or _UNSAFE_URL.search(url):
+        raise RejectedURL("주소에 역슬래시·공백·제어 문자 등 해석이 갈릴 수 있는 글자가 있습니다.")
     parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname:
-        raise ValueError("HTTPS 주소만 요청합니다.")
+    if parts.scheme != "https" or "@" in parts.netloc or parts.netloc != parts.hostname:
+        raise RejectedURL("https가 아니거나 사용자 정보·포트가 든 주소입니다.")
+    if parts.hostname not in hosts:
+        raise RejectedURL(f"허용하지 않는 호스트입니다({parts.hostname}).")
+    return urlunsplit(("https", parts.hostname, parts.path or "/", parts.query, ""))
+
+
+def fetch_url(url: str, received: dict, limit: int) -> bytes:
+    parts = urlsplit(checked_url(url, PAGE_HOSTS | FILE_HOSTS | {urlsplit(API_URL).hostname}))
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     return _fetch("GET", path, None, limit, host=parts.hostname, source=parts.hostname, received=received,
                   max_bytes=LARGE_MAX_BYTES)
@@ -401,10 +424,21 @@ def _browser_fetch(call, method: str, out: Path, sleep, limit: int) -> dict:
     try:
         got = call(limit)
     except ValueError as error:
-        if str(error).endswith("허용 크기를 초과했습니다."):
+        if isinstance(error, (RejectedHost, RejectedURL)):
+            result["status"] = "rejected_host" if isinstance(error, RejectedHost) else "rejected_url"
+        elif str(error).endswith("허용 크기를 초과했습니다."):
             result["status"] = "too_large"
         result["reason"] = str(error)
         return result
+    except OSError as error:  # 내려받기 폴더 읽기 실패가 나머지 보완 수집을 멈추지 않게 한다.
+        result["reason"] = f"{type(error).__name__}: {error}"
+        return result
+    # 브라우저가 확인한 실제 출처 주소. 허용 호스트 밖이면 ChromeDownloader가 RejectedHost로 버린다.
+    final = urlsplit(got.get("final_url") or "")
+    if final.scheme != "https" or final.hostname not in FILE_HOSTS:
+        result.update(status="rejected_host", reason=f"내려받은 파일의 출처가 허용 밖입니다({final.hostname}).")
+        return result
+    result["final_url"] = got["final_url"]
     result["server_filename"] = disposition_name(got.get("disposition")) or got.get("filename")
     result["content_type"] = got.get("content_type")
     return _store(out, got["raw"], result)
@@ -419,7 +453,7 @@ def _outcome_fields(label: str | None, outcome: dict) -> dict:
             "sha256": outcome.get("sha256"), "server_filename": server_name, "content_type": outcome.get("content_type"),
             "format_by_extension": by_name, "format_by_header": by_header,
             "format_match": None if by_name is None or by_header is None else by_name == by_header,
-            "collected_at": outcome.get("collected_at")}
+            "final_url": outcome.get("final_url"), "collected_at": outcome.get("collected_at")}
 
 
 # --- 수집 ---
@@ -446,6 +480,12 @@ def _event_archive(directory: Path) -> tuple[dict[int, Path], list[dict]]:
     return pages, rows
 
 
+def _archive_path(url: str, event_pages: dict[int, Path]) -> Path | None:
+    """행사 API 원문 주소는 apiKey 없이 응답하지 않으므로 공개본을 만든 보관 쪽 원본을 읽는다."""
+    number = parse_qs(urlsplit(url).query).get("currentPage", [""])[0]
+    return event_pages.get(int(number)) if number.isdigit() else None
+
+
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
     with open(path, "w", encoding="utf-8") as handle:
         handle.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
@@ -453,6 +493,68 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
 
 def read_manifest(out: Path) -> list[dict]:
     return [json.loads(line) for line in (out / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def _parse_entry(entry: dict, page: dict, event_rows: list[dict]) -> dict:
+    result = {"parser": None, "parser_error": None, "items": [], "error": None}
+    if "raw" in page:
+        try:
+            result["parser"], result["items"], result["parser_error"] = page_media(
+                entry["official_url"], page["raw"], title=entry["source_title"], event_rows=event_rows)
+        except Exception as error:  # 한 원문의 해석 실패가 나머지 수집을 멈추지 않게 사유만 남긴다.
+            result["error"] = f"{type(error).__name__}: {error}"
+    return result
+
+
+def _fetch_items(items: list[dict], downloads: dict[str, dict], rules: dict, fetch, out: Path, sleep, log) -> None:
+    """본문 이미지도 같은 규칙으로 받는다. robots가 막은 주소는 `complete` 단계로 넘긴다."""
+    for item in items:
+        url = item["source_url"]
+        if url is None or url in downloads:
+            continue
+        if urlsplit(url).hostname not in FILE_HOSTS:
+            downloads[url] = {"status": "skipped_host"}
+            continue
+        try:
+            checked_url(url, FILE_HOSTS)
+        except RejectedURL as error:
+            downloads[url] = {"status": "rejected_url", "reason": str(error)}
+            continue
+        if robots_verdict(rules, url) == "disallowed":
+            downloads[url] = {"status": "skipped_robots"}
+        else:
+            downloads[url] = _download(fetch, url, out, sleep)
+            log(f"첨부 {len(downloads)}: {downloads[url]['status']} {downloads[url]['format_by_header']}")
+
+
+def _entry_rows(entry: dict, page: dict, result: dict, downloads: dict[str, dict], rules: dict) -> list[dict]:
+    base = {**entry, "board": page["board"], "page_status": page["status"], "page_file": page["file"],
+            "parser": result["parser"], "parser_error": result["parser_error"]}
+    if not result["items"]:
+        status = (page["status"] if page["status"] not in ("fetched", "archived")
+                  else "parse_failed" if result["error"] else "no_attachments")
+        row = {**base, "attachment_index": None, "status": status, "reason": result["error"] or page["reason"],
+               "fetch_method": None, "robots": None, "collected_at": page["fetched_at"]}
+        return [{**row, "personal_data_suspected": personal_data_suspected(row)}]
+    rows = []
+    for index, item in enumerate(result["items"], 1):
+        url = item["source_url"]
+        outcome = {"status": "no_url"} if url is None else downloads[url]
+        row = {**base, "attachment_index": index, "kind": item["kind"], "label": item["label"],
+               "label_format": name_format(item["label"]), "source_url": url,
+               "robots": robots_verdict(rules, url), **_outcome_fields(item["label"], outcome)}
+        rows.append({**row, "personal_data_suspected": personal_data_suspected(row)})
+    return rows
+
+
+def _archived_page(url: str, kind: str, path: Path | None) -> dict:
+    page = {"official_url": url, "board": kind, "status": "archived" if path else "page_failed",
+            "reason": None if path else "보관 원본이 없습니다.", "file": str(path) if path else None, "sha256": None,
+            "fetched_at": None}
+    if path:
+        page["raw"] = path.read_bytes()
+        page["sha256"] = hashlib.sha256(page["raw"]).hexdigest()
+    return page
 
 
 def collect(out: Path, document_raw: bytes, *, event_archive: Path, extra_urls: list[str] = (),
@@ -469,20 +571,12 @@ def collect(out: Path, document_raw: bytes, *, event_archive: Path, extra_urls: 
     pages: dict[str, dict] = {}
     for url in dict.fromkeys(entry["official_url"] for entry in entries):
         kind, host = page_kind(url), urlsplit(url).hostname
+        if kind == "event-api":
+            pages[url] = _archived_page(url, kind, _archive_path(url, archive_pages))
+            continue
         page = {"official_url": url, "board": kind, "status": None, "reason": None, "file": None, "sha256": None,
                 "fetched_at": None}
         pages[url] = page
-        if kind == "event-api":
-            number = parse_qs(urlsplit(url).query).get("currentPage", [""])[0]
-            path = archive_pages.get(int(number)) if number.isdigit() else None
-            page.update(status="archived", file=str(path) if path else None,
-                        reason=None if path else "보관한 행사 API 쪽 원본이 없습니다.")
-            if path:
-                page["raw"] = path.read_bytes()
-                page["sha256"] = hashlib.sha256(page["raw"]).hexdigest()
-            else:
-                page["status"] = "page_failed"
-            continue
         if host not in PAGE_HOSTS:
             page["status"] = "page_skipped_host"
             continue
@@ -501,52 +595,12 @@ def collect(out: Path, document_raw: bytes, *, event_archive: Path, extra_urls: 
         page.update(status="fetched", raw=raw)
         log(f"원문 {len(pages)}: {kind} {page['status']}")
 
-    parsed = []
-    for entry in entries:
-        page = pages[entry["official_url"]]
-        result = {"parser": None, "parser_error": None, "items": [], "error": None}
-        if "raw" in page:
-            try:
-                result["parser"], result["items"], result["parser_error"] = page_media(
-                    entry["official_url"], page["raw"], title=entry["source_title"], event_rows=event_rows)
-            except Exception as error:  # 한 원문의 해석 실패가 나머지 수집을 멈추지 않게 사유만 남긴다.
-                result["error"] = f"{type(error).__name__}: {error}"
-        parsed.append(result)
-
-    # 본문 이미지도 같은 규칙으로 받는다. robots가 막은 주소는 `browser` 단계로 넘긴다.
+    parsed = [_parse_entry(entry, pages[entry["official_url"]], event_rows) for entry in entries]
     downloads: dict[str, dict] = {}
     for result in parsed:
-        for item in result["items"]:
-            url = item["source_url"]
-            if url is None or url in downloads:
-                continue
-            if urlsplit(url).hostname not in FILE_HOSTS:
-                downloads[url] = {"status": "skipped_host"}
-            elif robots_verdict(rules, url) == "disallowed":
-                downloads[url] = {"status": "skipped_robots"}
-            else:
-                downloads[url] = _download(fetch, url, out, sleep)
-                log(f"첨부 {len(downloads)}: {downloads[url]['status']} {downloads[url]['format_by_header']}")
-
-    rows = []
-    for entry, result in zip(entries, parsed):
-        page = pages[entry["official_url"]]
-        base = {**entry, "board": page["board"], "page_status": page["status"], "page_file": page["file"],
-                "parser": result["parser"], "parser_error": result["parser_error"]}
-        if not result["items"]:
-            status = (page["status"] if page["status"] not in ("fetched", "archived")
-                      else "parse_failed" if result["error"] else "no_attachments")
-            row = {**base, "attachment_index": None, "status": status, "reason": result["error"] or page["reason"],
-                   "fetch_method": None, "robots": None, "collected_at": page["fetched_at"]}
-            rows.append({**row, "personal_data_suspected": personal_data_suspected(row)})
-            continue
-        for index, item in enumerate(result["items"], 1):
-            url = item["source_url"]
-            outcome = {"status": "no_url"} if url is None else downloads[url]
-            row = {**base, "attachment_index": index, "kind": item["kind"], "label": item["label"],
-                   "label_format": name_format(item["label"]), "source_url": url,
-                   "robots": robots_verdict(rules, url), **_outcome_fields(item["label"], outcome)}
-            rows.append({**row, "personal_data_suspected": personal_data_suspected(row)})
+        _fetch_items(result["items"], downloads, rules, fetch, out, sleep, log)
+    rows = [row for entry, result in zip(entries, parsed)
+            for row in _entry_rows(entry, pages[entry["official_url"]], result, downloads, rules)]
 
     _write_jsonl(out / "manifest.jsonl", rows)
     _write_jsonl(out / "pages.jsonl", [{key: value for key, value in page.items() if key != "raw"}
@@ -569,6 +623,8 @@ def _plan(row: dict) -> tuple[str, int] | None:
     if row.get("attachment_index") is None or (url and urlsplit(url).hostname not in FILE_HOSTS):
         return None
     status, method = row["status"], row.get("fetch_method")
+    if status == "saved" and method in ("browser", "browser_click") and not row.get("final_url"):
+        return method, row.get("size_limit") or MAX_BYTES  # 출처를 확인하지 않던 버전으로 받은 파일은 다시 받아 확인한다.
     if status == "skipped_image" and row.get("robots") != "disallowed":
         return "http", MAX_BYTES  # 본문 이미지를 받지 않던 이전 collect 기록. robots가 허용했으므로 HTTP로 받는다.
     if status == "skipped_robots" or (status == "failed" and method == "http" and (
@@ -624,7 +680,7 @@ def complete(out: Path, *, browser_factory, fetch=fetch_url, sleep=time.sleep, l
     finally:
         if browser is not None:
             browser.quit()
-    _write_jsonl(manifest, rows)
+        _write_jsonl(manifest, rows)  # 중간에 멈춰도 그때까지 받은 결과를 남긴다.
     return {"requested": len(done), "by_stage_status": dict(stages)}
 
 
@@ -633,22 +689,49 @@ _PAGE_FETCH = """
 const [limit, done] = arguments;
 fetch(location.href, {credentials: "include"}).then(async (response) => {
   const declared = Number(response.headers.get("content-length") || 0);
-  if (declared > limit) return done({status: response.status, too_large: declared});
+  if (declared > limit) return done({status: response.status, url: response.url, too_large: declared});
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > limit) return done({status: response.status, too_large: bytes.length});
+  if (bytes.length > limit) return done({status: response.status, url: response.url, too_large: bytes.length});
   let binary = "";
   for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  done({status: response.status, type: response.headers.get("content-type"),
+  done({status: response.status, url: response.url, type: response.headers.get("content-type"),
         disposition: response.headers.get("content-disposition"), body: btoa(binary)});
 }).catch((error) => done({error: String(error)}));
 """
 _FIND_LINKS = "return [...document.querySelectorAll('a')].filter(" \
               "(a) => a.textContent.split(/\\s+/).filter(Boolean).join(' ') === arguments[0]);"
+# chrome://downloads 목록의 가장 최근 항목 주소. Chrome은 리디렉션을 거친 마지막 주소를 `url`로 보여 준다.
+_LAST_DOWNLOAD = """
+const manager = document.querySelector("downloads-manager");
+const list = manager && manager.shadowRoot && manager.shadowRoot.querySelector("#downloadsList");
+const item = list && list.items && list.items[0];
+return item ? (typeof item.url === "string" ? item.url : item.url && item.url.url) : null;
+"""
+_BLANK_PAGES = ("about:blank", "data:,")
+
+
+def browser_arguments(hosts: frozenset[str]) -> list[str]:
+    """허용 호스트 밖 요청을 브라우저 전체에서 막는다. 이름은 host-rules로, IP·루프백은 닿지 않는 프록시로 보낸다."""
+    allowed = sorted(hosts)
+    return ["--headless=new",
+            "--host-rules=MAP * ~NOTFOUND, " + ", ".join(f"EXCLUDE {host}" for host in allowed),
+            "--proxy-server=http://127.0.0.1:1",
+            "--proxy-bypass-list=" + ";".join([*allowed, "<-loopback>"])]
+
+
+def _check_shown(url: str, hosts: frozenset[str], *, allow_blank: bool = False) -> None:
+    """브라우저가 보여 주는 주소가 허용 호스트의 https인지 확인한다(리디렉션·스크립트 이동, file:·data: 포함)."""
+    if allow_blank and url in _BLANK_PAGES:
+        return
+    parts = urlsplit(url or "")
+    if parts.scheme != "https" or parts.hostname not in hosts:
+        raise RejectedHost(f"브라우저가 허용 밖 주소로 이동했습니다({parts.scheme}://{parts.hostname}).")
 
 
 class ChromeDownloader:
     """설치된 Chrome을 헤드리스로 띄운다. 드라이버는 Selenium Manager가 고른다(선택 의존성, README 참고).
 
+    허용 호스트 밖 요청은 브라우저 설정으로 막고, 이동·내려받기가 끝날 때마다 실제 주소를 다시 확인한다.
     요청마다 새 하위 폴더를 내려받기 위치로 정해 앞선 실패·중단분이 섞이지 않게 한다. 한 번에 한 주소만 연다.
     """
 
@@ -661,7 +744,8 @@ class ChromeDownloader:
         self.directory = directory
         self.count = 0
         options = webdriver.ChromeOptions()
-        options.add_argument("--headless=new")
+        for argument in browser_arguments(PAGE_HOSTS | FILE_HOSTS):
+            options.add_argument(argument)
         options.add_experimental_option("prefs", {
             "download.default_directory": str(directory), "download.prompt_for_download": False,
             "download.directory_upgrade": True, "plugins.always_open_pdf_externally": True})
@@ -680,10 +764,14 @@ class ChromeDownloader:
         """내려받기가 끝나면 바이트를 읽고 지운다. start_seconds 안에 시작되지 않으면 None."""
         started = time.monotonic()
         while time.monotonic() - started < 600:
-            files = list(target.iterdir())
-            if any(path.stat().st_size > limit for path in files):
+            try:
+                files = [(path, path.stat().st_size) for path in target.iterdir()]
+            except FileNotFoundError:  # Chrome이 .crdownload 이름을 바꾸는 순간
+                time.sleep(0.2)
+                continue
+            if any(size > limit for _, size in files):
                 raise ValueError("브라우저 내려받기가 허용 크기를 초과했습니다.")
-            finished = [path for path in files if not path.name.endswith(".crdownload")]
+            finished = [path for path, _ in files if not path.name.endswith(".crdownload")]
             if finished and len(finished) == len(files):
                 raw = finished[0].read_bytes()
                 finished[0].unlink()
@@ -693,33 +781,54 @@ class ChromeDownloader:
             time.sleep(0.2)
         raise ValueError("브라우저 내려받기가 끝나지 않았습니다.")
 
+    def _download_source(self) -> str:
+        """방금 끝난 내려받기의 실제 출처 주소를 chrome://downloads에서 읽어 허용 호스트인지 확인한다."""
+        page = self.driver.current_window_handle
+        self.driver.switch_to.new_window("tab")
+        try:
+            self.driver.get("chrome://downloads/")
+            source = self.driver.execute_script(_LAST_DOWNLOAD)
+        finally:
+            self.driver.close()
+            self.driver.switch_to.window(page)
+        if not isinstance(source, str):
+            raise RejectedHost("내려받은 파일의 출처 주소를 확인할 수 없습니다.")
+        _check_shown(source, FILE_HOSTS)
+        return source
+
     def download(self, url: str, limit: int) -> dict:
+        url = checked_url(url, FILE_HOSTS)
         try:
             target = self._target()
             self.driver.get(url)
             got = self._wait(target, limit, 3)
             if got is not None:
-                return got
+                _check_shown(self.driver.current_url, PAGE_HOSTS | FILE_HOSTS, allow_blank=True)
+                return {**got, "final_url": self._download_source()}
+            _check_shown(self.driver.current_url, FILE_HOSTS)
             shown = urlsplit(self.driver.current_url)
             if (shown.hostname, shown.path) != (urlsplit(url).hostname, urlsplit(url).path):
-                raise ValueError("브라우저가 다른 주소로 이동했습니다.")
+                raise RejectedHost("브라우저가 다른 주소로 이동했습니다.")
             got = self.driver.execute_async_script(_PAGE_FETCH, limit)
         except self.error as error:
             raise ValueError(f"브라우저 오류: {type(error).__name__}") from None
         if got.get("error"):
             raise ValueError(f"브라우저 요청 실패: {got['error']}")
+        _check_shown(got.get("url"), FILE_HOSTS)
         if got.get("too_large"):
             raise ValueError("브라우저 응답이 허용 크기를 초과했습니다.")
         if got.get("status") != 200:
             raise ValueError(f"HTTP {got.get('status')}")
         return {"raw": base64.b64decode(got["body"]), "content_type": got.get("type"),
-                "disposition": got.get("disposition")}
+                "disposition": got.get("disposition"), "final_url": got["url"]}
 
     def click(self, page_url: str, label: str, limit: int) -> dict:
         """원문 페이지에서 표기 이름이 같은 링크 하나를 눌러 내려받는다. 같은 이름이 여럿이면 고르지 않는다."""
+        page_url = checked_url(page_url, PAGE_HOSTS)
         try:
             target = self._target()
             self.driver.get(page_url)
+            _check_shown(self.driver.current_url, PAGE_HOSTS)
             time.sleep(BROWSER_INTERVAL)  # 원문 페이지 요청과 첨부 요청 사이 간격
             links = self.driver.execute_script(_FIND_LINKS, label)
             if len(links) != 1:
@@ -727,16 +836,21 @@ class ChromeDownloader:
             main = self.driver.current_window_handle
             self.driver.execute_script("arguments[0].click();", links[0])
             got = self._wait(target, limit, 15)
-            for handle in self.driver.window_handles:  # 새 창으로 열린 내려받기 창을 닫는다.
+            opened = []
+            for handle in self.driver.window_handles:  # 새 창으로 열린 내려받기 창의 주소도 확인하고 닫는다.
                 if handle != main:
                     self.driver.switch_to.window(handle)
+                    opened.append(self.driver.current_url)
                     self.driver.close()
             self.driver.switch_to.window(main)
+            for shown in opened:
+                _check_shown(shown, PAGE_HOSTS | FILE_HOSTS, allow_blank=True)
+            _check_shown(self.driver.current_url, PAGE_HOSTS | FILE_HOSTS)
+            if got is None:
+                raise ValueError("링크를 눌러도 내려받기가 시작되지 않았습니다.")
+            return {**got, "final_url": self._download_source()}
         except self.error as error:
             raise ValueError(f"브라우저 오류: {type(error).__name__}") from None
-        if got is None:
-            raise ValueError("링크를 눌러도 내려받기가 시작되지 않았습니다.")
-        return got
 
     def quit(self) -> None:
         self.driver.quit()

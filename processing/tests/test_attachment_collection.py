@@ -7,7 +7,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from processing.collection import attachments
 from processing.collection.attachments import (
-    collect, complete, detect_format, disposition_name, name_format, page_media, read_manifest, summarize,
+    RejectedHost, _check_shown, browser_arguments, checked_url, collect, complete, detect_format, disposition_name,
+    name_format, page_media, read_manifest, summarize,
 )
 from processing.collection.gosi_notices import gosi_detail_url, parse_gosi_attachments
 from processing.collection.official_web import SourceHTTPError, board_detail_url
@@ -113,8 +114,11 @@ class PageMediaTest(unittest.TestCase):
         self.assertEqual(items, [{"kind": "attachment", "source_url": THUMBNAIL, "label": None}])
         _, items, _ = page_media(EVENT_API_URL, event_page({**row, "ATTACH_ID": None}), title="합성 행사")
         self.assertEqual(items, [])
+        # 같은 제목의 반복 행사는 첨부가 모두 같으면 받고, 다르면 고르지 않는다.
+        _, items, _ = page_media(EVENT_API_URL, event_page(row, {**row, "IDX": 8}), title="합성 행사")
+        self.assertEqual(items, [{"kind": "attachment", "source_url": THUMBNAIL, "label": None}])
         with self.assertRaises(ValueError):
-            page_media(EVENT_API_URL, event_page(row, {**row, "IDX": 8}), title="합성 행사")
+            page_media(EVENT_API_URL, event_page(row, {**row, "IDX": 8, "ATTACH_ID": None}), title="합성 행사")
 
 
 class FakeWeb:
@@ -157,6 +161,7 @@ class CollectTest(unittest.TestCase):
             extra_file: (ValueError("eminwon.anseong.go.kr 응답이 허용 크기를 초과했습니다."),
                          {"content-length": "99999999"}),
             THUMBNAIL: b"<html><body>error</body></html>",
+            road: b'<a href="https://evil.example\\@www.anseong.go.kr/cmm/fms/FileDown.do?atchFileId=x">x.pdf</a>',
         })
         sources = [(CITY_URL, "v1"), (CITY_URL, "v2"), (GOSI_URL, "v3"), ("https://www.utic.go.kr/guide/x.do", "v4"),
                    (road, "v5"), (EVENT_API_URL, "v6")]
@@ -187,7 +192,7 @@ class CollectTest(unittest.TestCase):
             ("e1", 1, "image", "skipped_robots"), ("e1", 2, "attachment", "saved"),
             ("e2", 1, "attachment", "saved"),
             ("e3", None, None, "page_skipped_host"),
-            ("e4", None, None, "page_failed"),
+            ("e4", 1, "attachment", "rejected_url"),
             ("e5", 1, "attachment", "failed"),
             (None, 1, "attachment", "too_large"),
         ])
@@ -209,7 +214,8 @@ class CollectTest(unittest.TestCase):
             ("unavailable", "http")])  # eminwon robots.txt를 받지 못하면 규칙 없이 받는다.
         self.assertFalse(any(row["personal_data_suspected"] for row in rows))
         self.assertEqual(report["saved_items_by_stage"], {"http": 2})
-        self.assertEqual(sum(report["unresolved_by_reason"].values()), 3)  # 막힌 이미지·HTML 응답·크기 초과
+        self.assertEqual(sum(report["unresolved_by_reason"].values()), 4)  # 막힌 이미지·HTML 응답·크기 초과·거부 주소
+        self.assertFalse(any("evil" in call for call in web.calls))
 
 
 class FakeBrowser:
@@ -267,10 +273,11 @@ class CompleteTest(unittest.TestCase):
              "status": "too_large", "reason": "응답이 허용 크기를 초과했습니다.", "format_by_header": None},
         ]
         browser = FakeBrowser({
-            image: {"raw": PNG},
-            refused: {"raw": hwp, "disposition": 'attachment; filename="a.hwp"'},
-            large: [ValueError("브라우저 내려받기가 허용 크기를 초과했습니다."), {"raw": b"%PDF-1.7 big"}],
-            (CITY_URL, "스크립트.hwpx"): {"raw": hwpx(b"application/hwp+zip"), "filename": "스크립트.hwpx"},
+            image: {"raw": PNG, "final_url": image},
+            refused: {"raw": hwp, "disposition": 'attachment; filename="a.hwp"', "final_url": refused},
+            large: [ValueError("브라우저 내려받기가 허용 크기를 초과했습니다."), {"raw": b"%PDF-1.7 big", "final_url": large}],
+            (CITY_URL, "스크립트.hwpx"): {"raw": hwpx(b"application/hwp+zip"), "filename": "스크립트.hwpx",
+                                         "final_url": "https://eminwon.anseong.go.kr/emwp/jsp/ofr/FileDown.jsp?x"},
         })
         web = FakeWeb({allowed_image: b"\xff\xd8\xff\xe0synthetic", big_http: b"%PDF-1.7 scanned"})
         opened = []
@@ -306,6 +313,67 @@ class CompleteTest(unittest.TestCase):
         self.assertEqual(result["by_stage_status"], {
             "browser:saved": 2, "browser:too_large": 1, "browser_large:saved": 1, "http:saved": 1,
             "browser_click:saved": 1, "http_large:saved": 1})
+
+
+class BrowserSafetyTest(unittest.TestCase):
+    def test_checked_url_rejects_ambiguous_forms_and_rebuilds(self):
+        hosts = frozenset({"www.anseong.go.kr"})
+        self.assertEqual(checked_url("https://www.anseong.go.kr/cmm/fms/FileDown.do?a=1#frag", hosts),
+                         "https://www.anseong.go.kr/cmm/fms/FileDown.do?a=1")
+        for url in ("https://evil.example\\@www.anseong.go.kr/x", "https://www.anseong.go.kr\\@evil.example/x",
+                    "https://user:pass@www.anseong.go.kr/x", "https://@www.anseong.go.kr/x",
+                    "https://www.anseong.go.kr:8443/x", "http://www.anseong.go.kr/x", "https://evil.example/x",
+                    "https://www.anseong.go.kr/a b", "https://www.anseong.go.kr/\tx", "https://www.anseong.go.kr/\x00",
+                    "https://WWW.anseong.go.kr/x", "https://www.anseong.go.kr/한글", "file:///etc/hosts", None):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                checked_url(url, hosts)
+
+    def test_browser_blocks_other_hosts_and_checks_shown_address(self):
+        arguments = browser_arguments(frozenset({"a.example", "b.example"}))
+        self.assertIn("--host-rules=MAP * ~NOTFOUND, EXCLUDE a.example, EXCLUDE b.example", arguments)
+        self.assertIn("--proxy-bypass-list=a.example;b.example;<-loopback>", arguments)
+        hosts = frozenset({"www.anseong.go.kr"})
+        _check_shown("https://www.anseong.go.kr/x", hosts)
+        _check_shown("data:,", hosts, allow_blank=True)
+        for shown in ("https://evil.example/x", "file:///etc/hosts", "data:text/html,x", "http://www.anseong.go.kr/",
+                      "data:,"):
+            with self.subTest(shown=shown), self.assertRaises(RejectedHost):
+                _check_shown(shown, hosts)
+
+    def test_redirected_or_unverified_browser_files_are_discarded_and_rechecked(self):
+        moved = "https://www.anseong.go.kr/common/imgView.do?attachId=m&fileSn=n&mode=origin"
+        refused = "https://www.anseong.go.kr/common/imgView.do?attachId=r&fileSn=s&mode=origin"
+        old = "https://www.anseong.go.kr/common/imgView.do?attachId=o&fileSn=p&mode=origin"
+        base = {"event_id": "e", "official_url": CITY_URL, "board": "city", "source_title": "합성",
+                "notice_title": "합성", "document_version_id": "v", "page_status": "fetched", "kind": "image",
+                "label": None}
+        rows = [
+            {**base, "attachment_index": 1, "source_url": moved, "status": "skipped_robots"},
+            {**base, "attachment_index": 2, "source_url": refused, "status": "skipped_robots"},
+            # 출처를 확인하지 않던 버전으로 받은 기록은 다시 받아 확인한다.
+            {**base, "attachment_index": 3, "source_url": old, "status": "saved", "fetch_method": "browser",
+             "size_limit": attachments.MAX_BYTES, "file": "files/old.png", "sha256": "old"},
+        ]
+        browser = FakeBrowser({
+            moved: {"raw": PNG, "final_url": "https://evil.example/poster.png"},
+            refused: RejectedHost("브라우저가 허용 밖 주소로 이동했습니다(https://evil.example)."),
+            old: {"raw": b"\xff\xd8\xff\xe0checked", "final_url": old},
+        })
+        with TemporaryDirectory() as temporary:
+            out = Path(temporary)
+            (out / "files").mkdir()
+            (out / "files" / "old.png").write_bytes(PNG)
+            (out / "manifest.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            result = complete(out, browser_factory=lambda _: browser, fetch=FakeWeb({}), sleep=lambda _: None)
+            updated = read_manifest(out)
+            files = sorted(path.name for path in (out / "files").iterdir())
+
+        self.assertEqual([(row["status"], row["file"], row["final_url"]) for row in updated], [
+            ("rejected_host", None, None), ("rejected_host", None, None),
+            ("saved", f"files/{updated[2]['sha256']}.jpeg", old)])
+        # 허용 밖 출처 파일은 저장하지 않고, 다른 작업이 읽는 중일 수 있는 기존 파일은 지우지 않는다.
+        self.assertEqual(files, sorted([f"{updated[2]['sha256']}.jpeg", "old.png"]))
+        self.assertEqual(result["by_stage_status"], {"browser:rejected_host": 2, "browser:saved": 1})
 
 
 if __name__ == "__main__":
