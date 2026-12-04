@@ -1,0 +1,197 @@
+{
+  "revisions": {
+    "a77a0000-0000-4000-8000-000000000002": {
+      "event_id": "00505ed0-15f9-5a31-b7ab-684aa9b6d60b",
+      "source_version_ids": [
+        "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
+        "a77a0000-0000-4000-8000-000000000012"
+      ],
+      "restricted_document_version_ids": [],
+      "attachments": [
+        {
+          "parent_document_version_id": "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
+          "position": 1,
+          "file_name": "주민공고문(남풍저수지).hwpx",
+          "public_file_name": "주민공고문(남풍저수지).hwpx",
+          "official_url": null,
+          "file_sha256": "257826881033badb7a9cb283d4ea669640c93f758b5f102107433647475d6aaa",
+          "document_version_id": "a77a0000-0000-4000-8000-000000000012",
+          "role": "notice",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        }
+      ]
+    },
+    "752d2342-39a3-4931-95d3-f040c5a5f475": {
+      "event_id": "00505ed0-15f9-5a31-b7ab-684aa9b6d60b",
+      "source_version_ids": [
+        "dc3b4c5e-f7a2-571a-b289-326e44defb1f"
+      ],
+      "restricted_document_version_ids": [],
+      "attachments": null
+    },
+    "40000000-0000-4000-8000-000000000005": {
+      "event_id": "40000000-0000-4000-8000-000000000004",
+      "source_version_ids": [
+        "40000000-0000-4000-8000-000000000002",
+        "40000000-0000-4000-8000-000000000012",
+        "40000000-0000-4000-8000-000000000042"
+      ],
+      "restricted_document_version_ids": [
+        "40000000-0000-4000-8000-000000000042"
+      ],
+      "attachments": [
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+          "position": 1,
+          "file_name": "안내문(스캔).pdf",
+          "public_file_name": "안내문(스캔).pdf",
+          "official_url": "https://example.org/synthetic-attachment/files/1",
+          "file_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "document_version_id": "40000000-0000-4000-8000-000000000012",
+          "role": "notice",
+          "read_status": "partial",
+          "disclosure": "public",
+          "status_reason": "2쪽 스캔이 흐려 제4항 이후를 읽을 수 없습니다."
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+          "position": 2,
+          "file_name": "참가신청서.hwp",
+          "public_file_name": "참가신청서.hwp",
+          "official_url": "https://example.org/synthetic-attachment/files/2",
+          "file_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "document_version_id": null,
+          "role": "unknown",
+          "read_status": "failed",
+          "disclosure": "public",
+          "status_reason": "파일을 열 수 없어 판독하지 못했습니다."
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+          "position": 3,
+          "file_name": "포스터.jpg",
+          "public_file_name": "포스터.jpg",
+          "official_url": "https://example.org/synthetic-attachment/files/3",
+          "file_sha256": null,
+          "document_version_id": null,
+          "role": "unknown",
+          "read_status": "unread",
+          "disclosure": "public",
+          "status_reason": "공식 서버가 자동 요청을 거부해 파일을 받지 못했습니다."
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+          "position": 4,
+          "file_name": "참가자명단(합성).hwp",
+          "public_file_name": null,
+          "official_url": null,
+          "file_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+          "document_version_id": "40000000-0000-4000-8000-000000000042",
+          "role": "other",
+          "read_status": "read",
+          "disclosure": "restricted",
+          "status_reason": "개인정보가 있어 파일명과 내용을 공개하지 않습니다."
+        }
+      ]
+    },
+    "40000000-0000-4000-8000-000000000105": {
+      "event_id": "40000000-0000-4000-8000-000000000104",
+      "source_version_ids": [
+        "40000000-0000-4000-8000-000000000102",
+        "40000000-0000-4000-8000-000000000112",
+        "40000000-0000-4000-8000-000000000122",
+        "40000000-0000-4000-8000-000000000132"
+      ],
+      "restricted_document_version_ids": [],
+      "attachments": [
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+          "position": 1,
+          "file_name": "공모안내문.pdf",
+          "public_file_name": "공모안내문.pdf",
+          "official_url": "https://example.org/synthetic-attachment/files/11",
+          "file_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "document_version_id": "40000000-0000-4000-8000-000000000112",
+          "role": "notice",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+          "position": 2,
+          "file_name": "참가신청서.hwpx",
+          "public_file_name": "참가신청서.hwpx",
+          "official_url": "https://example.org/synthetic-attachment/files/12",
+          "file_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "document_version_id": "40000000-0000-4000-8000-000000000122",
+          "role": "form",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+          "position": 3,
+          "file_name": "개인정보동의서.hwp",
+          "public_file_name": "개인정보동의서.hwp",
+          "official_url": null,
+          "file_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+          "document_version_id": "40000000-0000-4000-8000-000000000132",
+          "role": "form",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        }
+      ]
+    },
+    "40000000-0000-4000-8000-000000000205": {
+      "event_id": "40000000-0000-4000-8000-000000000204",
+      "source_version_ids": [
+        "40000000-0000-4000-8000-000000000202",
+        "40000000-0000-4000-8000-000000000212",
+        "40000000-0000-4000-8000-000000000222",
+        "40000000-0000-4000-8000-000000000232"
+      ],
+      "restricted_document_version_ids": [],
+      "attachments": [
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000202",
+          "position": 1,
+          "file_name": "공고문.hwpx",
+          "public_file_name": "공고문.hwpx",
+          "official_url": "https://example.org/synthetic-attachment/files/21",
+          "file_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+          "document_version_id": "40000000-0000-4000-8000-000000000212",
+          "role": "notice",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000222",
+          "position": 1,
+          "file_name": "정정공고문.hwpx",
+          "public_file_name": "정정공고문.hwpx",
+          "official_url": "https://example.org/synthetic-attachment/files/22",
+          "file_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+          "document_version_id": "40000000-0000-4000-8000-000000000232",
+          "role": "notice",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        }
+      ]
+    },
+    "30000000-0000-4000-8000-000000000002": {
+      "event_id": "20000000-0000-4000-8000-000000000004",
+      "source_version_ids": [
+        "20000000-0000-4000-8000-000000000002"
+      ],
+      "restricted_document_version_ids": [],
+      "attachments": null
+    }
+  }
+}

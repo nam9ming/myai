@@ -50,8 +50,20 @@
         ],
         "reason": null,
         "place_purposes": [
-          "event_venue",
-          "application_office"
+          {
+            "value": "합성문화센터",
+            "code": "event_venue",
+            "evidence_ids": [
+              "att1-item3"
+            ]
+          },
+          {
+            "value": "합성문화센터 1층 안내실",
+            "code": "application_office",
+            "evidence_ids": [
+              "att1-item2"
+            ]
+          }
         ]
       },
       "residency_requirement": {
@@ -432,8 +444,20 @@
                 ],
                 "reason": null,
                 "place_purposes": [
-                  "event_venue",
-                  "application_office"
+                  {
+                    "value": "합성문화센터",
+                    "code": "event_venue",
+                    "evidence_ids": [
+                      "att1-item3"
+                    ]
+                  },
+                  {
+                    "value": "합성문화센터 1층 안내실",
+                    "code": "application_office",
+                    "evidence_ids": [
+                      "att1-item2"
+                    ]
+                  }
                 ]
               },
               "residency_requirement": {

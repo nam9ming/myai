@@ -47,7 +47,13 @@
         "reason": null,
         "purpose": "행사장",
         "place_purposes": [
-          "event_venue"
+          {
+            "value": "합성청소년센터 2층 강당",
+            "code": "event_venue",
+            "evidence_ids": [
+              "att1-item3"
+            ]
+          }
         ]
       },
       "residency_requirement": {
@@ -383,7 +389,13 @@
                 "reason": null,
                 "purpose": "행사장",
                 "place_purposes": [
-                  "event_venue"
+                  {
+                    "value": "합성청소년센터 2층 강당",
+                    "code": "event_venue",
+                    "evidence_ids": [
+                      "att1-item3"
+                    ]
+                  }
                 ]
               },
               "residency_requirement": {

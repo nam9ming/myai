@@ -51,7 +51,13 @@
         "reason": null,
         "purpose": "열람 및 의견서 제출 장소",
         "place_purposes": [
-          "submission"
+          {
+            "value": "안성시청 제1별관 2층 건설관리과",
+            "code": "submission",
+            "evidence_ids": [
+              "att1-item5"
+            ]
+          }
         ]
       },
       "residency_requirement": {
@@ -333,7 +339,7 @@
       "status": "available",
       "window": {
         "from_version": 0,
-        "to_version": 0,
+        "to_version": 1,
         "has_more": false,
         "next_before_version": null,
         "limit": 1000
@@ -341,10 +347,300 @@
       "entries": [
         {
           "kind": "first_observed",
+          "snapshot_id": "a99a3be5-0903-4953-ae63-4e91f8398197",
+          "published_at": "2026-12-01T19:41:37.415577Z",
+          "action": "publish",
+          "before": null,
+          "after": {
+            "notice": {
+              "event_id": "00505ed0-15f9-5a31-b7ab-684aa9b6d60b",
+              "revision_id": "752d2342-39a3-4931-95d3-f040c5a5f475",
+              "title": "농업생산기반시설 사용허가 신청에 따른 관계 주민의견 청취 공고(남풍저수지)",
+              "categories": [
+                "living"
+              ],
+              "application_period": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "ambiguous",
+                "reason": "원문은 ‘기간 내에’라고만 안내해 의견서 제출 기간의 시작일과 마감일을 확인할 수 없습니다.",
+                "value": null
+              },
+              "occurrences": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견서 제출 기간과 별도로 진행되는 주민의견 청취 날짜나 시간이 명시되지 않았습니다.",
+                "value": null
+              },
+              "regions": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": "안성시 보개면 남풍리 580번지 일원(남풍저수지 일원)"
+              },
+              "locations": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견 청취 장소나 의견서 제출처가 명시되지 않았습니다.",
+                "value": null
+              },
+              "residency_requirement": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "주민 의견을 듣는다고 안내하지만 의견서 제출에 필요한 구체적인 거주 요건은 명시되지 않았습니다.",
+                "value": null
+              },
+              "target": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": [
+                  "주민들",
+                  "의견이 있으신 분들"
+                ]
+              },
+              "eligibility": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "안내 대상 외에 별도의 의견서 제출 자격이 명시되지 않았습니다.",
+                "value": null
+              },
+              "application_method": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": "의견서를 제출"
+              },
+              "preparation": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": "의견서"
+              },
+              "cost": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견서 제출에 드는 비용은 명시되지 않았습니다.",
+                "value": null
+              },
+              "recruitment": {
+                "evidence_ids": [],
+                "knowledge": "not_applicable",
+                "reason": "의견서를 받는 공고로, 인원을 모집하거나 선발하지 않습니다.",
+                "value": null
+              },
+              "lifecycle": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견 청취의 종료·변경·취소 여부가 명시되지 않았습니다.",
+                "value": null
+              },
+              "source_version_ids": [
+                "dc3b4c5e-f7a2-571a-b289-326e44defb1f"
+              ],
+              "document_links": [
+                {
+                  "document_id": "2f8aff8e-1060-513b-94f5-42173b496949",
+                  "evidence_ids": [
+                    "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                  ],
+                  "role": "original"
+                }
+              ],
+              "relations": [],
+              "evidence": [
+                {
+                  "block_id": "reviewed",
+                  "document_version_id": "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
+                  "end_char": 216,
+                  "evidence_id": "1215b3ab-d5d9-548e-b4ea-988350c3e624",
+                  "quote": "안성시 보개면 남풍리 580번지 일원(남풍저수지 일원)의 농업생산기반시설 사용허가 신청에 대하여 「농어촌정비법」 제23조 제2항 및 같은 법 시행령 제31조의2 제1항에 따라 주민들의 의견을 듣고자 붙임과 같이 공고하오니 의견이 있으신 분들은 기간 내에 의견서를 제출하여 주시기 바랍니다.",
+                  "start_char": 55,
+                  "text_sha256": "d48fba5ef299a6eb95798c0515dbe079c7957c202673b67bfad7ad08a3baed74"
+                }
+              ]
+            },
+            "sources": [
+              {
+                "document_id": "2f8aff8e-1060-513b-94f5-42173b496949",
+                "document_version_id": "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
+                "publisher": "안성시",
+                "official_url": "https://www.anseong.go.kr/portal/saeol/gosiView.do?notAncmtMgtNo=75381&mId=0501040000",
+                "title": "농업생산기반시설 사용허가 신청에 따른 관계 주민의견 청취 공고(남풍저수지)",
+                "official_number": null,
+                "published_date": "2026-11-28",
+                "collected_at": "2026-11-28T16:20:53.079072Z",
+                "text_sha256": "d48fba5ef299a6eb95798c0515dbe079c7957c202673b67bfad7ad08a3baed74",
+                "last_verified_at": "2026-12-01T18:54:17.406298Z",
+                "latest_check_attempt_at": "2026-12-01T18:54:17.406298Z",
+                "check_result": "verified",
+                "checks": [
+                  {
+                    "checked_at": "2026-12-01T18:54:17.406298Z",
+                    "result": "verified",
+                    "text_sha256": "d48fba5ef299a6eb95798c0515dbe079c7957c202673b67bfad7ad08a3baed74"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "kind": "changed",
           "snapshot_id": "a77a0000-0000-4000-8000-000000000001",
           "published_at": "2026-12-05T00:00:00Z",
           "action": "publish",
-          "before": null,
+          "before": {
+            "notice": {
+              "event_id": "00505ed0-15f9-5a31-b7ab-684aa9b6d60b",
+              "revision_id": "752d2342-39a3-4931-95d3-f040c5a5f475",
+              "title": "농업생산기반시설 사용허가 신청에 따른 관계 주민의견 청취 공고(남풍저수지)",
+              "categories": [
+                "living"
+              ],
+              "application_period": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "ambiguous",
+                "reason": "원문은 ‘기간 내에’라고만 안내해 의견서 제출 기간의 시작일과 마감일을 확인할 수 없습니다.",
+                "value": null
+              },
+              "occurrences": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견서 제출 기간과 별도로 진행되는 주민의견 청취 날짜나 시간이 명시되지 않았습니다.",
+                "value": null
+              },
+              "regions": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": "안성시 보개면 남풍리 580번지 일원(남풍저수지 일원)"
+              },
+              "locations": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견 청취 장소나 의견서 제출처가 명시되지 않았습니다.",
+                "value": null
+              },
+              "residency_requirement": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "주민 의견을 듣는다고 안내하지만 의견서 제출에 필요한 구체적인 거주 요건은 명시되지 않았습니다.",
+                "value": null
+              },
+              "target": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": [
+                  "주민들",
+                  "의견이 있으신 분들"
+                ]
+              },
+              "eligibility": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "안내 대상 외에 별도의 의견서 제출 자격이 명시되지 않았습니다.",
+                "value": null
+              },
+              "application_method": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": "의견서를 제출"
+              },
+              "preparation": {
+                "evidence_ids": [
+                  "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                ],
+                "knowledge": "known",
+                "reason": null,
+                "value": "의견서"
+              },
+              "cost": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견서 제출에 드는 비용은 명시되지 않았습니다.",
+                "value": null
+              },
+              "recruitment": {
+                "evidence_ids": [],
+                "knowledge": "not_applicable",
+                "reason": "의견서를 받는 공고로, 인원을 모집하거나 선발하지 않습니다.",
+                "value": null
+              },
+              "lifecycle": {
+                "evidence_ids": [],
+                "knowledge": "not_stated",
+                "reason": "의견 청취의 종료·변경·취소 여부가 명시되지 않았습니다.",
+                "value": null
+              },
+              "source_version_ids": [
+                "dc3b4c5e-f7a2-571a-b289-326e44defb1f"
+              ],
+              "document_links": [
+                {
+                  "document_id": "2f8aff8e-1060-513b-94f5-42173b496949",
+                  "evidence_ids": [
+                    "1215b3ab-d5d9-548e-b4ea-988350c3e624"
+                  ],
+                  "role": "original"
+                }
+              ],
+              "relations": [],
+              "evidence": [
+                {
+                  "block_id": "reviewed",
+                  "document_version_id": "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
+                  "end_char": 216,
+                  "evidence_id": "1215b3ab-d5d9-548e-b4ea-988350c3e624",
+                  "quote": "안성시 보개면 남풍리 580번지 일원(남풍저수지 일원)의 농업생산기반시설 사용허가 신청에 대하여 「농어촌정비법」 제23조 제2항 및 같은 법 시행령 제31조의2 제1항에 따라 주민들의 의견을 듣고자 붙임과 같이 공고하오니 의견이 있으신 분들은 기간 내에 의견서를 제출하여 주시기 바랍니다.",
+                  "start_char": 55,
+                  "text_sha256": "d48fba5ef299a6eb95798c0515dbe079c7957c202673b67bfad7ad08a3baed74"
+                }
+              ]
+            },
+            "sources": [
+              {
+                "document_id": "2f8aff8e-1060-513b-94f5-42173b496949",
+                "document_version_id": "dc3b4c5e-f7a2-571a-b289-326e44defb1f",
+                "publisher": "안성시",
+                "official_url": "https://www.anseong.go.kr/portal/saeol/gosiView.do?notAncmtMgtNo=75381&mId=0501040000",
+                "title": "농업생산기반시설 사용허가 신청에 따른 관계 주민의견 청취 공고(남풍저수지)",
+                "official_number": null,
+                "published_date": "2026-11-28",
+                "collected_at": "2026-11-28T16:20:53.079072Z",
+                "text_sha256": "d48fba5ef299a6eb95798c0515dbe079c7957c202673b67bfad7ad08a3baed74",
+                "last_verified_at": "2026-12-01T18:54:17.406298Z",
+                "latest_check_attempt_at": "2026-12-01T18:54:17.406298Z",
+                "check_result": "verified",
+                "checks": [
+                  {
+                    "checked_at": "2026-12-01T18:54:17.406298Z",
+                    "result": "verified",
+                    "text_sha256": "d48fba5ef299a6eb95798c0515dbe079c7957c202673b67bfad7ad08a3baed74"
+                  }
+                ]
+              }
+            ]
+          },
           "after": {
             "notice": {
               "event_id": "00505ed0-15f9-5a31-b7ab-684aa9b6d60b",
@@ -390,7 +686,13 @@
                 "reason": null,
                 "purpose": "열람 및 의견서 제출 장소",
                 "place_purposes": [
-                  "submission"
+                  {
+                    "value": "안성시청 제1별관 2층 건설관리과",
+                    "code": "submission",
+                    "evidence_ids": [
+                      "att1-item5"
+                    ]
+                  }
                 ]
               },
               "residency_requirement": {
