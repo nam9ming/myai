@@ -693,10 +693,13 @@ def _write_jsonl(out: OutputDir, name: str, rows: list[dict]) -> None:
     out.write(None, name, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows).encode("utf-8"))
 
 
-def _read_jsonl(out: OutputDir, name: str) -> list[dict]:
-    raw = out.read(None, name, 1024 * 1024 * 1024)
+def _jsonl_rows(raw: bytes | None) -> list[dict]:
     # splitlines()는 U+2028 같은 유니코드 줄 구분자에서도 끊으므로 \n으로만 나눈다.
     return [json.loads(line) for line in (raw or b"").decode("utf-8").split("\n") if line]
+
+
+def _read_jsonl(out: OutputDir, name: str) -> list[dict]:
+    return _jsonl_rows(out.read(None, name, 1024 * 1024 * 1024))
 
 
 def read_manifest(out: OutputDir) -> list[dict]:
@@ -722,7 +725,8 @@ def merge_rows(old: list[dict], new: list[dict], *, now: str, finished: bool) ->
     """새 결과로 같은 공지·원문의 줄을 바꾸되 저장 기록은 지우지 않는다.
 
     - 전에 저장한 첨부를 이번에 받지 못하면 기존 저장 줄을 남긴다.
-    - 같은 공지·원문의 저장 줄이 이번 결과에 없으면(원문 실패·빈 화면·첨부 삭제) absent_since를 붙여 남긴다.
+    - 같은 공지·원문의 첨부 줄(저장·실패·미확인 모두)이 이번 결과에 없으면(원문 실패·빈 화면·첨부 삭제) absent_since를
+      붙여 남긴다. 실패·미확인이 '없음'으로 바뀌어 사라지지 않게 한다.
     - 이번에 다루지 않은 공지·원문의 줄은 남기고, 수집이 중단 없이 끝났을 때만 stale을 붙인다.
     - 같은 첨부에 전에 붙은 개인정보 의심 표시는 지우지 않는다.
     """
@@ -735,18 +739,35 @@ def merge_rows(old: list[dict], new: list[dict], *, now: str, finished: bool) ->
     merged = [{**row, "personal_data_suspected": True} if _row_key(row) in marked else row for row in merged]
     for row in old:
         if _group(row) in groups:
-            if row["status"] in SAVED and _row_key(row) not in keys:
+            if row.get("attachment_index") is not None and _row_key(row) not in keys:
                 merged.append({**_current(row), "absent_since": row.get("absent_since") or now})
         else:
             merged.append({**row, "stale": True} if finished else row)
     return merged
 
 
+def _tracked(row: dict) -> tuple:
+    return (*_group(row), row.get("source_url") or row.get("final_url"), row.get("sha256"), row.get("file"))
+
+
 def write_manifest(out: OutputDir, rows: list[dict]) -> None:
-    """바꾸기 전 manifest를 manifest.prev.jsonl로 남기고 새 manifest를 바꿔 넣는다."""
+    """바꾸기 전 manifest를 manifest.prev.jsonl로 남기고 새 manifest를 바꿔 넣는다.
+
+    새 manifest에 같은 (공지·원문, 주소, SHA-256, 파일) 조합이 없는 이전 저장 줄(같은 주소에서 내용이 바뀐 파일 등)은
+    교체 시각(replaced_at)을 붙여 manifest.history.jsonl 끝에 덧붙인다. 이력 줄은 지우거나 고치지 않는다(기존 내용 뒤에
+    붙인 파일을 통째로 바꿔 넣어 반쯤 쓴 줄이 남지 않게 한다). manifest보다 먼저 써서 중간에 멈춰도 연결을 잃지 않는다.
+    """
     previous = out.read(None, "manifest.jsonl", 1024 * 1024 * 1024)
     if previous is not None:
         out.write(None, "manifest.prev.jsonl", previous)
+        kept = {_tracked(row) for row in rows}
+        now = _now()
+        gone = [{**row, "replaced_at": now} for row in _jsonl_rows(previous)
+                if row["status"] in SAVED and _tracked(row) not in kept]
+        if gone:
+            history = out.read(None, "manifest.history.jsonl", 1024 * 1024 * 1024) or b""
+            out.write(None, "manifest.history.jsonl",
+                      history + "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in gone).encode("utf-8"))
     _write_jsonl(out, "manifest.jsonl", rows)
 
 
@@ -1518,12 +1539,13 @@ class ChromeDownloader:
 
 # --- 보고서 ---
 
-def summarize(rows: list[dict], expected: list[str] = ()) -> dict:
+def summarize(rows: list[dict], expected: list[str] = (), history: list[dict] = ()) -> dict:
     """현재 줄과 낡은(stale) 줄을 나눠 센다.
 
     개인정보 의심 줄(저장된 표시 OR 지금 재판정)은 어떤 집계에 넣기 전에 따로 떼어, 상태·종류 같은 고정 분류의 건수만 낸다.
     그 줄의 표기 이름·주소·파일 경로·자유 형식 사유·호스트 이름·크기는 어떤 출력에도 싣지 않는다. 공지·원문 수와 대조
-    해시의 저장 줄 수만 전체 줄로 센다(식별자 개수와 사용자가 준 해시의 일치 수뿐이다).
+    해시의 저장 줄 수만 전체 줄로 센다(식별자 개수와 사용자가 준 해시의 일치 수뿐이다). 교체 이력(history)도 같은 규칙으로
+    건수만 낸다.
     """
     stale = [row for row in rows if row.get("stale")]
     current = [row for row in rows if not row.get("stale")]
@@ -1594,6 +1616,8 @@ def summarize(rows: list[dict], expected: list[str] = ()) -> dict:
         "failures_personal": len(failures_of(personal)),
         "expected": {digest: sum(1 for row in current if row.get("sha256") == digest and row["status"] in SAVED)
                      for digest in expected},
+        "history_rows": sum(1 for row in history if not flagged(row)),
+        "history_personal_rows": sum(1 for row in history if flagged(row)),
     }
 
 
@@ -1630,7 +1654,7 @@ def main() -> int:
             elif args.action == "complete":
                 result = complete(out, browser_factory=ChromeDownloader, log=log)
             else:
-                result = summarize(read_manifest(out), args.expect)
+                result = summarize(read_manifest(out), args.expect, _read_jsonl(out, "manifest.history.jsonl"))
                 out.write(None, "summary.json", (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode())
     except (ValueError, OSError, ImportError) as error:
         print(f"첨부 수집 실패: {error}", file=sys.stderr)
