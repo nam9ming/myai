@@ -317,6 +317,61 @@ void main() {
     }
   });
 
+  testWidgets(
+    '동네·정렬·검색, 지난 소식 보기, 마감 조회는 주소에 함께 남고 초기화·분야 탭·검색에서 같은 규칙으로 움직인다',
+    (tester) async {
+      final state = await home(tester, 1280);
+      state.savePreferences(
+        state.settings.copyWith(district: '공도읍', interests: ['education']),
+      );
+      await tester.pumpAndSettle();
+      const full = '/list?q=마감&sort=relevant&past=1&due=7d';
+      // 동네 없이 들어오면 적용한 관심 동네만 주소에 더하고 나머지 값은 그대로 둔다.
+      await browserTo(tester, full);
+      expect(listQuery(tester).params, {
+        'q': '마감',
+        'district': '공도읍',
+        'sort': 'relevant',
+        'past': '1',
+        'due': '7d',
+      });
+      // 조건 초기화: 검색어와 지난 소식 보기는 남기고, 마감 조회·정렬은 풀며 안성시 전체로 넓힌다.
+      await tapFirst(tester, button('조건 초기화'));
+      expect(listQuery(tester).params, {
+        'q': '마감',
+        'district': citywide,
+        'past': '1',
+      });
+      // 분야 탭: 동네와 지난 소식 보기는 따라가고 검색어·정렬·마감 조회는 두고 간다.
+      await browserTo(tester, '$full&district=공도읍');
+      await tester.tap(find.text('교육·배움').first);
+      await tester.pumpAndSettle();
+      expect(listQuery(tester).params, {
+        'cat': 'education',
+        'district': '공도읍',
+        'past': '1',
+      });
+      // 검색 아이콘: 동네만 따라가고, 검색 전 화면에 적용한 동네가 보인다.
+      await tester.tap(find.byTooltip('검색'));
+      await tester.pumpAndSettle();
+      expect(listQuery(tester).params, {'district': '공도읍'});
+      expect(find.text('이런 소식은 어떠세요?'), findsOneWidget);
+      expect(find.text('동네: 공도읍'), findsOneWidget);
+      // 검색 화면도 지난 소식 보기가 주소에 있으면 추천 대신 목록을 보이고, 검색해도 그 값을 지킨다.
+      await browserTo(tester, '/search?district=$citywide&past=1');
+      expect(find.text('이런 소식은 어떠세요?'), findsNothing);
+      await tester.enterText(find.byType(TextField), '강좌');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(listQuery(tester).params, {
+        'q': '강좌',
+        'district': citywide,
+        'past': '1',
+      });
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('요일별 합·머리줄 건수·연결된 목록 건수가 동네마다 같다', (tester) async {
     final state = await home(tester, 390);
     for (final district in [citywide, '공도읍', '대덕면']) {
