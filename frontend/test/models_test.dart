@@ -236,6 +236,75 @@ void main() {
       }
     });
 
+    // 홈 일정표와 그 목록이 쓰는 마감 조회(due). '7일 내 마감'(period)과 달리 D+6까지고 모집 중 여부를 따지지 않는다.
+    test('마감 조회는 오늘부터 D+6까지를 날짜로 세고 하루만 볼 수도 있다', () {
+      List<String> due(List<Notice> items, String value, DateTime at) =>
+          filterNotices(
+            items,
+            NoticeQuery(due: value),
+            const Preferences(),
+            at,
+          ).map((n) => n.deadline!).toList();
+      final d0 = citizen('2026-11-20 10:00 ~ 2026-12-05 18:00'),
+          d6 = citizen('2026. 11. 20.(금) ~ 12. 11.(금)'),
+          d7 = citizen('2026. 11. 20.(금) ~ 12. 12.(토)'),
+          yesterday = citizen('2026. 11. 20.(금) ~ 12. 4.(금)'),
+          unknownStart = citizen('2026. 12. 9.(수)까지'),
+          open = citizen('2026년 11월 17일(화) 오전 10시 ~ 모집 마감 시');
+      final all = [d7, d6, open, unknownStart, yesterday, d0];
+      // 한국 자정 직전까지 같은 7일이다. 시작일 미상도 마감일이 확인됐으면 센다.
+      for (final at in [kst(2026, 12, 5), kst(2026, 12, 5, 23, 59)])
+        expect(due(all, '7d', at).toSet(), {
+          '2026-12-05T18:00',
+          '2026-12-09',
+          '2026-12-11',
+        });
+      // 자정이 지나면 하루씩 넘어간다: 어제(12-05) 마감은 빠지고 D+6(12-12)이 들어온다.
+      expect(due(all, '7d', kst(2026, 12, 6)), [
+        '2026-12-09',
+        '2026-12-11',
+        '2026-12-12',
+      ]);
+      // 오늘 마감 시각이 지나도 그날 칸에 남고(배지가 '접수 종료'), 아직 신청할 수 있는 공지 뒤로 간다.
+      expect(
+        due(all, '7d', kst(2026, 12, 5, 17, 59)).first,
+        '2026-12-05T18:00',
+      );
+      expect(due(all, '7d', kst(2026, 12, 5, 18)), [
+        '2026-12-09',
+        '2026-12-11',
+        '2026-12-05T18:00',
+      ]);
+      expect(due(all, '2026-12-05', kst(2026, 12, 5, 18)), [
+        '2026-12-05T18:00',
+      ]);
+      expect(due(all, '2026-12-11', kst(2026, 12, 5)), ['2026-12-11']);
+      expect(due(all, '2026-12-10', kst(2026, 12, 5)), isEmpty);
+      // 요일별 건수의 합은 7일 조회의 건수와 같다.
+      final at = kst(2026, 12, 5, 9);
+      expect(
+        [
+          for (var i = 0; i < 7; i++)
+            due(
+              all,
+              kst(2026, 12, 5 + i).toIso8601String().substring(0, 10),
+              at,
+            ).length,
+        ].reduce((a, b) => a + b),
+        due(all, '7d', at).length,
+      );
+    });
+
+    test('마감 조회 주소 값은 7d와 날짜만 받고 조건 초기화로 풀린다', () {
+      NoticeQuery parse(String? due) =>
+          NoticeQuery.fromParams({'due': ?due, 'district': '공도읍'});
+      expect(parse('7d').params, {'district': '공도읍', 'due': '7d'});
+      expect(parse('2026-12-06').due, '2026-12-06');
+      for (final bad in [null, '', '1', 'week', '2026-13-40', '2026-12-06T10'])
+        expect(parse(bad).due, '', reason: '$bad');
+      expect(parse('7d').resetConditions().due, '');
+    });
+
     test('연말과 해 넘김에서도 남은 날을 센다', () {
       final n = citizen('2026. 12. 28.(월) ~ 2027. 1. 5.(화)');
       expect(n.status(kst(2026, 12, 31, 23, 59)), '5일 남음');

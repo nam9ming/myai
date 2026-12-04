@@ -58,9 +58,11 @@ class _NoticeListPageState extends State<NoticeListPage> {
         !f.free &&
         !f.open &&
         f.period == 'all' &&
+        f.due.isEmpty &&
         f.category == 'all';
     // 시민 API(api 모드)는 5개 분야·글자 검색·지역을 받은 목록 안에서 처리한다.
     // 무료·모집 중·기간·마감순은 원문 해석이 필요해 판정 기준 합의 전까지 제공하지 않는다.
+    // 홈 일정표가 여는 마감 조회(due)만 받은 목록에서 거른다(근거가 분명한 마감일만 읽은 값).
     final interpretive =
         f.free || f.open || f.period != 'all' || f.sort == 'deadline';
     final unsupported = app.mode == 'api'
@@ -68,6 +70,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
         : !app.isPrototype &&
               (['education', 'support', 'life'].contains(f.category) ||
                   interpretive ||
+                  f.due.isNotEmpty ||
                   f.q.isNotEmpty ||
                   f.district != citywide);
     final chips = <(String, NoticeQuery)>[
@@ -78,6 +81,13 @@ class _NoticeListPageState extends State<NoticeListPage> {
       if (f.open) ('모집 중', f.copyWith(open: false)),
       if (f.period != 'all')
         (f.period == 'week' ? '이번 주 진행' : '7일 내 마감', f.copyWith(period: 'all')),
+      if (f.due.isNotEmpty)
+        (
+          f.due == '7d'
+              ? '7일간 신청 마감'
+              : '${dateOnly(f.due)!.month}월 ${dateOnly(f.due)!.day}일 신청 마감',
+          f.copyWith(due: ''),
+        ),
       if (f.district != citywide) (f.district, f.copyWith(district: citywide)),
     ];
     return Column(
@@ -157,8 +167,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
                 selected: f.free,
                 onTap: () => _apply(f.copyWith(free: !f.free)),
               ),
-              // 지난 소식만 보기는 최근에 끝난 순으로 고정이라 정렬을 고르지 않는다.
-              if (!only)
+              // 지난 소식만 보기는 최근에 끝난 순, 마감 조회는 마감이 가까운 순으로 고정이라 정렬을 고르지 않는다.
+              if (!only && f.due.isEmpty)
                 SizedBox(
                   width: 145,
                   child: DropdownButtonFormField<String>(

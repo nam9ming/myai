@@ -353,16 +353,20 @@ class Notice {
         !closed(day);
   }
 
-  /// 신청이 끝났는지. 마감 시각이 명시됐으면 그 시각부터, 아니면 마감일 다음 날 0시부터 끝난 것이다.
-  bool closed(DateTime day) {
+  /// 신청이 끝나는 때. 마감 시각이 명시됐으면 그 시각, 아니면 마감일 다음 날 0시다.
+  DateTime? get until {
     final last = dateOnly(deadline);
-    if (last == null) return false;
-    final until =
-        (deadline!.length == 16
+    if (last == null) return null;
+    return (deadline!.length == 16
             ? DateTime.tryParse('${deadline!}:00Z')
             : null) ??
         last.add(const Duration(days: 1));
-    return !day.isBefore(until);
+  }
+
+  /// 신청이 끝났는지([until]부터 끝난 것이다).
+  bool closed(DateTime day) {
+    final end = until;
+    return end != null && !day.isBefore(end);
   }
 
   int? daysLeft(DateTime day) =>
@@ -493,7 +497,8 @@ String factText(dynamic value, {String fallback = '미기재 · 확인 필요'})
 
 class NoticeQuery {
   // past: 지난 소식 보기. ''(숨김), '1'(지금 소식 뒤에 함께), 'only'(지난 소식만). 주소 값과 같다.
-  final String category, q, period, district, sort, past;
+  // due: 신청 마감 조회. ''(없음), '7d'(오늘부터 7일), 'YYYY-MM-DD'(그날 마감). 홈 일정표가 여는 목록이다.
+  final String category, q, period, district, sort, past, due;
   final bool free, open;
   const NoticeQuery({
     this.category = 'all',
@@ -504,6 +509,7 @@ class NoticeQuery {
     this.free = false,
     this.open = false,
     this.past = '',
+    this.due = '',
   });
   factory NoticeQuery.fromParams(Map<String, String> p) => NoticeQuery(
     category: categories.containsKey(p['cat']) ? p['cat']! : 'all',
@@ -518,6 +524,10 @@ class NoticeQuery {
     free: p['free'] == '1',
     open: p['open'] == '1',
     past: const ['1', 'only'].contains(p['past']) ? p['past']! : '',
+    due:
+        p['due'] == '7d' || p['due']?.length == 10 && dateOnly(p['due']) != null
+        ? p['due']!
+        : '',
   );
   NoticeQuery copyWith({
     String? category,
@@ -528,6 +538,7 @@ class NoticeQuery {
     bool? free,
     bool? open,
     String? past,
+    String? due,
   }) => NoticeQuery(
     category: category ?? this.category,
     q: q ?? this.q,
@@ -537,6 +548,7 @@ class NoticeQuery {
     free: free ?? this.free,
     open: open ?? this.open,
     past: past ?? this.past,
+    due: due ?? this.due,
   );
   Map<String, String> get params => {
     if (category != 'all') 'cat': category,
@@ -547,6 +559,7 @@ class NoticeQuery {
     if (free) 'free': '1',
     if (open) 'open': '1',
     if (past.isNotEmpty) 'past': past,
+    if (due.isNotEmpty) 'due': due,
   };
   // 지난 소식 포함은 거르는 조건이 아니라 보기 방식이라 초기화해도 그대로 둔다.
   NoticeQuery resetConditions() =>
@@ -585,6 +598,14 @@ List<Notice> filterNotices(
       final left = n.daysLeft(day);
       if (left == null || left > 7 || n.closed(day)) return false;
     }
+    if (f.due.isNotEmpty) {
+      // 마감일이 확인된 공지만 날짜로 센다. 오늘 마감 시각이 지난 공지도 그날 칸에 남는다(배지가 '접수 종료').
+      // '7일 내 마감'(period)과 달리 오늘부터 D+6까지이고 모집 중 여부를 따지지 않는다.
+      final left = n.daysLeft(day);
+      if (left == null || n.cancelled || n.uncertain) return false;
+      if (f.due == '7d' ? left < 0 || left > 6 : !n.deadline!.startsWith(f.due))
+        return false;
+    }
     if (f.period == 'week') {
       final start = dateOnly(n.start),
           end = dateOnly(n.end) ?? dateOnly(n.start);
@@ -605,6 +626,13 @@ List<Notice> filterNotices(
           ? 50
           : 0);
   result.sort((a, b) {
+    if (f.due.isNotEmpty) {
+      // 아직 신청할 수 있는 공지를 앞에 두고 마감이 가까운 순(같으면 ID순)으로 고정한다.
+      final closed = (a.closed(day) ? 1 : 0).compareTo(b.closed(day) ? 1 : 0);
+      if (closed != 0) return closed;
+      final until = a.until!.compareTo(b.until!);
+      return until != 0 ? until : a.id.compareTo(b.id);
+    }
     if (f.sort == 'deadline') {
       final cancelled = (a.cancelled ? 1 : 0).compareTo(b.cancelled ? 1 : 0);
       if (cancelled != 0) return cancelled;
