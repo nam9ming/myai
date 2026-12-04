@@ -314,7 +314,7 @@ void main() {
 
     await at(DateTime.utc(2026, 11, 19, 14, 59), 1200);
     expect(find.text('접수 예정'), findsOneWidget);
-    expect(find.text('11월 25일 마감'), findsOneWidget);
+    expect(find.text('신청 마감 11월 25일'), findsOneWidget);
     // 한국 자정(15:00Z)에 신청 시작일이 된다.
     await at(DateTime.utc(2026, 11, 19, 15), 1201);
     expect(find.text('5일 남음'), findsOneWidget);
@@ -324,7 +324,7 @@ void main() {
     await at(DateTime.utc(2026, 11, 25, 15), 1203);
     expect(find.text('접수 종료'), findsOneWidget);
     expect(find.text('지난 소식'), findsNothing);
-    expect(find.text('11월 25일 마감'), findsOneWidget);
+    expect(find.text('신청 마감 11월 25일'), findsOneWidget);
   });
 
   testWidgets('홈도 지난 소식은 카드로 띄우지 않는다', (tester) async {
@@ -353,11 +353,12 @@ void main() {
     expect(find.text('공지에서 확인한 내용'), findsOneWidget);
   });
 
-  testWidgets('홈은 시민 공개 목록으로 안내하고 마감 바로가기를 두지 않는다', (tester) async {
+  testWidgets('홈은 시민 공개 목록으로 안내하고 모집 중 조건의 마감 바로가기를 두지 않는다', (tester) async {
     await mount(tester, '/home', 1200, browser: FakeBrowser(), mode: 'api');
     await tester.pumpAndSettle();
     expect(find.text('공개된 소식'), findsOneWidget);
     expect(find.text('공개 조회 결과'), findsNothing);
+    // 시제품 홈의 '7일 내 마감'(모집 중·D+7) 띠는 쓰지 않는다. 일정표는 test/home_test.dart에서 본다.
     expect(find.textContaining('7일 내 마감'), findsNothing);
     // 카드와 '달라진 소식' 패널에 같은 제목이 함께 보인다.
     expect(find.text('합성 시민 공지 😀'), findsWidgets);

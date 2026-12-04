@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
+import '../../app/app_state.dart';
 import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
@@ -57,39 +58,110 @@ class FeedGate extends StatelessWidget {
   }
 }
 
-class HomePage extends StatelessWidget {
+/// 홈 집계. 공개본·설정(지역·관심)·한국 날짜·변경 목록이 바뀔 때만 다시 만든다.
+typedef _HomeData = ({
+  // 선택 지역의 지금 소식(관련순).
+  List<Notice> local,
+  // 오늘부터 7일 동안 신청 마감이 확인된 공지와 날짜별(오늘~D+6) 건수.
+  List<Notice> week,
+  List<int> counts,
+  int past,
+  List<Map<String, dynamic>> changes,
+});
+
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
+  /// 집계를 다시 만든 횟수(화면을 다시 그릴 때마다 공지를 다시 훑지 않는지 시험이 확인한다).
+  @visibleForTesting
+  static int tallies = 0;
   @override
-  Widget build(BuildContext context) {
-    final env = AppContext.of(context), app = env.state;
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  // 홈을 떠났다 돌아와도 다시 세지 않도록 앱 실행 동안 하나만 둔다.
+  static Object? _key;
+  static late _HomeData _data;
+  // 고른 마감일(공개본, 날짜). 상세에서 돌아와도 그대로이고, 공개본이 바뀌면 가장 가까운 마감일로 돌아간다.
+  static (List<Notice>, String)? _picked;
+
+  static _HomeData _tally(AppState app) {
+    HomePage.tallies++;
+    final api = app.mode == 'api';
+    final area = NoticeQuery(district: app.settings.district);
     final local = filterNotices(
       app.current,
-      app.isPrototype || app.mode == 'api'
-          ? NoticeQuery(district: app.settings.district)
-          : const NoticeQuery(),
+      app.isPrototype || api ? area : const NoticeQuery(),
       app.settings,
       app.day,
     );
+    // 목록의 마감 조회(due=7d)와 같은 계산이라 요일별 합과 목록 건수가 같다.
+    final week = api
+        ? filterNotices(local, area.copyWith(due: '7d'), app.settings, app.day)
+        : const <Notice>[];
+    final counts = List.filled(7, 0);
+    for (final n in week) counts[n.daysLeft(app.day)!]++;
+    return (
+      local: local,
+      week: week,
+      counts: counts,
+      // 지난 소식만 보기 목록과 같은 계산으로 센다(같은 공개본·지역·한국 날짜).
+      past: api ? app.pastOnly(area.copyWith(past: 'only')).length : 0,
+      changes: api ? app.currentChanges : const [],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final env = AppContext.of(context), app = env.state;
+    final key = (app, app.items, app.settings, app.today, app.changes);
+    if (key != _key) {
+      _data = _tally(app);
+      _key = key;
+    }
+    final heading = SectionHeading(
+      '우리 동네 소식',
+      prominent: true,
+      description: app.settings.interests.isEmpty
+          ? null
+          : '${app.settings.interests.map((c) => categories[c]).join(' · ')} 소식부터 모았어요.',
+      action: '관심 분야 바꾸기',
+      onTap: () => env.go('/settings'),
+    );
+    if (app.mode == 'api') return _citizen(context, heading);
+    final local = _data.local;
+    if (!app.isPrototype)
+      return FeedGate(
+        home: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            heading,
+            const SectionHeading(
+              '공개 조회 결과',
+              description: '고정 예시 조건의 후보 결과입니다. 시민 전체 목록과 구분해주세요.',
+            ),
+            NoticeGrid(local, focus: app.settings.district),
+          ],
+        ),
+      );
     final deadlineQuery = NoticeQuery(
       district: app.settings.district,
       period: 'deadline',
       open: true,
       sort: 'deadline',
     );
-    final closing = app.isPrototype
-        ? filterNotices(app.items, deadlineQuery, app.settings, app.day)
-        : null;
+    final closing = filterNotices(
+      app.items,
+      deadlineQuery,
+      app.settings,
+      app.day,
+    );
     final features = local
         .where((n) => n.poster != null && !n.cancelled && !n.uncertain)
         .take(4)
         .toList();
-    // api 홈 상단 그림 카드: 교육·행사 공지 4건(분류 그림).
-    final learn = app.mode == 'api'
-        ? local
-              .where((n) => n.category == 'education' || n.category == 'event')
-              .take(4)
-              .toList()
-        : const <Notice>[];
     final support = filterNotices(
       local,
       const NoticeQuery(category: 'support', open: true, sort: 'deadline'),
@@ -104,207 +176,279 @@ class HomePage extends StatelessWidget {
         .where((n) => n.category == 'traffic')
         .take(2)
         .toList();
-    // 지난 소식만 보기 목록과 같은 계산으로 센다(같은 공개본·지역·한국 날짜).
-    final pastQuery = NoticeQuery(
-      district: app.settings.district,
-      past: 'only',
-    );
-    final pastCount = app.pastOnly(pastQuery).length;
     return FeedGate(
       home: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SectionHeading(
-            '우리 동네 소식',
-            prominent: true,
-            description: app.settings.interests.isEmpty
-                ? null
-                : '${app.settings.interests.map((c) => categories[c]).join(' · ')} 소식부터 모았어요.',
-            action: '관심 분야 바꾸기',
-            onTap: () => env.go('/settings'),
+          heading,
+          _HomeNoticeStrip(
+            notices: closing,
+            showDeadlines: true,
+            onOpen: () => env.go('/list', deadlineQuery.params),
           ),
-          if (closing != null || app.mode == 'api') ...[
+          const SizedBox(height: 32),
+          SectionHeading(
+            '가까운 곳에서 배우고, 즐겨요',
+            description: '교육과 행사에서 새로운 일상을 발견해보세요.',
+            action: '전체 보기',
+            onTap: () => env.go('/list'),
+          ),
+          if (features.isNotEmpty)
+            NoticeGrid(features, home: true)
+          else
+            EmptyPanel(
+              '선택한 지역의 예시 소식이 없어요.',
+              '지역을 안성시 전체로 바꿔보세요.',
+              action: '지역 변경',
+              onTap: () => unawaited(env.region()),
+            ),
+          const SizedBox(height: 42),
+          LayoutBuilder(
+            builder: (context, c) {
+              final left = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SectionHeading(
+                    '신청 전에 챙겨보세요',
+                    description: '대상과 접수 조건을 먼저 확인해요.',
+                    action: '더보기',
+                    onTap: () => env.go('/list', {
+                      'cat': 'support',
+                      'open': '1',
+                      'sort': 'deadline',
+                    }),
+                  ),
+                  if (support.isEmpty)
+                    Text(
+                      '현재 조건의 지원사업 예시가 없습니다.',
+                      style: type(12, color: Palette.sub),
+                    ),
+                  for (final n in support) SupportRow(n),
+                ],
+              );
+              final right = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Palette.mist,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const UiIcon(
+                              'bell',
+                              size: 17,
+                              color: Palette.green,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '달라진 소식',
+                              style: type(16, weight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        for (final n in changes) _change(context, n),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '신청 자격과 세부 사항은 원문 확인이 필요해요.\n맞춤 정렬이 신청 자격을 보장하지는 않아요.',
+                    style: type(11, color: Palette.sub),
+                  ),
+                ],
+              );
+              return mobile(context)
+                  ? Column(children: [left, const SizedBox(height: 28), right])
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: left),
+                        SizedBox(
+                          width: MediaQuery.sizeOf(context).width <= 1020
+                              ? 24
+                              : 40,
+                        ),
+                        SizedBox(
+                          width: MediaQuery.sizeOf(context).width <= 1020
+                              ? 270
+                              : 310,
+                          child: right,
+                        ),
+                      ],
+                    );
+            },
+          ),
+          const SizedBox(height: 40),
+          SectionHeading(
+            '이동 전에 확인해요',
+            description: '공사 구간과 교통 변경 안내',
+            action: '더보기',
+            onTap: () => env.go('/list', {'cat': 'traffic'}),
+          ),
+          _TrafficRows(traffic),
+        ],
+      ),
+    );
+  }
+
+  /// 시민 공개 API 홈: 일정표 → 달라진 소식 → 교육·행사 → 공사·교통 → 공개된 소식.
+  Widget _citizen(BuildContext context, Widget heading) {
+    final env = AppContext.of(context), app = env.state, d = _data;
+    final district = app.settings.district;
+    final area = NoticeQuery(district: district);
+    final days = [
+      for (var i = 0; i < 7; i++)
+        app.today.add(Duration(days: i)).toIso8601String().substring(0, 10),
+    ];
+    // 고른 날이 이번 7일의 마감일이면 그날, 아니면 가장 가까운 마감일. 마감이 없으면 -1.
+    final remembered = identical(_picked?.$1, app.items)
+        ? days.indexOf(_picked!.$2)
+        : -1;
+    // 가장 가까운 마감일은 아직 신청할 수 있는 공지가 있는 날부터 찾는다(오늘 마감이 모두 끝났으면 다음 마감일).
+    final open = [
+      for (final n in d.week)
+        if (!n.closed(app.day)) n.daysLeft(app.day)!,
+    ];
+    final nearest = open.isEmpty
+        ? d.counts.indexWhere((c) => c > 0)
+        : open.reduce((a, b) => a < b ? a : b);
+    final at = remembered >= 0 && d.counts[remembered] > 0
+        ? remembered
+        : nearest;
+    // 고른 날의 공지. 목록의 그날 마감 조회와 같은 계산·순서다.
+    final rows = at < 0
+        ? const <Notice>[]
+        : filterNotices(
+            d.week,
+            area.copyWith(due: days[at]),
+            app.settings,
+            app.day,
+          );
+    // 위 구역에 나온 공지는 아래 미리보기에서 빼고 다음 공지로 채운다(건수·전체 목록에는 그대로 있다).
+    // 일정표 대신 보이는 공개 공지 띠는 예전처럼 아래 구역과 겹쳐도 둔다(공지가 적은 동네에서 아래가 비지 않게).
+    final shown = {for (final n in rows.take(3)) n.id};
+    List<Notice> pick(bool Function(Notice) test, int count) {
+      final found = d.local
+          .where((n) => !shown.contains(n.id) && test(n))
+          .take(count)
+          .toList();
+      shown.addAll(found.map((n) => n.id));
+      return found;
+    }
+
+    final learn = pick(
+      (n) => n.category == 'education' || n.category == 'event',
+      4,
+    );
+    final traffic = pick(
+      (n) => n.category == 'traffic',
+      mobile(context) ? 2 : 4,
+    );
+    final rest = pick((n) => true, 12);
+    void list(NoticeQuery query) => env.go('/list', query.params);
+    return FeedGate(
+      home: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          heading,
+          if (at >= 0)
+            _DueCalendar(
+              total: d.local.length,
+              today: app.today,
+              now: app.day,
+              counts: d.counts,
+              selected: at,
+              rows: rows,
+              focus: district,
+              onSelect: (i) => setState(() => _picked = (app.items, days[i])),
+              onOpenAll: () => list(area),
+              onOpenWeek: () => list(area.copyWith(due: '7d')),
+              onOpenDay: () => list(area.copyWith(due: days[at])),
+              // 쇼츠형 상세가 생기면 여기만 바꾼다. 지금은 기존 상세로 연다.
+              onOpenNotice: (n) => env.go('/detail', {
+                'id': n.id,
+                if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
+              }),
+            )
+          else ...[
+            // 확인된 마감이 없으면 일정표 대신 공개 공지 띠를 보인다.
             _HomeNoticeStrip(
-              notices: closing ?? local,
-              showDeadlines: closing != null,
-              onOpen: () => env.go(
-                '/list',
-                closing != null
-                    ? deadlineQuery.params
-                    : NoticeQuery(district: app.settings.district).params,
+              notices: d.local,
+              showDeadlines: false,
+              onOpen: () => list(area),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '오늘부터 7일 안에 신청 마감이 확인된 공지는 없어요.',
+              style: type(12, color: Palette.sub),
+            ),
+          ],
+          if (d.past > 0)
+            Align(
+              alignment: Alignment.centerRight,
+              child: UiButton(
+                '지난 소식 ${d.past}건 보기',
+                quiet: true,
+                icon: 'chevron',
+                onTap: () => list(area.copyWith(past: 'only')),
               ),
             ),
-            if (pastCount > 0)
-              Align(
-                alignment: Alignment.centerRight,
-                child: UiButton(
-                  '지난 소식 $pastCount건 보기',
-                  quiet: true,
-                  icon: 'chevron',
-                  onTap: () => env.go('/list', pastQuery.params),
-                ),
-              ),
+          const SizedBox(height: 32),
+          if (d.changes.isNotEmpty) ...[
+            _CitizenChanges(d.changes),
             const SizedBox(height: 32),
           ],
-          if (app.isPrototype) ...[
-            SectionHeading(
+          if (learn.isNotEmpty) ...[
+            const SectionHeading(
               '가까운 곳에서 배우고, 즐겨요',
               description: '교육과 행사에서 새로운 일상을 발견해보세요.',
-              action: '전체 보기',
-              onTap: () => env.go('/list'),
             ),
-            if (features.isNotEmpty)
-              NoticeGrid(features, home: true)
-            else
-              EmptyPanel(
-                '선택한 지역의 예시 소식이 없어요.',
-                '지역을 안성시 전체로 바꿔보세요.',
-                action: '지역 변경',
-                onTap: () => unawaited(env.region()),
-              ),
-            const SizedBox(height: 42),
-            LayoutBuilder(
-              builder: (context, c) {
-                final left = Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SectionHeading(
-                      '신청 전에 챙겨보세요',
-                      description: '대상과 접수 조건을 먼저 확인해요.',
-                      action: '더보기',
-                      onTap: () => env.go('/list', {
-                        'cat': 'support',
-                        'open': '1',
-                        'sort': 'deadline',
-                      }),
-                    ),
-                    if (support.isEmpty)
-                      Text(
-                        '현재 조건의 지원사업 예시가 없습니다.',
-                        style: type(12, color: Palette.sub),
-                      ),
-                    for (final n in support) SupportRow(n),
-                  ],
-                );
-                final right = Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Palette.mist,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const UiIcon(
-                                'bell',
-                                size: 17,
-                                color: Palette.green,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '달라진 소식',
-                                style: type(16, weight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          for (final n in changes) _change(context, n),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '신청 자격과 세부 사항은 원문 확인이 필요해요.\n맞춤 정렬이 신청 자격을 보장하지는 않아요.',
-                      style: type(11, color: Palette.sub),
-                    ),
-                  ],
-                );
-                return mobile(context)
-                    ? Column(
-                        children: [left, const SizedBox(height: 28), right],
-                      )
-                    : Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: left),
-                          SizedBox(
-                            width: MediaQuery.sizeOf(context).width <= 1020
-                                ? 24
-                                : 40,
-                          ),
-                          SizedBox(
-                            width: MediaQuery.sizeOf(context).width <= 1020
-                                ? 270
-                                : 310,
-                            child: right,
-                          ),
-                        ],
-                      );
-              },
-            ),
-            const SizedBox(height: 40),
-            SectionHeading(
-              '이동 전에 확인해요',
-              description: '공사 구간과 교통 변경 안내',
-              action: '더보기',
-              onTap: () => env.go('/list', {'cat': 'traffic'}),
-            ),
-            LayoutBuilder(
-              builder: (context, c) => Wrap(
-                spacing: 18,
-                runSpacing: 12,
+            NoticeGrid(learn, home: true, clamp: true, focus: district),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
                 children: [
-                  for (final n in traffic)
-                    SizedBox(
-                      width: mobile(context)
-                          ? c.maxWidth
-                          : (c.maxWidth - 18) / 2,
-                      child: SupportRow(n, traffic: true),
+                  for (final c in const ['education', 'event'])
+                    UiButton(
+                      '${categories[c]!.split('·').first} 보기',
+                      quiet: true,
+                      icon: 'chevron',
+                      onTap: () => list(area.copyWith(category: c)),
                     ),
                 ],
               ),
             ),
-          ] else ...[
-            if (app.mode == 'api' && app.currentChanges.isNotEmpty) ...[
-              _CitizenChanges(app.currentChanges),
-              const SizedBox(height: 32),
-            ],
-            if (app.mode == 'api' && learn.isNotEmpty) ...[
-              SectionHeading(
-                '가까운 곳에서 배우고, 즐겨요',
-                description: '교육과 행사에서 새로운 일상을 발견해보세요.',
-                action: '전체 보기',
-                onTap: () => env.go('/list'),
-              ),
-              NoticeGrid(learn, home: true, focus: app.settings.district),
-              const SizedBox(height: 42),
-            ],
-            app.mode == 'api'
-                ? SectionHeading(
-                    '공개된 소식',
-                    description: '공지 원문을 AI로 정리한 내용이에요. 그림은 분류를 나타내는 그림이며 공지 원본 이미지가 아니에요.',
-                    action: '전체 보기',
-                    onTap: () => env.go('/list'),
-                  )
-                : const SectionHeading(
-                    '공개 조회 결과',
-                    description: '고정 예시 조건의 후보 결과입니다. 시민 전체 목록과 구분해주세요.',
-                  ),
-            // api 홈은 일부만 보이고 나머지는 목록에서 본다(수백 건을 홈에서 한 번에 그리지 않게).
-            NoticeGrid(
-              focus: app.settings.district,
-              app.mode == 'api'
-                  ? local.where((n) => !learn.contains(n)).take(12).toList()
-                  : local,
-            ),
+            const SizedBox(height: 30),
           ],
+          if (traffic.isNotEmpty) ...[
+            SectionHeading(
+              '이동 전에 확인해요',
+              description: '공사 구간과 교통 변경 안내',
+              action: '공사·교통 더보기',
+              onTap: () => list(area.copyWith(category: 'traffic')),
+            ),
+            _TrafficRows(traffic),
+            const SizedBox(height: 40),
+          ],
+          SectionHeading(
+            '공개된 소식',
+            description:
+                '공지 원문을 AI로 정리한 내용이에요. 그림은 분류를 나타내는 그림이며 공지 원본 이미지가 아니에요.',
+            action: '전체 보기',
+            onTap: () => list(area),
+          ),
+          // 홈은 일부만 보이고 나머지는 목록에서 본다(수백 건을 홈에서 한 번에 그리지 않게).
+          NoticeGrid(rest, clamp: true, focus: district),
         ],
       ),
     );
@@ -329,6 +473,478 @@ class HomePage extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 공사·교통 행. 넓은 화면은 2열, 좁은 화면은 1열이다.
+class _TrafficRows extends StatelessWidget {
+  final List<Notice> notices;
+  const _TrafficRows(this.notices);
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) => Wrap(
+      spacing: 18,
+      runSpacing: 12,
+      children: [
+        for (final n in notices)
+          SizedBox(
+            width: mobile(context) ? c.maxWidth : (c.maxWidth - 18) / 2,
+            child: SupportRow(n, traffic: true),
+          ),
+      ],
+    ),
+  );
+}
+
+const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
+
+/// 홈 상단 일정표. 오늘부터 7일 동안 신청 마감이 확인된 공지를 날짜별로 세어 보이고,
+/// 고른 날의 공지를 최대 3건 보인다. 건수는 목록의 마감 조회(due)와 같은 계산이다.
+class _DueCalendar extends StatelessWidget {
+  // 선택 지역의 공개 공지 수.
+  final int total;
+  // today는 한국 날짜(0시), now는 한국 시각의 지금(신청 종료 여부를 가른다).
+  final DateTime today, now;
+  final List<int> counts;
+  final int selected;
+  final List<Notice> rows;
+  final String? focus;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onOpenAll, onOpenWeek, onOpenDay;
+  final ValueChanged<Notice> onOpenNotice;
+  const _DueCalendar({
+    required this.total,
+    required this.today,
+    required this.now,
+    required this.counts,
+    required this.selected,
+    required this.rows,
+    required this.focus,
+    required this.onSelect,
+    required this.onOpenAll,
+    required this.onOpenWeek,
+    required this.onOpenDay,
+    required this.onOpenNotice,
+  });
+
+  Widget _day(int i, bool vertical, double bar) {
+    final date = today.add(Duration(days: i)), count = counts[i];
+    final on = i == selected, weekday = _weekdays[date.weekday - 1];
+    final most = counts.reduce((a, b) => a > b ? a : b);
+    final box = BoxDecoration(
+      color: on ? Palette.soft : null,
+      // 고른 날은 색과 함께 테두리로도 구분한다(배경 대비 3:1 이상).
+      border: Border.all(
+        color: on ? Palette.accent : Colors.transparent,
+        width: 1.5,
+      ),
+      borderRadius: BorderRadius.circular(10),
+    );
+    final number = Text(
+      count == 0 ? '없음' : '$count건',
+      style: type(
+        12,
+        height: 1.4,
+        color: count == 0 ? Palette.sub : Palette.ink,
+        weight: count == 0 ? FontWeight.w400 : FontWeight.w700,
+      ),
+    );
+    return Pressable(
+      key: ValueKey('due-day-$i'),
+      // 화면 읽기는 칸 하나를 이름 하나로 읽는다(선택 여부도 이름에 넣어 한 번만 읽는다).
+      label:
+          '${date.month}월 ${date.day}일 $weekday요일, ${i == 0 ? '오늘, ' : ''}'
+          '${count == 0 ? '마감 없음' : '마감 $count건'}${on ? ', 선택됨' : ''}',
+      borderRadius: BorderRadius.circular(10),
+      onTap: count == 0 ? null : () => onSelect(i),
+      child: ExcludeSemantics(
+        child: vertical
+            ? Container(
+                constraints: const BoxConstraints(minHeight: 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: box,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${date.month}월 ${date.day}일($weekday)${i == 0 ? ' · 오늘' : ''}',
+                        style: type(
+                          14,
+                          height: 1.4,
+                          weight: on ? FontWeight.w700 : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                    if (on) ...[
+                      const UiIcon('check', size: 16, color: Palette.accent),
+                      const SizedBox(width: 6),
+                    ],
+                    number,
+                  ],
+                ),
+              )
+            : Container(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                decoration: box,
+                child: Column(
+                  children: [
+                    Text(
+                      weekday,
+                      style: type(12, height: 1.4, color: Palette.sub),
+                    ),
+                    const SizedBox(height: 2),
+                    // 오늘은 채운 동그라미로 표시한다(아래 범례에 글로도 적는다).
+                    Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      alignment: Alignment.center,
+                      decoration: i == 0
+                          ? const BoxDecoration(
+                              color: Palette.ink,
+                              shape: BoxShape.circle,
+                            )
+                          : null,
+                      child: Text(
+                        '${date.day}',
+                        style: type(
+                          17,
+                          height: 1,
+                          weight: FontWeight.w600,
+                          color: i == 0 ? Palette.paper : Palette.ink,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      height: bar + 6,
+                      child: count == 0
+                          ? null
+                          : Align(
+                              alignment: Alignment.bottomCenter,
+                              // 막대 높이는 그날 건수(가장 많은 날이 가득). 노란 막대는 테두리로 배경과 구분한다.
+                              child: Container(
+                                width: bar > 60 ? 22 : 16,
+                                height: 8 + (bar - 8) * count / most,
+                                decoration: BoxDecoration(
+                                  color: Palette.marigold,
+                                  border: Border.all(color: Palette.accent),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 4),
+                    number,
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final small = mobile(context);
+    final large = MediaQuery.textScalerOf(context).scale(16) > 21;
+    final week = counts.fold(0, (a, b) => a + b);
+    final day = today.add(Duration(days: selected));
+    final dayLabel = '${day.month}월 ${day.day}일(${_weekdays[day.weekday - 1]})';
+    const strong = TextStyle(fontWeight: FontWeight.w800);
+    final strip = Container(
+      key: const ValueKey('home-due-calendar'),
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 10),
+      decoration: BoxDecoration(
+        border: Border.all(color: Palette.line),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // 7열이 좁거나(칸 44px 미만) 글자가 크면 날짜를 세로 목록으로 보인다.
+          final vertical = large || box.maxWidth / 7 < 44;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (vertical)
+                for (var i = 0; i < 7; i++) _day(i, true, 0)
+              else ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < 7; i++)
+                      Expanded(child: _day(i, false, small ? 44 : 96)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // 범례는 칸 이름(오늘·선택됨·건수)과 같은 내용이라 화면 읽기에서는 뺀다.
+                ExcludeSemantics(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _legend(
+                          const BoxDecoration(
+                            color: Palette.ink,
+                            shape: BoxShape.circle,
+                          ),
+                          '오늘 ${today.month}월 ${today.day}일',
+                        ),
+                        _legend(
+                          BoxDecoration(
+                            color: Palette.soft,
+                            border: Border.all(color: Palette.accent),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          '고른 날',
+                        ),
+                        Text(
+                          '막대 높이 = 그날 마감 건수',
+                          style: type(11, color: Palette.sub),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+    final list = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              // 고른 날이 바뀌면 화면 읽기가 새 날짜와 건수를 알린다.
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  '$dayLabel 마감 ${rows.length}건',
+                  style: type(15, weight: FontWeight.w600),
+                ),
+              ),
+            ),
+            if (!large) Text('마감 가까운 순', style: type(12, color: Palette.sub)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        for (final n in rows.take(3))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _DueRow(
+              n,
+              now: now,
+              focus: focus,
+              onTap: () => onOpenNotice(n),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: UiButton(
+            '$dayLabel 마감 ${rows.length}건 모두 보기',
+            quiet: true,
+            leftAligned: true,
+            icon: 'chevron',
+            onTap: onOpenDay,
+          ),
+        ),
+        Text(
+          '신청 기간 원문에서 끝 날짜가 분명한 공지만 셌어요. 신청 전에 원문을 확인해주세요.',
+          style: type(11, color: Palette.sub),
+        ),
+      ],
+    );
+    final sentence = '우리 동네 공개 공지 $total건 중 오늘부터 7일간 신청 마감이 확인된 $week건';
+    final all = UiButton(
+      '전체 보기',
+      quiet: true,
+      leftAligned: true,
+      icon: 'chevron',
+      onTap: onOpenAll,
+    );
+    final due = UiButton(
+      '마감 $week건 모두 보기',
+      quiet: true,
+      icon: 'chevron',
+      onTap: onOpenWeek,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 820 && !large;
+        final heading = Semantics(
+          header: true,
+          child: Text.rich(
+            TextSpan(
+              text: '우리 동네 공개 공지 ',
+              children: [
+                TextSpan(text: '$total건', style: strong),
+                // 좁은 화면은 낱말 중간에서 끊기지 않게 두 줄로 나눈다(화면 읽기 이름은 한 문장).
+                TextSpan(
+                  text: ' 중${wide || large ? ' ' : '\n'}오늘부터 7일간 신청 마감이 확인된 ',
+                ),
+                TextSpan(text: '$week건', style: strong),
+              ],
+            ),
+            semanticsLabel: sentence,
+            style: type(
+              small ? 16 : 18,
+              height: 1.5,
+              weight: FontWeight.w600,
+              spacing: -.5,
+            ),
+          ),
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (wide)
+              Row(
+                children: [
+                  Expanded(child: heading),
+                  all,
+                  due,
+                ],
+              )
+            else ...[
+              heading,
+              Wrap(alignment: WrapAlignment.spaceBetween, children: [all, due]),
+            ],
+            const SizedBox(height: 4),
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: strip),
+                  const SizedBox(width: 24),
+                  Expanded(child: list),
+                ],
+              )
+            else ...[
+              strip,
+              const SizedBox(height: 14),
+              list,
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _legend(BoxDecoration mark, String text) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(width: 10, height: 10, decoration: mark),
+      const SizedBox(width: 4),
+      Text(text, style: type(11, color: Palette.sub)),
+    ],
+  );
+}
+
+/// 일정표 아래 공지 한 줄: 남은 날·마감일 상자와 제목, 마감 시각·분야·지역.
+class _DueRow extends StatelessWidget {
+  final Notice notice;
+  final DateTime now;
+  final String? focus;
+  final VoidCallback onTap;
+  const _DueRow(
+    this.notice, {
+    required this.now,
+    required this.focus,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final date = dateOnly(notice.deadline)!, left = notice.daysLeft(now)!;
+    final hot = left <= 3;
+    final ink = hot ? Palette.accent : Palette.green;
+    // 날짜가 신청 마감임을 글자로 밝히고, 신청할 수 없는 상태(접수 종료·예정·확인 필요)도 글자로 적는다.
+    final meta = [
+      if (!notice.isOpen(now)) notice.status(now),
+      notice.deadline!.length == 16
+          ? '${notice.deadline!.substring(11)} 신청 마감'
+          : '신청 마감',
+      ?categories[notice.category],
+      notice.districtLabelFor(focus),
+    ].join(' · ');
+    return Pressable(
+      // 이 줄로 연 상세에서 돌아오면 줄로 초점을 돌려준다.
+      autofocus: AppContext.of(context).returnFocus == notice.id,
+      label: '${notice.title}, ${date.month}월 ${date.day}일 $meta, 상세 보기',
+      hoverColor: Palette.mist,
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(
+            border: Border.all(color: Palette.line),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Container(
+                constraints: const BoxConstraints(minWidth: 58, minHeight: 58),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(
+                  color: hot ? Palette.butter : Palette.greenBackground,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      left == 0 ? '오늘' : 'D-$left',
+                      style: type(
+                        17,
+                        height: 1.2,
+                        color: ink,
+                        weight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      '${date.month}.${date.day} ${_weekdays[date.weekday - 1]}',
+                      style: type(11, height: 1.3, color: ink),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      notice.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: noticeCardTitleStyle(context),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      meta,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(12, color: Palette.sub),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              const UiIcon('chevron', size: 16, color: Palette.sub),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _HomeNoticeStrip extends StatelessWidget {
@@ -612,7 +1228,16 @@ class SupportRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '${notice.districtLabel} · ${traffic ? notice.scheduleText ?? dateRange(notice.start, notice.end) : notice.target}',
+                      '${notice.districtLabel} · ${!traffic
+                          ? notice.target
+                          : notice.scheduleText == null
+                          ? dateRange(notice.start, notice.end)
+                          : '진행 일정 ${notice.scheduleText}'}',
+                      // 홈의 공사·교통 줄은 좁은 화면에서 2줄까지만 보인다(전체 글은 상세와 화면 읽기에 남는다).
+                      maxLines: traffic && mobile(context) ? 2 : null,
+                      overflow: traffic && mobile(context)
+                          ? TextOverflow.ellipsis
+                          : null,
                       style: type(11, color: Palette.sub),
                     ),
                     if (traffic && notice.hours != null)

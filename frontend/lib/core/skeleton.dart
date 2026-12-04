@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_context.dart';
 import 'ui.dart';
 
 /// 로딩 중 실제 화면 모양을 본뜬 자리 표시(스켈레톤). 페이스북식 시머를 쓴다.
@@ -175,15 +176,19 @@ class NoticeCardSkeleton extends StatelessWidget {
 }
 
 /// 소식 목록·홈 로딩. 실제 화면과 같은 순서·간격으로 자리를 잡는다.
-/// 홈: 작은 제목·큰 제목·설명·일정 안내 줄·구역 제목과 4열 격자. 목록: 결과 건수 줄과 3열 격자. 좁은 화면은 2열.
-/// shortcut: 홈은 운영 자료에서 늘 먼저 나오는 교육·행사 4열 구역을 따른다. 바뀐 소식 구역이 붙거나 교육·행사 공지가 없으면
-/// 실제 배치가 달라진다(자료를 받기 전에는 알 수 없다). 그런 경우가 잦아지면 직전 홈 구성을 기억해 따르게 바꾼다.
+/// 홈: 큰 제목(과 관심 분야 설명)·일정표 블록(머리줄·링크 줄·요일 띠 상자·공지 3줄·링크)·구역 제목과 4열 격자.
+/// 목록: 결과 건수 줄과 3열 격자. 좁은 화면은 2열.
+/// shortcut: 홈은 운영 자료에서 늘 나오는 일정표와 교육·행사 4열 구역을 따른다. 7일 안 마감이 없어 공개 공지 띠로 바뀌거나,
+/// 바뀐 소식 구역이 붙거나, 글자가 커서 요일 띠가 세로 목록이 되면 실제 배치가 달라진다(자료를 받기 전에는 알 수 없다).
+/// 그런 경우가 잦아지면 직전 홈 구성을 기억해 따르게 바꾼다.
 class FeedSkeleton extends StatelessWidget {
   final bool home;
   const FeedSkeleton({super.key, this.home = false});
   @override
   Widget build(BuildContext context) {
     final small = mobile(context);
+    final described =
+        home && AppContext.of(context).state.settings.interests.isNotEmpty;
     final count = small
         ? 2
         : home
@@ -209,13 +214,81 @@ class FeedSkeleton extends StatelessWidget {
         children: [
           // 글줄 높이는 글자 크기의 1.6배(type 기본값)다.
           if (home) ...[
-            line(small ? 120 : 140, 10, 17.6),
-            const SizedBox(height: 7),
-            line(small ? 220 : 300, small ? 22 : 26, small ? 36.8 : 43.2),
-            const SizedBox(height: 8),
-            line(small ? 230 : 300, 11, 19.2),
-            const SizedBox(height: 25),
-            const SkeletonBox(height: 33.6, radius: 9),
+            // '우리 동네 소식' 줄: 관심 분야를 골랐으면 설명 줄이 붙고, 아니면 오른쪽 단추 높이(46)다.
+            SizedBox(
+              height: described ? (small ? 54.4 : 60.9) : 46,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  line(small ? 150 : 190, small ? 22 : 26, small ? 31.2 : 37.7),
+                  if (described) ...[
+                    const SizedBox(height: 4),
+                    line(small ? 230 : 300, 11, 19.2),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            // 일정표 블록. 높이는 home/page.dart의 _DueCalendar와 같게 둔다(시험이 요일 띠 상자 위치를 맞춰 본다).
+            LayoutBuilder(
+              builder: (context, c) {
+                final wide = c.maxWidth >= 820;
+                final strip = SkeletonBox(
+                  key: const ValueKey('skeleton-due-calendar'),
+                  height: small ? 182.2 : 234.2,
+                  radius: 14,
+                );
+                final rows = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    line(150, 14, 24),
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < 3; i++) ...[
+                      // 좁은 화면은 제목 두 줄, 그 밖에는 한 줄 높이다.
+                      SkeletonBox(height: small ? 89.6 : 82, radius: 12),
+                      const SizedBox(height: 8),
+                    ],
+                    line(170, 11, 46),
+                    line(small ? 290 : 330, 10, small ? 35.2 : 17.6),
+                  ],
+                );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (wide)
+                      line(520, 17, 46)
+                    else ...[
+                      line(small ? 210 : 240, small ? 15 : 17, small ? 24 : 27),
+                      line(small ? 280 : 320, small ? 15 : 17, small ? 24 : 27),
+                      line(90, 11, 46),
+                    ],
+                    const SizedBox(height: 4),
+                    if (wide)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: strip),
+                          const SizedBox(width: 24),
+                          Expanded(child: rows),
+                        ],
+                      )
+                    else ...[
+                      strip,
+                      const SizedBox(height: 14),
+                      rows,
+                    ],
+                    // '지난 소식 N건 보기' 줄.
+                    SizedBox(
+                      height: 46,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: SkeletonBox(width: 120, height: 11),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
             const SizedBox(height: 32),
             line(small ? 190 : 240, small ? 17 : 20, small ? 28.8 : 33.6),
             const SizedBox(height: 4),

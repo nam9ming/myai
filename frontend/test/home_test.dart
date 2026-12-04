@@ -1,0 +1,820 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:yeogi_it/app/app_state.dart';
+import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/core/skeleton.dart';
+import 'package:yeogi_it/core/ui.dart';
+import 'package:yeogi_it/data/models.dart';
+import 'package:yeogi_it/features/home/page.dart';
+import 'package:yeogi_it/features/notices/detail_page.dart';
+
+import 'citizen_api_test.dart' show listNotice;
+import 'past_toggle_test.dart'
+    show browserTo, button, cardTitles, fact, listQuery;
+import 'screens_test.dart' show mount, tapText;
+import 'support.dart';
+
+// 시험의 오늘은 2026-11-15(일, 한국 시각)이다. 일정표는 11-15(일)~11-21(토)를 보인다.
+const prefix = '20000000-0000-4000-8000-00000000';
+const longTarget =
+    '안성시에 주소를 둔 만 19세 이상 시민 가운데 최근 3년 안에 같은 과정을 수료하지 않았고 '
+    '주 2회 평일 저녁 수업에 모두 참석할 수 있는 분';
+const notices = [
+  // (id 끝자리, 제목, API 분야, 신청 기간, 진행 일정, 읍면동(null이면 안성시 전체))
+  // 0004는 기본 변경 자료('달라진 소식')에 들어 있는 공지다.
+  (
+    '0004',
+    '내일 마감 강좌',
+    'education',
+    '2026-11-10~2026-11-16',
+    '2026-12-01',
+    null,
+  ),
+  ('0201', '내일 마감 행사', 'culture', '2026-11-10~2026-11-16', '2026-12-05', '공도읍'),
+  ('0202', '내일 마감 지원', 'support', '2026-11-01~2026-11-16', null, null),
+  (
+    '0203',
+    '내일 마감 넷째',
+    'education',
+    '2026-11-12~2026-11-16',
+    '2026-12-10',
+    null,
+  ),
+  (
+    '0204',
+    '엿새 뒤 마감 강좌',
+    'education',
+    '2026-11-10~2026-11-21',
+    '2026-12-03',
+    null,
+  ),
+  (
+    '0205',
+    '이레 뒤 마감 강좌',
+    'education',
+    '2026-11-10~2026-11-22',
+    '2026-12-04',
+    null,
+  ),
+  ('0206', '긴 글 안내 교육', 'education', null, '2026-12-20', null),
+  ('0207', '열린 마감 행사', 'culture', '2026-11-01 ~ 선착순 마감', '2026-12-21', null),
+  (
+    '0210',
+    '도로 공사 하나',
+    'construction_traffic',
+    null,
+    '2026-11-01~2026-12-31',
+    null,
+  ),
+  (
+    '0211',
+    '도로 공사 둘',
+    'construction_traffic',
+    null,
+    '2026-11-01~2026-12-31',
+    '공도읍',
+  ),
+  (
+    '0212',
+    '도로 공사 셋',
+    'construction_traffic',
+    null,
+    '2026-11-01~2026-12-31',
+    null,
+  ),
+  (
+    '0213',
+    '도로 공사 넷',
+    'construction_traffic',
+    null,
+    '2026-11-01~2026-12-31',
+    null,
+  ),
+  (
+    '0214',
+    '도로 공사 다섯',
+    'construction_traffic',
+    null,
+    '2026-11-01~2026-12-31',
+    null,
+  ),
+  ('0220', '생활 안내', 'living', null, null, null),
+  ('0230', '끝난 행사', 'culture', null, '2026-11-01~2026-11-10', null),
+];
+const tomorrow = ['내일 마감 강좌', '내일 마감 행사', '내일 마감 지원', '내일 마감 넷째'];
+
+/// 위 공지와 그 장소를 돌려주는 시민 API. 나머지(상세·변경)는 기본 시험 자료다.
+FakeBrowser homeBrowser([
+  List<(String, String, String, String?, String?, String?)> items = notices,
+]) {
+  final fallback = FakeBrowser();
+  return FakeBrowser()
+    ..responder = (url, method, body) async {
+      if (url.endsWith('/citizen/notices')) {
+        final json = fixture('citizen-list-response.json');
+        (json['data'] as Map)['notices'] = [
+          for (final (id, title, category, application, schedule, _) in items)
+            listNotice()
+              ..['event_id'] = '$prefix$id'
+              ..['title'] = title
+              ..['categories'] = [category]
+              ..['target'] = fact(title.startsWith('긴 글') ? longTarget : '시민')
+              ..['occurrences'] = fact(schedule)
+              ..['application_period'] = fact(application),
+        ];
+        return HttpResult(200, jsonEncode(json));
+      }
+      if (url.contains('/citizen/notices/places')) {
+        final json = fixture('citizen-places-response.json');
+        (json['data'] as Map)['notices'] = [
+          for (final (id, _, _, _, _, district) in items)
+            {
+              'event_id': '$prefix$id',
+              'scope': district == null ? 'citywide' : 'places',
+              'districts': [?district],
+              'places': [],
+            },
+        ];
+        return HttpResult(200, jsonEncode(json));
+      }
+      return fallback.request(url, method: method, body: body);
+    };
+}
+
+final calendar = find.byKey(const ValueKey('home-due-calendar'));
+final strip = find.byKey(const ValueKey('home-notice-strip'));
+Finder day(int i) => find.byKey(ValueKey('due-day-$i'));
+
+/// 요일 칸의 화면 읽기 이름과 거기 적힌 건수.
+String dayLabel(WidgetTester tester, int i) =>
+    tester.widget<Pressable>(day(i)).label!;
+int dayCount(WidgetTester tester, int i) => int.parse(
+  RegExp(r'마감 (\d+)건').firstMatch(dayLabel(tester, i))?.group(1) ?? '0',
+);
+List<int> dayCounts(WidgetTester tester) => [
+  for (var i = 0; i < 7; i++) dayCount(tester, i),
+];
+
+/// 일정표 머리줄(화면 읽기 이름은 한 문장이다).
+final headline = find.byWidgetPredicate(
+  (w) => w is Text && (w.semanticsLabel ?? '').startsWith('우리 동네 공개 공지'),
+);
+String headlineText(WidgetTester tester) =>
+    tester.widget<Text>(headline).semanticsLabel!;
+
+/// 일정표 아래 공지 줄의 제목(위에서부터).
+List<String> rowTitles(WidgetTester tester) => tester
+    .widgetList<Pressable>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Pressable &&
+            (w.label ?? '').contains('신청 마감') &&
+            w.label!.endsWith(', 상세 보기'),
+      ),
+    )
+    .map((p) => p.label!.split(', ').first)
+    .toList();
+
+Future<void> tapFirst(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder.first);
+  await tester.tap(finder.first);
+  await tester.pumpAndSettle();
+}
+
+Future<AppState> home(
+  WidgetTester tester,
+  double width, {
+  double scale = 1,
+  FakeBrowser? browser,
+}) async {
+  // 같은 시험에서 다시 열 때는 앞 앱을 완전히 내린다(라우터가 처음 받은 상태를 붙들고 있다).
+  await tester.pumpWidget(const SizedBox());
+  return mount(
+    tester,
+    '/home',
+    width,
+    scale: scale,
+    browser: browser ?? homeBrowser(),
+    mode: 'api',
+  );
+}
+
+double top(WidgetTester tester, Finder finder) =>
+    tester.getTopLeft(finder.first).dy;
+
+double contrast(Color a, Color b) {
+  final x = a.computeLuminance(), y = b.computeLuminance();
+  return ((x > y ? x : y) + .05) / ((x > y ? y : x) + .05);
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // 줄바꿈과 칸 크기를 실제 화면처럼 재려고 본문 글꼴을 쓴다.
+  setUpAll(
+    () =>
+        (FontLoader('sans-serif')..addFont(
+              Future.value(
+                ByteData.sublistView(
+                  File('assets/fonts/NotoSansKR.ttf').readAsBytesSync(),
+                ),
+              ),
+            ))
+            .load(),
+  );
+
+  testWidgets('요일별 합·머리줄 건수·연결된 목록 건수가 동네마다 같다', (tester) async {
+    final state = await home(tester, 390);
+    for (final district in [citywide, '공도읍', '대덕면']) {
+      state.savePreferences(state.settings.copyWith(district: district));
+      await browserTo(tester, '/home');
+      final area = NoticeQuery(district: district);
+      final total = state.current.where((n) => n.inDistrict(district)).length;
+      final counts = dayCounts(tester);
+      final week = counts.reduce((a, b) => a + b);
+      expect(week, greaterThan(0), reason: district);
+      expect(
+        headlineText(tester),
+        '우리 동네 공개 공지 $total건 중 오늘부터 7일간 신청 마감이 확인된 $week건',
+      );
+      // 건수 M은 마감 조회 목록으로 간다(모집 중 조건 없이, 미지원 안내 없이).
+      await tapFirst(tester, button('마감 $week건 모두 보기'));
+      expect(listQuery(tester).params, area.copyWith(due: '7d').params);
+      expect(find.text('이 정보는 아직 준비 중이에요.'), findsNothing);
+      expect(find.text('현재 불러온 $week건 내 결과'), findsOneWidget);
+      expect(cardTitles(tester), hasLength(week));
+      expect(find.text('정렬'), findsNothing);
+      // 요일 칸의 건수는 그날 마감 목록의 건수와 같다.
+      for (var i = 0; i < 7; i++) {
+        if (counts[i] == 0) continue;
+        await browserTo(tester, '/home');
+        await tapFirst(tester, day(i));
+        expect(dayLabel(tester, i), endsWith('마감 ${counts[i]}건, 선택됨'));
+        final date = DateTime.utc(2026, 11, 15 + i);
+        await tapFirst(
+          tester,
+          button(
+            '${date.month}월 ${date.day}일(${'일월화수목금토'[i]}) 마감 ${counts[i]}건 모두 보기',
+          ),
+        );
+        expect(
+          listQuery(tester).params,
+          area.copyWith(due: date.toIso8601String().substring(0, 10)).params,
+        );
+        expect(cardTitles(tester), hasLength(counts[i]));
+        expect(find.text('현재 불러온 ${counts[i]}건 내 결과'), findsOneWidget);
+      }
+      // 건수 N과 '전체 보기'는 그 동네의 전체 목록이다.
+      await browserTo(tester, '/home');
+      await tapFirst(tester, button('전체 보기'));
+      expect(listQuery(tester).params, area.params);
+      expect(find.text('현재 불러온 $total건 내 결과'), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('오늘부터 D+6까지만 세고 한국 자정에 하루씩 넘어간다', (tester) async {
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    appClock = () => DateTime.utc(2026, 11, 15, 14, 59, 59);
+    final state = await home(tester, 390);
+    expect(dayLabel(tester, 0), '11월 15일 일요일, 오늘, 마감 없음');
+    expect(dayLabel(tester, 1), '11월 16일 월요일, 마감 4건, 선택됨');
+    expect(dayLabel(tester, 6), '11월 21일 토요일, 마감 1건');
+    // D+7(11-22) 마감은 아직 세지 않는다.
+    expect(dayCounts(tester), [0, 4, 0, 0, 0, 0, 1]);
+    expect(headlineText(tester), endsWith('확인된 5건'));
+    final tallies = HomePage.tallies;
+    // 한국 자정(15:00Z). 화면을 다시 그리면 기준일이 바뀌어 다시 센다.
+    appClock = () => DateTime.utc(2026, 11, 15, 15);
+    state.toggleSaved(state.items.first);
+    await tester.pumpAndSettle();
+    expect(HomePage.tallies, tallies + 1);
+    expect(dayLabel(tester, 0), '11월 16일 월요일, 오늘, 마감 4건, 선택됨');
+    expect(dayLabel(tester, 6), '11월 22일 일요일, 마감 1건');
+    expect(dayCounts(tester), [4, 0, 0, 0, 0, 1, 1]);
+    expect(headlineText(tester), endsWith('확인된 6건'));
+  });
+
+  testWidgets('집계는 공개본·지역·기준일이 바뀔 때만 다시 센다', (tester) async {
+    final state = await home(tester, 390);
+    final tallies = HomePage.tallies;
+    // 저장·해제처럼 화면만 다시 그리는 변화는 공지를 다시 훑지 않는다.
+    state.toggleSaved(state.items.first);
+    await tester.pumpAndSettle();
+    await tapFirst(tester, day(6));
+    await browserTo(tester, '/list');
+    await browserTo(tester, '/home');
+    expect(HomePage.tallies, tallies);
+    state.savePreferences(state.settings.copyWith(district: '공도읍'));
+    await tester.pumpAndSettle();
+    expect(HomePage.tallies, tallies + 1);
+    await state.reload();
+    await tester.pumpAndSettle();
+    expect(HomePage.tallies, greaterThan(tallies + 1));
+  });
+
+  testWidgets('오늘 마감 시각이 지난 공지는 그날 칸에 남고 접수 종료로 적는다', (tester) async {
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    const evening = (
+      '0301',
+      '저녁에 닫는 모집',
+      'support',
+      '2026-11-10 10:00 ~ 2026-11-15 18:00',
+      null,
+      null,
+    );
+    const midnight = (
+      '0302',
+      '오늘까지 받는 모집',
+      'support',
+      '2026-11-10~2026-11-15',
+      null,
+      null,
+    );
+    const next = (
+      '0303',
+      '내일까지 받는 모집',
+      'support',
+      '2026-11-10~2026-11-16',
+      null,
+      null,
+    );
+    // 한국 시각 17:59 — 오늘 마감 둘 다 신청할 수 있다.
+    appClock = () => DateTime.utc(2026, 11, 15, 8, 59);
+    var state = await home(
+      tester,
+      390,
+      browser: homeBrowser([evening, midnight, next]),
+    );
+    expect(state.items.first.deadline, '2026-11-15T18:00');
+    expect(dayLabel(tester, 0), '11월 15일 일요일, 오늘, 마감 2건, 선택됨');
+    expect(rowTitles(tester), ['저녁에 닫는 모집', '오늘까지 받는 모집']);
+    expect(find.textContaining('접수 종료'), findsNothing);
+    expect(find.text('18:00 신청 마감 · 지원·혜택 · 안성시 전체'), findsOneWidget);
+    // 18:00 — 건수는 그대로이고, 끝난 공지는 뒤로 가며 글자로 알린다.
+    appClock = () => DateTime.utc(2026, 11, 15, 9);
+    state.toggleSaved(state.items.first);
+    await tester.pumpAndSettle();
+    expect(dayLabel(tester, 0), '11월 15일 일요일, 오늘, 마감 2건, 선택됨');
+    expect(rowTitles(tester), ['오늘까지 받는 모집', '저녁에 닫는 모집']);
+    expect(find.text('접수 종료 · 18:00 신청 마감 · 지원·혜택 · 안성시 전체'), findsOneWidget);
+    await tapFirst(tester, button('11월 15일(일) 마감 2건 모두 보기'));
+    expect(cardTitles(tester), ['오늘까지 받는 모집', '저녁에 닫는 모집']);
+    // 오늘 마감이 모두 끝났으면 다음 마감일을 고른 채로 연다. 오늘 칸은 건수와 함께 남아 있다.
+    state = await home(tester, 390, browser: homeBrowser([evening, next]));
+    expect(dayLabel(tester, 0), '11월 15일 일요일, 오늘, 마감 1건');
+    expect(dayLabel(tester, 1), '11월 16일 월요일, 마감 1건, 선택됨');
+    expect(rowTitles(tester), ['내일까지 받는 모집']);
+    expect(headlineText(tester), endsWith('확인된 2건'));
+    await tapFirst(tester, day(0));
+    expect(rowTitles(tester), ['저녁에 닫는 모집']);
+    expect(find.textContaining('접수 종료 · 18:00 신청 마감'), findsOneWidget);
+  });
+
+  testWidgets('확인된 마감이 없으면 일정표 대신 공개 공지 띠를 보인다', (tester) async {
+    // 기본 시험 공지의 신청 마감은 11-25(D+10)다.
+    final state = await mount(
+      tester,
+      '/home',
+      390,
+      browser: FakeBrowser(),
+      mode: 'api',
+    );
+    expect(state.items.single.deadline, '2026-11-25');
+    expect(calendar, findsNothing);
+    expect(strip, findsOneWidget);
+    expect(find.text('오늘부터 7일 안에 신청 마감이 확인된 공지는 없어요.'), findsOneWidget);
+    // 띠에 나온 공지는 예전처럼 아래 카드에도 그대로 있다.
+    expect(cardTitles(tester), ['합성 시민 공지 😀']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('API 오류는 0건 안내가 아니라 다시 시도로 보이고 성공하면 일정표가 나온다', (tester) async {
+    var failing = true;
+    final ok = homeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async =>
+          failing && url.endsWith('/citizen/notices')
+          ? HttpResult(
+              503,
+              jsonEncode({
+                'error': {
+                  'code': 'TEMPORARILY_UNAVAILABLE',
+                  'message': '잠시 뒤 다시 시도해주세요.',
+                  'retryable': true,
+                },
+              }),
+            )
+          : ok.request(url, method: method, body: body);
+    await home(tester, 390, browser: browser);
+    expect(find.text('자료를 불러오지 못했어요.'), findsOneWidget);
+    expect(calendar, findsNothing);
+    expect(strip, findsNothing);
+    expect(find.textContaining('신청 마감이 확인된 공지는 없어요'), findsNothing);
+    expect(find.byType(NoticeCard), findsNothing);
+    failing = false;
+    await tapText(tester, '다시 시도');
+    expect(find.text('자료를 불러오지 못했어요.'), findsNothing);
+    expect(calendar, findsOneWidget);
+    expect(dayCounts(tester), [0, 4, 0, 0, 0, 0, 1]);
+  });
+
+  testWidgets('구역 순서는 일정표·달라진 소식·교육 행사·공사 교통·공개된 소식이다', (tester) async {
+    final state = await home(tester, 390);
+    final past = button('지난 소식 1건 보기');
+    final order = [
+      top(tester, find.text('우리 동네 소식')),
+      top(tester, headline),
+      top(tester, calendar),
+      top(tester, find.text('11월 16일(월) 마감 4건')),
+      // 지난 소식 진입은 일정표 블록의 끝에 보조 링크 하나로 둔다.
+      top(tester, past),
+      top(tester, find.text('달라진 소식')),
+      top(tester, find.text('가까운 곳에서 배우고, 즐겨요')),
+      top(tester, find.text('이동 전에 확인해요')),
+      top(tester, find.text('공개된 소식')),
+    ];
+    expect(order, [...order]..sort());
+    expect(find.textContaining('지난 소식'), findsOneWidget);
+    // 좁은 화면은 공사·교통 2행, 교육·행사 4건, 공개된 소식은 남은 공지다.
+    expect(find.byType(SupportRow), findsNWidgets(2));
+    final grids = tester.widgetList<NoticeGrid>(find.byType(NoticeGrid));
+    expect(grids.first.notices, hasLength(4));
+    expect(
+      grids.first.notices.every(
+        (n) => n.category == 'education' || n.category == 'event',
+      ),
+      isTrue,
+    );
+    // 집계 줄('오늘 공사 N건' 등)은 넣지 않는다.
+    expect(find.textContaining('야간'), findsNothing);
+    // 구역의 '보기' 링크는 고른 동네의 그 분야 목록으로 간다.
+    state.savePreferences(state.settings.copyWith(district: '공도읍'));
+    await tester.pumpAndSettle();
+    for (final (label, category) in [
+      ('교육 보기', 'education'),
+      ('행사 보기', 'event'),
+      ('공사·교통 더보기', 'traffic'),
+    ]) {
+      await browserTo(tester, '/home');
+      await tapFirst(tester, button(label));
+      expect(listQuery(tester).params, {'cat': category, 'district': '공도읍'});
+    }
+    await browserTo(tester, '/home');
+    await tester.ensureVisible(button('전체 보기').last);
+    await tester.tap(button('전체 보기').last);
+    await tester.pumpAndSettle();
+    expect(listQuery(tester).params, {'district': '공도읍'});
+    await browserTo(tester, '/home');
+    await tapFirst(tester, past);
+    expect(listQuery(tester).params, {'district': '공도읍', 'past': 'only'});
+    expect(find.text('지난 소식 1건'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('넓은 화면은 공사·교통 4행이고 공개된 소식은 최대 12건이다', (tester) async {
+    final many = [
+      ...notices,
+      for (var i = 0; i < 20; i++)
+        (
+          '04${i.toString().padLeft(2, '0')}',
+          '추가 생활 안내 $i',
+          'living',
+          null,
+          null,
+          null,
+        ),
+    ];
+    final state = await home(tester, 1280, browser: homeBrowser(many));
+    expect(find.byType(SupportRow), findsNWidgets(4));
+    final grids = tester
+        .widgetList<NoticeGrid>(find.byType(NoticeGrid))
+        .toList();
+    expect(grids, hasLength(2));
+    expect(grids.last.notices, hasLength(12));
+    // 전체 건수에는 홈에 나오지 않은 공지도 모두 들어 있다.
+    expect(
+      headlineText(tester),
+      startsWith('우리 동네 공개 공지 ${state.current.length}건 중'),
+    );
+    expect(state.current.length, many.length - 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('위 구역에 나온 공지는 아래 미리보기에서 빼고 다음 공지로 채운다', (tester) async {
+    final state = await home(tester, 390);
+    Set<String> below() => {
+      ...cardTitles(tester),
+      ...tester
+          .widgetList<SupportRow>(find.byType(SupportRow))
+          .map((r) => r.notice.title),
+    };
+    // 내일 마감 4건 가운데 3건이 위에 보이고, 넷째는 아래 교육·행사 구역에 남는다.
+    expect(rowTitles(tester), tomorrow.take(3));
+    expect(below().intersection(tomorrow.take(3).toSet()), isEmpty);
+    final learn = tester.widget<NoticeGrid>(find.byType(NoticeGrid).first);
+    expect(learn.notices.map((n) => n.title), [
+      '내일 마감 넷째',
+      '엿새 뒤 마감 강좌',
+      '이레 뒤 마감 강좌',
+      '긴 글 안내 교육',
+    ]);
+    // 같은 공지가 구역 사이에 두 번 나오지 않는다.
+    final all = [...rowTitles(tester), ...cardTitles(tester)];
+    expect(all.toSet(), hasLength(all.length));
+    // 달라진 소식의 변경 내용은 위에 나온 공지(0004)라도 그대로 보인다.
+    expect(state.currentChanges.single['event_id'], '${prefix}0004');
+    expect(find.text('비용: 5,000원'), findsOneWidget);
+    // 다른 날을 고르면 그날 공지가 위로 올라가고, 내려간 공지는 아래에 다시 보인다.
+    await tapFirst(tester, day(6));
+    expect(rowTitles(tester), ['엿새 뒤 마감 강좌']);
+    expect(below(), isNot(contains('엿새 뒤 마감 강좌')));
+    expect(below(), containsAll(['내일 마감 강좌', '내일 마감 행사']));
+    // 건수와 전체 목록에는 위에 나온 공지도 들어 있다.
+    expect(headlineText(tester), '우리 동네 공개 공지 14건 중 오늘부터 7일간 신청 마감이 확인된 5건');
+    await tapFirst(tester, button('전체 보기'));
+    expect(cardTitles(tester), containsAll(['엿새 뒤 마감 강좌', ...tomorrow]));
+  });
+
+  testWidgets('공지 줄은 상세로 열고 돌아오면 고른 날과 초점을 되돌린다', (tester) async {
+    final state = await home(tester, 390);
+    await tapFirst(tester, day(6));
+    await tapFirst(tester, find.text('엿새 뒤 마감 강좌'));
+    final detail = tester.widget<NoticeDetailPage>(
+      find.byType(NoticeDetailPage),
+    );
+    expect(detail.id, '${prefix}0204');
+    expect(detail.snapshot, state.repository.snapshot);
+    await browserTo(tester, '/home');
+    expect(dayLabel(tester, 6), endsWith('선택됨'));
+    expect(rowTitles(tester), ['엿새 뒤 마감 강좌']);
+    expect(
+      FocusManager.instance.primaryFocus!.context!
+          .findAncestorWidgetOfExactType<Pressable>()!
+          .label,
+      startsWith('엿새 뒤 마감 강좌, '),
+    );
+    // 공개본을 새로 받으면 가장 가까운 마감일로 돌아간다.
+    await state.reload();
+    await tester.pumpAndSettle();
+    expect(dayLabel(tester, 1), endsWith('선택됨'));
+  });
+
+  testWidgets('일정표는 화면 읽기 이름·제목·알림 영역을 갖추고 조작 영역이 44px 이상이다', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await home(tester, 390);
+    const sentence = '우리 동네 공개 공지 14건 중 오늘부터 7일간 신청 마감이 확인된 5건';
+    expect(
+      tester.getSemantics(find.bySemanticsLabel(sentence)),
+      isSemantics(isHeader: true, label: sentence),
+    );
+    for (final title in [
+      '우리 동네 소식',
+      '가까운 곳에서 배우고, 즐겨요',
+      '이동 전에 확인해요',
+      '공개된 소식',
+    ])
+      expect(
+        tester.getSemantics(find.text(title)),
+        isSemantics(isHeader: true),
+        reason: title,
+      );
+    // 요일 칸은 이름 하나로 읽히고(선택 여부도 이름에 한 번), 마감이 없는 날은 누를 수 없다.
+    expect(
+      tester.getSemantics(day(1)),
+      isSemantics(
+        label: '11월 16일 월요일, 마감 4건, 선택됨',
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        hasTapAction: true,
+      ),
+    );
+    expect(tester.getSemantics(day(1)).flagsCollection.isSelected.name, 'none');
+    expect(
+      tester.getSemantics(day(0)),
+      isSemantics(
+        label: '11월 15일 일요일, 오늘, 마감 없음',
+        isButton: true,
+        hasEnabledState: true,
+        isEnabled: false,
+      ),
+    );
+    expect(find.bySemanticsLabel(RegExp(r'^11월 \d+일 .요일, ')), findsNWidgets(7));
+    // 고른 날의 제목 줄은 바뀌면 알린다.
+    expect(
+      tester.getSemantics(find.text('11월 16일(월) 마감 4건')),
+      isSemantics(isLiveRegion: true),
+    );
+    await tapFirst(tester, day(6));
+    expect(
+      tester.getSemantics(find.text('11월 21일(토) 마감 1건')),
+      isSemantics(isLiveRegion: true),
+    );
+    expect(
+      tester.getSemantics(day(6)),
+      isSemantics(label: '11월 21일 토요일, 마감 1건, 선택됨'),
+    );
+    expect(
+      tester.getSemantics(day(1)),
+      isSemantics(label: '11월 16일 월요일, 마감 4건'),
+    );
+    // 공지 줄은 제목·마감일·마감 종류를 한 이름으로 읽는다.
+    expect(
+      find.bySemanticsLabel(
+        '엿새 뒤 마감 강좌, 11월 21일 신청 마감 · 교육·배움 · 안성시 전체, 상세 보기',
+      ),
+      findsOneWidget,
+    );
+    // 조작 영역.
+    for (var i = 0; i < 7; i++) {
+      final size = tester.getSize(day(i));
+      expect(size.width, greaterThanOrEqualTo(44), reason: '$i');
+      expect(size.height, greaterThanOrEqualTo(44), reason: '$i');
+    }
+    for (final label in [
+      '전체 보기',
+      '마감 5건 모두 보기',
+      '11월 21일(토) 마감 1건 모두 보기',
+      '지난 소식 1건 보기',
+      '교육 보기',
+      '행사 보기',
+      '공사·교통 더보기',
+    ])
+      expect(
+        tester.getSize(button(label).first).height,
+        greaterThanOrEqualTo(44),
+        reason: label,
+      );
+    semantics.dispose();
+  });
+
+  testWidgets('고른 날과 막대는 색만이 아니라 테두리와 글자로도 구분한다', (tester) async {
+    await home(tester, 390);
+    // 비텍스트 대비 3:1 이상인 테두리 색.
+    for (final background in [Palette.paper, Palette.soft, Palette.marigold])
+      expect(contrast(Palette.accent, background), greaterThanOrEqualTo(3));
+    BoxDecoration box(Finder of) => tester
+        .widgetList<Container>(
+          find.descendant(of: of, matching: find.byType(Container)),
+        )
+        .map((c) => c.decoration)
+        .whereType<BoxDecoration>()
+        .firstWhere((d) => d.border != null);
+    expect((box(day(1)).border! as Border).top.color, Palette.accent);
+    expect((box(day(6)).border! as Border).top.color, Colors.transparent);
+    // 노란 막대마다 테두리가 있고, 건수는 글자로도 적는다.
+    final bars = tester
+        .widgetList<Container>(
+          find.descendant(of: calendar, matching: find.byType(Container)),
+        )
+        .map((c) => c.decoration)
+        .whereType<BoxDecoration>()
+        .where((d) => d.color == Palette.marigold)
+        .toList();
+    expect(bars, hasLength(2));
+    for (final bar in bars)
+      expect((bar.border! as Border).top.color, Palette.accent);
+    expect(
+      find.descendant(of: day(1), matching: find.text('4건')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: day(0), matching: find.text('없음')),
+      findsOneWidget,
+    );
+    expect(find.text('오늘 11월 15일'), findsOneWidget);
+    expect(find.text('고른 날'), findsOneWidget);
+    // 본문 글자색 대비 4.5:1 이상.
+    for (final (text, background) in [
+      (Palette.ink, Palette.soft),
+      (Palette.sub, Palette.soft),
+      (Palette.sub, Palette.paper),
+      (Palette.accent, Palette.butter),
+      (Palette.green, Palette.greenBackground),
+      (Palette.paper, Palette.ink),
+    ])
+      expect(contrast(text, background), greaterThanOrEqualTo(4.5));
+  });
+
+  testWidgets('글자 200%나 좁은 화면에서는 요일 띠를 세로 목록으로 바꾼다', (tester) async {
+    // 기본 크기 390px: 가로 7열.
+    await home(tester, 390);
+    expect(tester.getTopLeft(day(0)).dy, tester.getTopLeft(day(6)).dy);
+    expect(
+      tester.getTopLeft(day(6)).dx,
+      greaterThan(tester.getTopLeft(day(0)).dx),
+    );
+    for (final (width, scale) in [(390.0, 2.0), (320.0, 1.0), (1280.0, 2.0)]) {
+      await home(tester, width, scale: scale);
+      for (var i = 1; i < 7; i++) {
+        expect(
+          tester.getTopLeft(day(i)).dx,
+          tester.getTopLeft(day(0)).dx,
+          reason: '$width $scale',
+        );
+        expect(
+          tester.getTopLeft(day(i)).dy,
+          greaterThan(tester.getTopLeft(day(i - 1)).dy),
+        );
+        expect(tester.getSize(day(i)).height, greaterThanOrEqualTo(44));
+      }
+      // 세로 목록에서도 날짜·요일·건수·고른 날을 글자와 표시로 보인다.
+      expect(find.text('11월 15일(일) · 오늘'), findsOneWidget);
+      expect(
+        find.descendant(of: day(1), matching: find.text('4건')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: day(1), matching: find.byType(UiIcon)),
+        findsOneWidget,
+      );
+      expect(dayLabel(tester, 1), '11월 16일 월요일, 마감 4건, 선택됨');
+      await tapFirst(tester, day(6));
+      expect(rowTitles(tester), ['엿새 뒤 마감 강좌']);
+      expect(tester.takeException(), isNull, reason: '$width $scale');
+    }
+  });
+
+  testWidgets('좁은 화면의 홈 카드는 대상·일정·비용을 2줄로 줄이고 화면 읽기에는 전체 글을 둔다', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    Text target(WidgetTester tester) => tester.widget<Text>(
+      find.descendant(
+        of: find.byType(NoticeCard),
+        matching: find.text(longTarget),
+      ),
+    );
+    await home(tester, 390);
+    expect(target(tester).maxLines, 2);
+    expect(target(tester).overflow, TextOverflow.ellipsis);
+    final card = find.byWidgetPredicate(
+      (w) => w is NoticeCard && w.notice.title == '긴 글 안내 교육',
+    );
+    expect(
+      tester
+          .getSemantics(
+            find.descendant(of: card, matching: find.byType(Pressable)).first,
+          )
+          .label,
+      contains(longTarget),
+    );
+    // 날짜가 무엇인지 글자로 밝힌다.
+    expect(find.text('진행 일정 2026-12-20'), findsOneWidget);
+    expect(find.text('신청 마감 11월 16일'), findsOneWidget);
+    // 목록과 넓은 화면은 줄이지 않는다.
+    await browserTo(tester, '/list');
+    expect(target(tester).maxLines, isNull);
+    await home(tester, 1280);
+    expect(target(tester).maxLines, isNull);
+    semantics.dispose();
+  });
+
+  testWidgets('로딩 스켈레톤의 일정표 자리는 실제 일정표와 같은 위치·크기다', (tester) async {
+    for (final width in [390.0, 800.0, 1280.0]) {
+      Completer<void>? gate;
+      final ok = homeBrowser();
+      final browser = FakeBrowser()
+        ..responder = (url, method, body) async {
+          if (gate != null && url.endsWith('/citizen/notices'))
+            await gate.future;
+          // 스켈레톤은 '달라진 소식'이 없는 홈을 따른다.
+          if (url.contains('/citizen/notices/changes')) {
+            final json = fixture('citizen-changes-response.json');
+            (json['data'] as Map)['changes'] = [];
+            return HttpResult(200, jsonEncode(json));
+          }
+          return ok.request(url, method: method, body: body);
+        };
+      final state = await home(tester, width, browser: browser);
+      final real = tester.getRect(calendar);
+      final card = top(tester, find.byType(NoticeCard));
+      gate = Completer<void>();
+      unawaited(state.reload());
+      await tester.pump();
+      final box = find.byKey(const ValueKey('skeleton-due-calendar'));
+      final skeleton = tester.getRect(box);
+      expect(skeleton.left, moreOrLessEquals(real.left, epsilon: 1));
+      expect(skeleton.top, moreOrLessEquals(real.top, epsilon: 1));
+      expect(skeleton.width, moreOrLessEquals(real.width, epsilon: 1));
+      expect(skeleton.height, moreOrLessEquals(real.height, epsilon: 1));
+      // 일정표 아래 첫 카드도 거의 같은 높이에서 시작한다(공지 제목이 한 줄이냐 두 줄이냐만큼만 다르다).
+      expect(
+        top(tester, find.byType(NoticeCardSkeleton)),
+        moreOrLessEquals(card, epsilon: 24),
+        reason: '$width',
+      );
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(box, findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+}

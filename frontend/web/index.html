@@ -64,16 +64,23 @@
     #loading .sk-icon { width:22px; height:22px; border-radius:50%; }
     #loading .sk-tabs { height:62px; border-bottom:1px solid var(--line); display:flex; justify-content:center; align-items:center; gap:34px; }
     #loading .sk-tab { width:64px; height:14px; }
-    /* 홈과 같은 순서·간격: 작은 제목·큰 제목·설명(글줄 높이 안 글자 크기 상자), 일정 안내 줄, 구역 제목·설명, 카드 격자. */
+    /* 홈과 같은 순서·간격(lib/core/skeleton.dart의 FeedSkeleton과 같은 값): 큰 제목, 일정표 블록(머리줄·요일 띠 상자·공지 3줄·링크), 구역 제목·설명, 카드 격자. */
     #loading .sk-banner { height:32px; display:flex; align-items:center; justify-content:center; background:#f4f5ef; }
     #loading .sk-banner .sk { width:220px; height:9px; }
     /* 세로 flex: 글줄 여백이 서로 겹치지(margin collapse) 않게 한다. */
     #loading .sk-body { padding-top:36px; display:flex; flex-direction:column; align-items:flex-start; }
-    #loading .sk-info, #loading .sk-grid { align-self:stretch; }
-    #loading .sk-kicker { width:140px; height:10px; margin:3.8px 0; }
-    #loading .sk-title { width:300px; height:26px; margin:15.6px 0 8.6px; }
-    #loading .sk-sub { width:300px; height:11px; margin:12.1px 0 4.1px; }
-    #loading .sk-info { height:33.6px; border-radius:9px; margin-top:25px; }
+    #loading .sk-due, #loading .sk-grid { align-self:stretch; }
+    #loading .sk-title { width:190px; height:26px; margin:5.85px 0 14.15px; }
+    #loading .sk-head { width:520px; max-width:100%; height:17px; margin:32.5px 0 14.5px; }
+    #loading .sk-head.two, #loading .sk-links { display:none; }
+    #loading .sk-due { display:flex; gap:24px; align-items:flex-start; margin-top:4px; }
+    #loading .sk-strip { flex:1; height:234.2px; border-radius:14px; }
+    #loading .sk-rows { flex:1; min-width:0; display:flex; flex-direction:column; align-items:flex-start; }
+    #loading .sk-day { width:150px; height:14px; margin:5px 0 13px; }
+    #loading .sk-row { align-self:stretch; height:82px; border-radius:12px; margin-bottom:8px; }
+    #loading .sk-more { width:170px; height:11px; margin:17.5px 0; }
+    #loading .sk-note { width:330px; max-width:100%; height:10px; margin:3.8px 0; }
+    #loading .sk-past { align-self:flex-end; width:120px; height:11px; margin:17.5px 0; }
     #loading .sk-section { width:240px; height:20px; margin:38.8px 0 6.8px; }
     #loading .sk-section-sub { width:250px; height:11px; margin:8.1px 0 4.1px; }
     /* 홈 격자와 같은 열 수·간격(넓은 화면 4열·20px, 좁은 화면 2열·15px, 370px 이하 12px). */
@@ -107,6 +114,14 @@
     @keyframes sk-shimmer { from { background-position:-400px 0; } to { background-position:400px 0; } }
     @keyframes sk-show { to { opacity:1; } }
     @keyframes dot-pulse { from { opacity:.45; } to { opacity:1; } }
+    /* 본문 폭 820px 미만(화면 884px 미만)은 머리줄 두 줄·링크 줄 아래에 요일 띠와 공지 줄을 세로로 쌓는다. */
+    @media (max-width:883px) {
+      #loading .sk-head { width:min(240px,65%); margin:23px 0 5px; }
+      #loading .sk-head.two { display:block; width:min(320px,85%); margin:5px 0; }
+      #loading .sk-links { display:block; width:90px; height:11px; margin:17.5px 0; }
+      #loading .sk-due { display:block; }
+      #loading .sk-rows { margin-top:14px; }
+    }
     @media (max-width:760px) {
       #loading .sk-header { height:65px; }
       #loading .sk-wrap { padding-inline:22px; }
@@ -117,8 +132,12 @@
       #loading .sk-icon:nth-child(n+3) { display:none; }
       #loading .sk-tabs { justify-content:flex-start; gap:22px; padding:0 22px; overflow:hidden; }
       #loading .sk-tab { flex:none; width:56px; }
-      #loading .sk-title { width:min(220px,70%); height:22px; margin:14.4px 0 7.4px; }
-      #loading .sk-sub { width:min(230px,75%); }
+      #loading .sk-title { width:min(150px,70%); height:22px; margin:4.6px 0 19.4px; }
+      #loading .sk-head { width:min(210px,65%); height:15px; margin:22.5px 0 4.5px; }
+      #loading .sk-head.two { width:min(280px,85%); margin:4.5px 0; }
+      #loading .sk-strip { height:182.2px; }
+      #loading .sk-row { height:89.6px; }
+      #loading .sk-note { width:min(290px,85%); margin:12.6px 0; }
       #loading .sk-section { width:min(190px,60%); height:17px; margin:37.9px 0 5.9px; }
       #loading .sk-section-sub { width:min(200px,65%); }
       #loading .sk-line.big { height:14px; }
@@ -140,10 +159,15 @@
       </div></div>
       <div class="sk-tabs"><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span></div>
       <div class="sk-wrap sk-body">
-        <div class="sk sk-kicker"></div>
         <div class="sk sk-title"></div>
-        <div class="sk sk-sub"></div>
-        <div class="sk sk-info"></div>
+        <div class="sk sk-head"></div>
+        <div class="sk sk-head two"></div>
+        <div class="sk sk-links"></div>
+        <div class="sk-due">
+          <div class="sk sk-strip"></div>
+          <div class="sk-rows"><div class="sk sk-day"></div><div class="sk sk-row"></div><div class="sk sk-row"></div><div class="sk sk-row"></div><div class="sk sk-more"></div><div class="sk sk-note"></div></div>
+        </div>
+        <div class="sk sk-past"></div>
         <div class="sk sk-section"></div>
         <div class="sk sk-section-sub"></div>
         <div class="sk-grid">

@@ -563,18 +563,22 @@ class SectionHeading extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                title,
-                style: type(
-                  prominent
-                      ? (mobile(context) ? 24 : 29)
-                      : mobile(context)
-                      ? 18
-                      : 21,
-                  color: Palette.ink,
-                  height: prominent ? 1.3 : 1.6,
-                  weight: prominent ? FontWeight.w700 : FontWeight.w600,
-                  spacing: -.7,
+              // 화면 읽기가 구역 제목 단위로 건너뛸 수 있게 한다.
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: type(
+                    prominent
+                        ? (mobile(context) ? 24 : 29)
+                        : mobile(context)
+                        ? 18
+                        : 21,
+                    color: Palette.ink,
+                    height: prominent ? 1.3 : 1.6,
+                    weight: prominent ? FontWeight.w700 : FontWeight.w600,
+                    spacing: -.7,
+                  ),
                 ),
               ),
               if (description != null) ...[
@@ -784,7 +788,9 @@ class NoticeCard extends StatefulWidget {
   final Notice notice;
   // 지금 고른·검색한 읍면동(여러 지역 공지에서 그 읍면동을 먼저 보인다).
   final String? focus;
-  const NoticeCard(this.notice, {super.key, this.focus});
+  // 홈 미리보기: 좁은 화면에서 대상·일정·비용 글을 2줄로 줄인다(화면 읽기와 상세에는 전체 글이 남는다).
+  final bool clamp;
+  const NoticeCard(this.notice, {super.key, this.focus, this.clamp = false});
   @override
   State<NoticeCard> createState() => _NoticeCardState();
 }
@@ -805,6 +811,8 @@ class _NoticeCardState extends State<NoticeCard> {
       if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
     });
     final deadline = n.cancelled || n.uncertain ? null : dateOnly(n.deadline);
+    final lines = widget.clamp && small ? 2 : null;
+    final cut = lines == null ? null : TextOverflow.ellipsis;
     final copy = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -829,9 +837,10 @@ class _NoticeCardState extends State<NoticeCard> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             NoticeBadge(n, past: env.state.ended(n)),
+            // 날짜가 신청 마감인지 진행 일정인지 글자로 밝힌다.
             if (deadline != null)
               Text(
-                '${deadline.month}월 ${deadline.day}일 마감',
+                '신청 마감 ${deadline.month}월 ${deadline.day}일',
                 style: type(11, weight: FontWeight.w600, color: Palette.ink),
               ),
           ],
@@ -839,7 +848,12 @@ class _NoticeCardState extends State<NoticeCard> {
         const SizedBox(height: 8),
         // 분류 그림은 장식이라 신청 대상은 그대로 보여 준다(시제품 포스터 카드만 생략).
         if (n.poster == null) ...[
-          Text(n.target, style: type(12, color: Palette.sub)),
+          Text(
+            n.target,
+            maxLines: lines,
+            overflow: cut,
+            style: type(12, color: Palette.sub),
+          ),
           const SizedBox(height: 8),
         ],
         Wrap(
@@ -847,10 +861,19 @@ class _NoticeCardState extends State<NoticeCard> {
           runSpacing: 4,
           children: [
             Text(
-              n.scheduleText ?? dateRange(n.start, n.end),
+              n.scheduleText == null
+                  ? dateRange(n.start, n.end)
+                  : '진행 일정 ${n.scheduleText}',
+              maxLines: lines,
+              overflow: cut,
               style: type(small ? 10 : 12, color: Palette.sub),
             ),
-            Text(n.costLabel, style: type(11, color: Palette.sub)),
+            Text(
+              n.costLabel,
+              maxLines: lines,
+              overflow: cut,
+              style: type(11, color: Palette.sub),
+            ),
           ],
         ),
       ],
@@ -961,6 +984,8 @@ class NoticeGrid extends StatefulWidget {
   final String? memory;
   // 지금 고른·검색한 읍면동. 카드가 여러 지역 공지에서 이 읍면동을 먼저 보인다.
   final String? focus;
+  // 홈 미리보기 카드([NoticeCard.clamp]).
+  final bool clamp;
   const NoticeGrid(
     this.notices, {
     super.key,
@@ -968,6 +993,7 @@ class NoticeGrid extends StatefulWidget {
     this.step,
     this.memory,
     this.focus,
+    this.clamp = false,
   });
   @override
   State<NoticeGrid> createState() => _NoticeGridState();
@@ -1022,6 +1048,7 @@ class _NoticeGridState extends State<NoticeGrid> {
                           visible[i],
                           key: ValueKey(visible[i].id),
                           focus: widget.focus,
+                          clamp: widget.clamp,
                         ),
                       ),
                     ],
