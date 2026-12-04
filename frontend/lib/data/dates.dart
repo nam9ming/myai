@@ -2,16 +2,17 @@
 /// 지난 소식을 홈·목록·지도에서 숨기는 판단에만 쓰고, 화면에는 원문을 그대로 보여 준다.
 ///
 /// 아직 안 끝난 공지를 숨기면 시민이 놓치므로, 끝을 확신할 수 없으면 null(숨기지 않음)을 돌려준다.
-/// - '3주차'처럼 주 단위 표현이 있거나, 앞에 달이 없는 '15일', 연도를 정할 수 없는 월·일이 있으면 null.
-/// - 진행 일정이 반복(매주·상시 등)인데 날짜가 둘 이상 없으면 null.
+/// - '3주차'처럼 주 단위 표현이 있거나, 앞에 날짜가 없는 '15일'·'2일간', 연도를 정할 수 없는 월·일이 있으면 null.
+/// - 진행 일정이 반복(매주·상시 등)인데 끝 날짜(앞에 '~' 또는 뒤에 '까지')를 읽지 못했으면 null.
 /// - 진행 일정 날짜가 없고 신청이 '마감 시까지'·'소진 시' 같은 열린 끝이면 null.
 ///
 /// 읽는 규칙
 /// - 연도가 있는 날짜(2026-12-03, 2026. 10. 1., 2026년 10월 1일, ’26. 11. 19., 26. 11. 26., 20261203)는 그대로.
-/// - 연도 없는 월·일(11/24, 10월 2일, 11. 25.)은 같은 글의 앞선 연도, 없으면 원문 게시일의 연도
-///   (게시일보다 60일 넘게 앞서면 다음 해). 월만 있으면(12월) 그 달 말일.
-/// - '15일'처럼 일만 있으면 앞 날짜와 같은 달.
-/// - 같은 글에서 앞 날짜보다 이르게 읽히면 해를(일만 있으면 달을) 넘긴 것으로 본다(12. 28.~1. 5.).
+/// - 연도 없는 월·일(11/24, 10월 2일, 11. 25.)은 앞선 연도, 없으면 원문 게시일의 연도
+///   (게시일보다 60일 넘게 앞서면 다음 해). 월만 있으면(12월) 그 달 말일. '15일'은 앞 날짜와 같은 달.
+/// - 끝 날짜인데 앞 날짜보다 이르면 해를(일만 있으면 달을) 넘긴 것으로 보고, 뒤 날짜도 그 연도로 읽는다(12. 28.~1. 5., 1. 12.).
+/// - 'N일간'·'N주간'은 앞 날짜부터 그 기간의 마지막 날을 끝 날짜로 본다.
+/// - 한 항목의 여러 조각은 이어서 읽는다(조각 끝의 '~'는 다음 조각 첫 날짜에 이어진다).
 DateTime? citizenLastDate({
   Iterable<String> schedule = const [],
   Iterable<String> application = const [],
@@ -39,7 +40,7 @@ DateTime? citizenLastDate({
   }
   final s = _read(schedule, published), a = _read(application, published);
   if (s.unsure || a.unsure) return null;
-  if (schedule.any(_recurring.hasMatch) && s.dates.length < 2) return null;
+  if (schedule.any(_recurring.hasMatch) && !s.ended) return null;
   if (s.dates.isEmpty && application.any(_openEnd.hasMatch)) return null;
   final dates = [...s.dates, ...a.dates];
   if (dates.isEmpty) return null;
@@ -48,7 +49,10 @@ DateTime? citizenLastDate({
 
 final _recurring = RegExp(r'매주|매월|매일|매년|상시|상설|연중|수시');
 final _openEnd = RegExp(r'마감\s*시|소진|선착순|상시|수시|연중|충원');
-final _range = RegExp(r'[~∼〜]|부터');
+// 끝 날짜 표시: 앞의 '~', 뒤의 '(요일)까지'.
+final _rangeMark = RegExp(r'[~∼〜]');
+final _until = RegExp(r'^\s*(?:\([^)]*\))?\s*까지');
+final _trailingRange = RegExp(r'[~∼〜]\s*$');
 
 // 앞에서부터 차례로 읽어 앞 날짜의 연·월을 뒤에 쓴다. 갈래 순서가 우선순위다.
 final _token = RegExp(
@@ -65,38 +69,51 @@ final _token = RegExp(
   r'|(?<!\d)(?<mm>\d{1,2})\s*(?:월|[./])\s*(?<md>\d{1,2})\s*일?(?!\d)'
   // 12월(일 없음)
   r'|(?<!\d)(?<mo>\d{1,2})\s*월(?!\s*\d)'
-  // 15일(달 없음). '1일 3회차'·'2일간'처럼 횟수·기간인 '일'은 날짜가 아니다.
-  r'|(?<!\d)(?<bd>\d{1,2})\s*일(?!\s*\d+\s*회)(?!\s*간)',
+  // 2일간, 3주간(기간)
+  r'|(?<!\d)(?<dn>\d{1,3})\s*일\s*간'
+  r'|(?<!\d)(?<wn>\d{1,2})\s*주\s*간'
+  // 15일(달 없음). '1일 3회차'처럼 횟수인 '일'은 날짜가 아니다.
+  r'|(?<!\d)(?<bd>\d{1,2})\s*일(?!\s*\d+\s*회)',
 );
 
-({List<DateTime> dates, bool unsure}) _read(
+/// 한 항목(진행 일정 또는 신청 기간)의 날짜들. unsure면 끝을 정할 수 없는 표현이 있었고,
+/// ended면 끝 날짜(앞에 '~' 또는 뒤에 '까지', 또는 'N일간')를 하나라도 읽었다.
+({List<DateTime> dates, bool unsure, bool ended}) _read(
   Iterable<String> texts,
   DateTime? published,
 ) {
   final dates = <DateTime>[];
-  var unsure = false;
-  // 한 항목의 여러 조각(예: ['2026. 11. 21. / 11. 28.', '15일'])은 같은 흐름으로 읽는다.
+  var unsure = false, ended = false;
   DateTime? prev; // 바로 앞에 읽은 날짜
-  int? year; // 마지막으로 본 연도
+  int? year; // 마지막으로 정한 연도
+  var carryRange = false; // 앞 조각이 '~'로 끝났다
+  var prevIsEnd = false; // 바로 앞 날짜가 끝 날짜였다
   for (final text in texts) {
-    void add(DateTime d) {
-      dates.add(d);
-      prev = d;
-    }
-
-    // 범위의 끝(바로 앞에 '~'·'부터')인데 앞 날짜보다 이르면 해를 넘긴 것으로 본다(12. 28.~1. 5.).
-    // 같은 일정을 다시 적은 경우(2026. 10. 2.~10. 5., 10월 2일부터…)는 넘기지 않는다.
-    var rangeEnd = false;
-    DateTime rollYear(DateTime d) =>
-        rangeEnd && prev != null && d.isBefore(prev!)
-        ? DateTime.utc(d.year + 1, d.month, d.day)
-        : d;
-
     var from = 0;
+    var first = true;
     for (final m in _token.allMatches(text)) {
-      rangeEnd = _range.hasMatch(text.substring(from, m.start));
+      final gap = text.substring(from, m.start);
+      final end =
+          (first && carryRange) ||
+          _rangeMark.hasMatch(gap) ||
+          _until.hasMatch(text.substring(m.end));
+      first = false;
       from = m.end;
       String? g(String name) => m.namedGroup(name);
+
+      void add(DateTime d) {
+        dates.add(d);
+        prev = d;
+        year = d.year;
+        prevIsEnd = end;
+        if (end) ended = true;
+      }
+
+      // 끝 날짜인데 앞 날짜보다 이르면 해를 넘긴다.
+      DateTime roll(DateTime d) => end && prev != null && d.isBefore(prev!)
+          ? DateTime.utc(d.year + 1, d.month, d.day)
+          : d;
+
       if (g('cy') != null ||
           g('fy') != null ||
           g('yy') != null ||
@@ -108,49 +125,56 @@ final _token = RegExp(
             : g('yy') != null
             ? (g('yy')!, g('ym2'), g('yd'))
             : (g('zy')!, g('zm'), g('zd'));
-        year = _year(y);
         final date = _date(_year(y), mo, d);
         if (date != null) add(date);
       } else if (g('ny') != null) {
-        year = _year(g('ny')!);
         final date = _monthEnd(_year(g('ny')!), g('nm'));
         if (date != null) add(date);
-      } else if (g('mm') != null) {
-        final mo = int.parse(g('mm')!), d = int.parse(g('md')!);
-        final y = year ?? _inferYear(published, mo, d);
+      } else if (g('mm') != null || g('mo') != null) {
+        final mo = int.parse(g('mm') ?? g('mo')!);
+        final day = g('md') == null ? 1 : int.parse(g('md')!);
+        final y = year ?? _inferYear(published, mo, day);
         if (y == null) {
           unsure = true;
           continue;
         }
-        final date = _date(y, '$mo', '$d');
-        if (date != null) add(year == null ? date : rollYear(date));
-      } else if (g('mo') != null) {
-        final mo = int.parse(g('mo')!);
-        final y = year ?? _inferYear(published, mo, 1);
-        if (y == null) {
-          unsure = true;
-          continue;
-        }
-        final date = _monthEnd(y, '$mo');
-        if (date != null) add(year == null ? date : rollYear(date));
-      } else if (g('bd') != null) {
+        final date = g('md') != null
+            ? _date(y, '$mo', '$day')
+            : _monthEnd(y, '$mo');
+        if (date != null) add(roll(date));
+      } else if (g('dn') != null || g('wn') != null) {
         final base = prev;
-        final d = int.parse(g('bd')!);
         if (base == null) {
           unsure = true;
           continue;
         }
+        final days = g('dn') != null
+            ? int.parse(g('dn')!)
+            : int.parse(g('wn')!) * 7;
+        // 이미 끝 날짜가 있는 범위 뒤의 기간(10월 2일부터 10월 5일까지 4일간)은 그 범위를 말한다.
+        if (days < 1 || prevIsEnd) continue;
+        dates.add(base.add(Duration(days: days - 1)));
+        ended = true;
+      } else if (g('bd') != null) {
+        final base = prev;
+        if (base == null) {
+          unsure = true;
+          continue;
+        }
+        final d = int.parse(g('bd')!);
         var date = _date(base.year, '${base.month}', '$d');
-        // 범위의 끝인데 앞 날짜보다 이른 일은 다음 달로 본다(12. 28.~5일).
-        if (date == null || (rangeEnd && date.isBefore(base))) {
+        // 끝 날짜인데 앞 날짜보다 이른 일은 다음 달로 본다(12. 28.~5일).
+        if (date == null || (end && date.isBefore(base))) {
           final next = DateTime.utc(base.year, base.month + 1, 1);
           date = _date(next.year, '${next.month}', '$d');
         }
         if (date != null) add(date);
       }
     }
+    // 조각이 '~'로 끝날 때만 다음 조각에 잇는다('9시 ~ 신청인원 마감시'처럼 뒤에 글이 있으면 잇지 않는다).
+    carryRange = _trailingRange.hasMatch(text.substring(from));
   }
-  return (dates: dates, unsure: unsure);
+  return (dates: dates, unsure: unsure, ended: ended);
 }
 
 int _year(String text) {
