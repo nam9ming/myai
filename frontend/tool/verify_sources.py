@@ -26,3 +26,15 @@ body = json.loads((root / "assets/fonts/BODY-COMPRESSION.json").read_text(encodi
 assert hashlib.sha256((root / "assets/fonts/NotoSansKR.ttf").read_bytes()).hexdigest() == body["source_sha256"]
 assert hashlib.sha256((root / "assets/fonts/NotoSansKR.woff2").read_bytes()).hexdigest() == body["output_sha256"]
 print(f"PASS: lossless body WOFF2 {body['output_bytes']} bytes; {body['glyphs']} characters")
+
+# 첨부 근거 시험 자료는 계약 예시를 그대로 복사한 것이다. 계약 예시가 같은 저장소에 있으면 서로 같은지 본다.
+examples = root.parent / "contracts/examples"
+copied = sorted((root / "test/fixtures").glob("citizen-attachment-*.json"))
+assert len(copied) == 4, [p.name for p in copied]
+compared = 0
+for path in copied:
+    source = examples / path.name
+    if source.is_file():
+        assert path.read_bytes() == source.read_bytes(), f"{path.name}: 계약 예시와 다릅니다. 다시 복사해 주세요."
+        compared += 1
+print(f"PASS: {len(copied)} attachment fixtures; {compared} compared with contracts/examples")
