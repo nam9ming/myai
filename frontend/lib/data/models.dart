@@ -730,6 +730,22 @@ List<Notice> filterNotices(
     return a.id.compareTo(b.id);
   }
 
+  // 시민 공지의 마감순: 아직 신청할 수 있는 공지(마감이 가까운 순) → 접수가 끝난 공지 → 마감을 확인하지 못한 공지.
+  // 마감일은 근거가 분명한 것만 읽은 값이라, 날짜순으로만 놓으면 이미 끝난 접수가 맨 앞에 온다.
+  int dueRank(Notice n) => n.until == null
+      ? 2
+      : n.closed(day)
+      ? 1
+      : 0;
+  int nearest(Notice a, Notice b) {
+    final x = dueRank(a), y = dueRank(b);
+    return x != y
+        ? x.compareTo(y)
+        : x == 0
+        ? a.until!.compareTo(b.until!)
+        : 0;
+  }
+
   result.sort((a, b) {
     if (f.due.isNotEmpty) {
       // 아직 신청할 수 있는 공지를 앞에 두고 마감이 가까운 순(같으면 ID순)으로 고정한다.
@@ -742,6 +758,8 @@ List<Notice> filterNotices(
       'deadline' =>
         a.cancelled != b.cancelled
             ? (a.cancelled ? 1 : -1)
+            : a.citizen
+            ? nearest(a, b)
             : (a.deadline ?? '9999').compareTo(b.deadline ?? '9999'),
       'start' => (a.start ?? '9999').compareTo(b.start ?? '9999'),
       'relevant' => score(b).compareTo(score(a)),

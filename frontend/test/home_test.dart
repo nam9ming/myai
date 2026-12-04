@@ -237,6 +237,53 @@ void main() {
             .load(),
   );
 
+  testWidgets('목록의 7일 내 마감·모집 중·마감순은 확인된 신청 기간으로 동작하고 홈 건수와 맞는다', (
+    tester,
+  ) async {
+    await home(tester, 1280);
+    expect(headlineText(tester), endsWith('확인된 5건'));
+    const unsure = '신청 기간을 확인한 공지만 보여요. 확인하지 못한 공지는 빠져 있어요.';
+    // 필터·옛 링크의 '7일 내 마감'(period=deadline)은 홈 일정표와 같은 마감 조회로 읽는다.
+    await browserTo(tester, '/list?period=deadline');
+    expect(find.text('이 정보는 아직 준비 중이에요.'), findsNothing);
+    expect(button('7일간 신청 마감'), findsOneWidget);
+    expect(cardTitles(tester), [...tomorrow, '엿새 뒤 마감 강좌']);
+    expect(find.text(unsure), findsOneWidget);
+    // 마감 조회에는 지난 소식이 들 수 없어 토글을 두지 않는다.
+    expect(button('지난 소식 포함'), findsNothing);
+    // 필터 창은 마감 조회를 '7일 내 신청 마감'으로 보이고, 다른 기간을 고르면 푼다.
+    await tapFirst(tester, button('필터'));
+    expect(tester.widget<UiButton>(button('7일 내 신청 마감')).selected, isTrue);
+    await tester.tap(button('전체').last);
+    await tapFirst(tester, button('조건 적용'));
+    expect(listQuery(tester).due, isEmpty);
+    expect(cardTitles(tester), hasLength(14));
+    // 모집 중: 지금 신청할 수 있다고 확인된 공지만(D+7 마감 포함, 선착순·기간 없는 공지는 빠진다).
+    await browserTo(tester, '/list?open=1');
+    expect(cardTitles(tester).toSet(), {
+      ...tomorrow,
+      '엿새 뒤 마감 강좌',
+      '이레 뒤 마감 강좌',
+    });
+    expect(find.text(unsure), findsOneWidget);
+    // 마감순: 신청할 수 있는 공지가 마감이 가까운 순으로 앞에 오고, 마감을 확인하지 못한 공지는 뒤에 남는다.
+    await browserTo(tester, '/list?sort=deadline');
+    expect(cardTitles(tester), hasLength(14));
+    expect(cardTitles(tester).take(6), [
+      ...tomorrow,
+      '엿새 뒤 마감 강좌',
+      '이레 뒤 마감 강좌',
+    ]);
+    expect(find.textContaining('마감이 가까운 순으로 먼저 보여요'), findsOneWidget);
+    expect(find.text(unsure), findsNothing);
+    // 비용·진행 일정을 읽어야 하는 조건은 아직 준비 중으로 알린다.
+    for (final path in ['/list?period=week', '/list?free=1']) {
+      await browserTo(tester, path);
+      expect(find.text('이 정보는 아직 준비 중이에요.'), findsOneWidget);
+      expect(find.textContaining('무료·이번 주 진행은'), findsOneWidget);
+    }
+  });
+
   testWidgets('요일별 합·머리줄 건수·연결된 목록 건수가 동네마다 같다', (tester) async {
     final state = await home(tester, 390);
     for (final district in [citywide, '공도읍', '대덕면']) {

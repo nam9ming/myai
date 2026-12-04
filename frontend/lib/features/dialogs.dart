@@ -218,11 +218,21 @@ class _FilterDialogState extends State<_FilterDialog> {
                   'week': '이번 주 진행',
                   'deadline': '7일 내 신청 마감',
                 }.entries)
+                  // api의 '7일 내 신청 마감'은 홈 일정표와 같은 마감 조회(due=7d)다. 다른 기간을 고르면 마감 조회를 푼다.
                   UiButton(
                     e.value,
-                    selected: draft.period == e.key,
-                    onTap: () =>
-                        setState(() => draft = draft.copyWith(period: e.key)),
+                    selected: widget.state.mode != 'api'
+                        ? draft.period == e.key
+                        : e.key == 'deadline'
+                        ? draft.due == '7d'
+                        : draft.due != '7d' && draft.period == e.key,
+                    onTap: () => setState(
+                      () => draft = widget.state.mode != 'api'
+                          ? draft.copyWith(period: e.key)
+                          : e.key == 'deadline'
+                          ? draft.copyWith(period: 'all', due: '7d')
+                          : draft.copyWith(period: e.key, due: ''),
+                    ),
                   ),
               ],
             ),

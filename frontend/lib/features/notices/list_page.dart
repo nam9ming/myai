@@ -41,6 +41,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
     final env = AppContext.of(context), app = env.state;
     final api = app.mode == 'api';
     // 주소의 동네가 먼저다. 없거나 모르는 값이면 api는 이 브라우저의 관심 동네를 쓴다(시제품은 전체).
+    // api의 '7일 내 마감'(period=deadline)은 홈 일정표와 같은 마감 조회(due=7d)로 읽어 건수를 맞춘다.
+    final week = api && widget.query.period == 'deadline';
     final f = widget.query.copyWith(
       district: app.districts.contains(widget.query.district)
           ? widget.query.district
@@ -49,6 +51,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
           : '',
       // 지난 소식은 시민 API 자료에만 있으므로 다른 모드는 past를 기본 보기로 본다.
       past: api ? null : '',
+      period: week ? 'all' : null,
+      due: week && widget.query.due.isEmpty ? '7d' : null,
     );
     final district = f.district.isEmpty ? citywide : f.district;
     // 주소에 동네가 없으면 적용한 관심 동네를 주소에 적는다(기록은 늘리지 않음). 링크를 나눠도 범위가 같다.
@@ -62,6 +66,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
           );
       });
     // api 기본은 최신순. 내 관심순은 관심 분야·동네를 고른 사람만 고를 수 있다. 시제품은 관련순이 기본이다.
+    // 시작일순은 시민 공지에 읽어 둔 진행 시작일이 없어 api에서는 두지 않는다.
     final sorts = {
       if (api) 'latest': '최신순',
       if (!api ||
@@ -69,7 +74,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
           app.settings.district != citywide)
         'relevant': api ? '내 관심순' : '관련순',
       'deadline': '마감순',
-      'start': '시작일순',
+      if (!api) 'start': '시작일순',
     };
     final sort = sorts.containsKey(f.sort) ? f.sort : sorts.keys.first;
     final sorted = f.copyWith(sort: sort);
@@ -107,16 +112,16 @@ class _NoticeListPageState extends State<NoticeListPage> {
         f.due.isEmpty &&
         f.category == 'all';
     // 시민 API(api 모드)는 5개 분야·글자 검색·지역을 받은 목록 안에서 처리한다.
-    // 무료·모집 중·기간·마감순은 원문 해석이 필요해 판정 기준 합의 전까지 제공하지 않는다.
-    // 홈 일정표가 여는 마감 조회(due)만 받은 목록에서 거른다(근거가 분명한 마감일만 읽은 값).
+    // 모집 중·마감순·마감 조회(due)는 근거가 분명한 신청 기간만 읽은 값(citizenDeadline)으로 거르고 놓는다.
+    // 무료·이번 주 진행은 비용·진행 일정 원문을 읽는 기준이 없어 아직 제공하지 않는다.
     // 지난 소식만 보기는 정렬을 쓰지 않으므로 주소에 남은 정렬로 막지 않는다(돌아갈 때를 위해 값은 둔다).
     final interpretive =
         f.free ||
         f.open ||
         f.period != 'all' ||
         (!only && f.sort == 'deadline');
-    final unsupported = app.mode == 'api'
-        ? interpretive
+    final unsupported = api
+        ? f.free || f.period != 'all'
         : !app.isPrototype &&
               (['education', 'support', 'life'].contains(f.category) ||
                   interpretive ||
@@ -299,7 +304,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
                   ),
                 ),
               // 화면 읽기에서 켜짐·꺼짐 상태로 읽히게 한다.
-              if (api && !only)
+              // 마감 조회에는 지난 소식이 들 수 없어(마감이 오늘 뒤다) 토글을 두지 않는다.
+              if (api && !only && f.due.isEmpty)
                 Semantics(
                   toggled: f.past == '1',
                   child: UiButton(
@@ -320,7 +326,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
                 'UNSUPPORTED_FILTER',
                 // 시민 API에서는 분야·검색·동네는 되고, 원문 해석이 필요한 조건만 막혀 있다.
                 api
-                    ? '무료·모집 중·기간·마감순은 공지 원문을 읽는 기준을 정하는 중이라 아직 고를 수 없어요. 위 조건을 지우면 분야·검색·동네 조건으로 볼 수 있어요.'
+                    ? '무료·이번 주 진행은 공지 원문을 읽는 기준을 정하는 중이라 아직 고를 수 없어요. 위 조건을 지우면 분야·검색·동네·신청 마감 조건으로 볼 수 있어요.'
                     : '현재 공개 API는 이 분야·검색·신청 조건을 지원하지 않아요. 조건을 해제하거나 지원되는 공개 정보 범위를 확인해주세요.',
               ),
             )
@@ -386,6 +392,14 @@ class _NoticeListPageState extends State<NoticeListPage> {
                           ),
                       ],
                     ),
+                  // 신청 기간은 근거가 분명한 것만 읽으므로, 확인하지 못한 공지가 빠지거나 뒤로 간다는 것을 밝힌다.
+                  if (api && !only)
+                    for (final text in [
+                      if (f.open || f.due.isNotEmpty)
+                        '신청 기간을 확인한 공지만 보여요. 확인하지 못한 공지는 빠져 있어요.',
+                      if (sort == 'deadline' && f.due.isEmpty) '아직 신청할 수 있는 공지를 마감이 가까운 순으로 먼저 보여요. 접수가 끝났거나 마감을 확인하지 못한 공지는 뒤에 있어요.',
+                    ])
+                      Text(text, style: type(12, color: Palette.sub)),
                   const SizedBox(height: 16),
                   if (missing && district == citywide) ...[
                     Text(

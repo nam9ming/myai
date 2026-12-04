@@ -230,6 +230,26 @@ void main() {
       expect(closing([n], kst(2026, 12, 7)), isEmpty);
     });
 
+    test('시민 공지의 마감순은 신청할 수 있는 공지를 가까운 순으로 앞에, 끝났거나 미확인은 뒤에 둔다', () {
+      final soon = citizen('2026. 11. 20.(금) ~ 12. 8.(화)'),
+          later = citizen('2026. 11. 20.(금) ~ 12. 20.(일)'),
+          closed = citizen('2026. 11. 1.(일) ~ 12. 1.(화)'),
+          unknown = citizen('2026-11-01 ~ 선착순 마감');
+      final sorted = filterNotices(
+        [unknown, closed, later, soon],
+        const NoticeQuery(sort: 'deadline'),
+        const Preferences(),
+        kst(2026, 12, 5),
+      );
+      // 날짜순으로만 놓으면 이미 끝난 12-01이 맨 앞에 온다.
+      expect(sorted.map((n) => n.deadline), [
+        '2026-12-08',
+        '2026-12-20',
+        '2026-12-01',
+        null,
+      ]);
+    });
+
     test("'7일 내 마감'은 오늘부터 D+7까지고 시각과 무관하게 날짜로 센다", () {
       final d6 = citizen('2026. 11. 20.(금) ~ 12. 11.(금)'),
           d7 = citizen('2026. 11. 20.(금) ~ 12. 12.(토)'),
