@@ -418,6 +418,9 @@ def _parsed_detail(text: str, notice_id: str) -> _GosiParser:
         raise ValueError(f"{LABEL} 본문 영역(view_cont)이 없습니다. 형식이 바뀌었습니다.")
     if not parser.file_section_seen:
         raise ValueError(f"{LABEL} 첨부 영역(view_file)이 없습니다. 형식이 바뀌었습니다.")
+    if not _text(parser.parts.get("title", [])):
+        # 없는 번호도 HTTP 200과 빈 제목·항목의 같은 화면을 돌려준다. 첨부만 읽을 때도 '첨부 0건'으로 보지 않는다.
+        raise ValueError(f"{LABEL} 제목이 없습니다. 없는 게시물이거나 형식이 바뀌었습니다.")
     return parser
 
 
@@ -431,9 +434,6 @@ def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:
     url = gosi_detail_url(notice_id)
     parser = _parsed_detail(text, notice_id)
     title = _text(parser.parts.get("title", []))
-    if not title:
-        # 없는 번호도 HTTP 200과 빈 제목·항목의 같은 화면을 돌려준다.
-        raise ValueError(f"{LABEL} 제목이 없습니다. 없는 게시물이거나 형식이 바뀌었습니다.")
     fields = {
         "notice_number": _info(parser, "notice_number", "고시공고번호"),
         "registered_date": _info(parser, "published_date", "등록일"),

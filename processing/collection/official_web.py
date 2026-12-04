@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import date
 from http.client import HTTPException, HTTPSConnection
 import re
+import time
 from types import MappingProxyType
 from typing import NamedTuple
 from urllib.parse import urlencode
@@ -182,14 +183,23 @@ def fetch_listing(category: str, page: int, begin: date | None, end: date | None
     return _fetch(method, path, body, limit)
 
 
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    return min(_TIMEOUT, left)
+
+
 def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str = _HOST,
            source: str | None = None, received: dict | None = None, max_bytes: int = DETAIL_MAX_BYTES,
-           connection_class: type[HTTPSConnection] | None = None) -> bytes:
+           connection_class: type[HTTPSConnection] | None = None, deadline: float | None = None) -> bytes:
     """`source`는 오류 문구에 쓰는 출처 이름이다. 없으면 기존 공식 웹 문구를 그대로 쓴다.
 
     `received`를 주면 응답 상태 확인 전에 응답 머리를 담는다(크기 초과·오류 응답의 원인 기록용).
     `max_bytes`는 `limit`로 줄 수 있는 최댓값이며 큰 첨부를 다시 받는 수집만 올린다.
     `connection_class`는 연결 목적지를 확인하는 수집기(첨부 수집의 공인 IP 고정)가 바꿔 끼운다.
+    `deadline`(time.monotonic 기준 마감 시각)을 주면 연결·머리·본문 전체를 그때까지로 제한한다(마감 + 소켓 동작 한 번의
+    대기 안). 데이터가 조금씩 계속 와도 끝난다. 주지 않으면 기존처럼 소켓 동작마다 대기 시간만 둔다.
     """
     label = source or "공식 웹 상세"
     if type(limit) is not int or not 1 <= limit <= max_bytes:
@@ -202,12 +212,17 @@ def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str 
     }
     try:
         # 기본값은 호출 때 찾는다(시험이 모듈의 HTTPSConnection을 바꿔 끼운다).
-        with closing((connection_class or HTTPSConnection)(host, timeout=_TIMEOUT)) as connection:
+        timeout = _TIMEOUT if deadline is None else _remaining(deadline)
+        with closing((connection_class or HTTPSConnection)(host, timeout=timeout)) as connection:
             if body is None:
                 connection.request(method, path, headers=headers)
             else:
                 headers["Content-Type"] = "application/x-www-form-urlencoded"
                 connection.request(method, path, body=body, headers=headers)
+            if deadline is not None:
+                # getresponse()가 Connection: close 응답에서 연결을 닫으면 그 뒤로는 소켓 설정을 바꿀 수 없으므로
+                # 소켓 동작 한 번의 대기를 여기서 남은 시간(최대 _TIMEOUT)으로 맞추고, 본문은 조각마다 마감만 확인한다.
+                connection.sock.settimeout(_remaining(deadline))
             with connection.getresponse() as response:
                 if received is not None:
                     received.update((name.lower(), value) for name, value in response.getheaders())
@@ -228,7 +243,17 @@ def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str 
                     if declared > limit:
                         raise ValueError(f"{label} 응답이 허용 크기를 초과했습니다.")
 
-                raw = response.read(limit + 1)
+                if deadline is None:
+                    raw = response.read(limit + 1)
+                else:
+                    raw = bytearray()
+                    while len(raw) <= limit:
+                        _remaining(deadline)  # 마감이 지났으면 TimeoutError
+                        chunk = response.read1(min(65536, limit + 1 - len(raw)))  # 받은 만큼만 읽고 마감을 다시 본다.
+                        if not chunk:
+                            break
+                        raw += chunk
+                    raw = bytes(raw)
                 if len(raw) > limit:
                     raise ValueError(f"{label} 응답이 허용 크기를 초과했습니다.")
                 if declared is not None and len(raw) != declared:
