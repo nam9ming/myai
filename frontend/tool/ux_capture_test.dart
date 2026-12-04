@@ -6,6 +6,7 @@
 // detail.json만 두면 목록은 그 상세로 만들고 장소·변경은 빈 응답을 쓴다(계약 예시를 바로 찍을 때).
 // UX_FIT=1이면 상세의 '-full' 이미지를 내용 높이에 맞추고, UX_SCALE=2면 상세 글자를 200%로 키운다.
 // UX_TAP=<화면의 글자>면 상세에서 그 글자를 누른 직후(이동·강조 중)를 찍는다.
+// 상세 한 건이 쇼츠·목록 카드·관심정보에서 어떻게 보이는지는 --name "한 건" 으로 찍는다(UX_Q=<검색어>면 검색 카드도).
 // ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:convert';
 import 'dart:io';
@@ -224,6 +225,42 @@ void main() {
       ),
     );
   }
+  // 상세 응답 한 건이 쇼츠·목록 카드·관심정보 변경 소식에서 어떻게 보이는지 찍는다(--name "한 건", 계약 예시용).
+  // 저장한 판은 이력의 가장 이른 판으로 두어 그 뒤 달라진 값이 '변경 소식'에 나오게 한다. UX_Q=<검색어>면 검색 카드도 찍는다.
+  final earliest =
+      (((detail['data'] as Map)['history'] as Map?)?['entries'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => ((e['after'] as Map?)?['notice'] as Map?)?['revision_id'])
+          .whereType<String>()
+          .firstOrNull;
+  for (final (name, path, then)
+      in <(String, String, Future<void> Function(WidgetTester, AppState)?)>[
+        ('one-shorts', '/shorts?ids=$id', null),
+        ('one-list', '/list?district=$citywide', null),
+        if (env['UX_Q'] != null)
+          ('one-search', '/list?q=${env['UX_Q']}&district=$citywide', null),
+        (
+          'one-saved-changed',
+          '/saved?changed=1',
+          (tester, state) async {
+            state.toggleSaved(state.items.firstWhere((n) => n.id == id));
+            state.saved[id]!['revision_id'] = earliest ?? 'earlier';
+            state.refresh();
+          },
+        ),
+      ])
+    for (final size in const [Size(390, 844), Size(1280, 900)])
+      testWidgets(
+        '한 건 캡처 $name-${size.width.round()}',
+        (tester) => capture(
+          tester,
+          path,
+          size,
+          '$name-${size.width.round()}',
+          full: true,
+          then: then,
+        ),
+      );
   // 통합 점검: 목록의 조건 조합·검색·목록에서 연 상세·쇼츠·관심정보·달라진 소식·온보딩 3단계.
   const prefs = Preferences(
     onboarded: true,
