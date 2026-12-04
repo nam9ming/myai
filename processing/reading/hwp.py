@@ -175,7 +175,7 @@ def read_hwp(cfb, doc, budget):
         binaries = [_bin_entry(body) for tag, _, body in info if tag == BIN_DATA]
         fills = [_fill_image(body) for tag, _, body in info if tag == BORDER_FILL]
     doc.media = {"cfb": cfb, "budget": budget, "compressed": compressed, "binaries": binaries,
-                 "fills": fills if "DocInfo" in cfb.streams else [], "seen": set()}
+                 "fills": fills if "DocInfo" in cfb.streams else [], "seen": set(), "hidden": set()}
     sections = sorted((int(m[1]), m[0]) for p in cfb.streams if (m := re.fullmatch(r"BodyText/Section(\d{1,4})", p)))
     if not sections:
         raise Stop("hwp_no_section")
@@ -196,13 +196,14 @@ def read_hwp(cfb, doc, budget):
             page_break = len(node[2]) >= 12 and node[2][11] & 0x04  # 문단 머리 "쪽 나누기"
             doc.add("paragraph", _text(node), location, auto=shape in auto, **({"page_break": True} if page_break else {}))
             _controls(node, location, doc)
-    # 그림으로 채운 사각형 등 위치를 잇지 못한 그림도 글자를 놓치지 않게 문서 끝에 "위치 미상"으로 낸다
+    # 그림으로 채운 사각형 등 위치를 잇지 못한 그림은 문서 끝에 "위치 미상"으로 표시만 한다(보이는 영역을 몰라 읽지 않음).
+    # 숨은 설명 안에서만 쓴 그림은 화면에 없으므로 표시하지 않는다.
     seen = {name.lower() for name in doc.media["seen"] if name}
-    doc.reset()
-    doc.form = None  # 문서 끝 그림이 마지막 문단의 번호·서식 구간을 물려받지 않게
+    doc.reset()  # 문서 끝 그림이 마지막 문단의 번호·서식 구간을 물려받지 않게
     for index, entry in enumerate(binaries, 1):
-        if entry and entry[0] & 0xF == 1 and f"BinData/BIN{entry[1]:04X}.{entry[2]}".lower() not in seen:
-            _picture(doc, {"unplaced": True}, index, None)  # 종류 2(OLE 저장소)는 그림이 아니다
+        if (entry and entry[0] & 0xF == 1 and index not in doc.media["hidden"]
+                and f"BinData/BIN{entry[1]:04X}.{entry[2]}".lower() not in seen):
+            _picture(doc, {"unplaced": True}, index, None, "unplaced")  # 종류 2(OLE 저장소)는 그림이 아니다
 
 
 def _inflate(raw, compressed, budget):
@@ -291,16 +292,34 @@ def _controls(paragraph, anchor, doc, counts=None):
         if child[0] != CTRL_HEADER or len(child[2]) < 4:
             continue
         control = bytes(reversed(child[2][:4]))
-        if control == b"tbl ":
+        if control == b"tcmt":  # 숨은 설명은 화면에 보이지 않는다: 그 안 그림은 위치 미상으로도 되살리지 않는다
+            (doc.media or {}).setdefault("hidden", set()).update(
+                struct.unpack_from("<H", node[2], 71)[0] for node in _walk(child) if node[0] == PICTURE and len(node[2]) >= 73)
+        elif control == b"tbl ":
             _table(child, anchor, doc)
-        elif control != b"tcmt":  # 숨은 설명은 화면에 보이지 않는다
+        else:
             container = _CONTAINERS.get(control, control.decode("latin-1").strip())
             counts[container] += 1
             _lists(child, {**anchor, "container": container, "container_index": counts[container]}, doc)
             image = _find(child, PICTURE)
             if image is not None and len(image[2]) >= 73:  # 그림 개체: BinData 순번은 71바이트 위치
                 size = struct.unpack_from("<2I", child[2], 16) if len(child[2]) >= 24 else None
-                _picture(doc, anchor, struct.unpack_from("<H", image[2], 71)[0], size)
+                _picture(doc, anchor, struct.unpack_from("<H", image[2], 71)[0], size, _cropped(image[2]))
+
+
+def _cropped(body):
+    """그림 개체를 잘라 냈으면 "cropped". 자르기 사각형(44바이트)이 원본 크기(82바이트) 전체와 같을 때만 전체가 보인다.
+    원본 크기가 없는 옛 형식은 확정할 수 없어 잘린 것으로 본다."""
+    if len(body) < 90:
+        return "cropped"
+    crop, original = struct.unpack_from("<4i", body, 44), struct.unpack_from("<2i", body, 82)
+    return None if crop == (0, 0, *original) else "cropped"
+
+
+def _walk(node):
+    for child in node[3]:
+        yield child
+        yield from _walk(child)
 
 
 def _find(node, tag):
@@ -335,31 +354,34 @@ def _fill_image(body):
         count = max(0, struct.unpack_from("<h", body, at + 10)[0])
         at += 12 + (4 * count if count > 2 else 0) + 4 * count
     if kind & 2 and len(body) >= at + 6:
-        return struct.unpack_from("<H", body, at + 4)[0]
+        return struct.unpack_from("<H", body, at + 4)[0], body[at]  # (BIN_DATA 순번, 채우기 방식 5 = 크기에 맞추어)
     return None
 
 
-def _picture(doc, anchor, reference, size):
-    """그림 개체의 BinData를 꺼내(압축 속성에 따라 풀어) 공통 그림 판독으로 넘긴다."""
+def _picture(doc, anchor, reference, size, hidden=None):
+    """그림 개체의 BinData를 꺼내(압축 속성에 따라 풀어) 공통 그림 판독으로 넘긴다. 바이트는 읽기로 정했을 때만 푼다."""
     media = doc.media or {}
     binaries = media.get("binaries", [])
     entry = binaries[reference - 1] if 0 < reference <= len(binaries) else None
-    name = data = None
+    name = None
     if entry:
-        prop, number, extension = entry
-        wanted = f"BinData/BIN{number:04X}.{extension}".lower()
+        wanted = f"BinData/BIN{entry[1]:04X}.{entry[2]}".lower()
         name = next((stream for stream in media["cfb"].streams if stream.lower() == wanted), None)
         media["seen"].add(name)
-        if name:
-            mode = (prop >> 4) & 3  # 0: 문서 설정을 따름, 1: 압축, 2: 비압축
-            try:
-                data = _inflate(media["cfb"].read(name, media["budget"]), mode == 1 or (mode == 0 and media["compressed"]),
-                                media["budget"])
-            except Stop as error:
-                if error.reason in ("expansion_limit", "timeout"):
-                    raise
-                data = None  # 그림 하나가 깨져도 본문 판독은 계속한다
-    pdf.picture(doc, anchor, name or f"BIN#{reference}", data, base.hwp_size(*size) if size else None)
+
+    def load():
+        if not name:
+            return None
+        mode = (entry[0] >> 4) & 3  # 0: 문서 설정을 따름, 1: 압축, 2: 비압축
+        budget = media["budget"].pictures()  # 그림은 본문과 다른 예산: 그림 때문에 뒤 본문이 잘리지 않는다
+        try:
+            return _inflate(media["cfb"].read(name, budget), mode == 1 or (mode == 0 and media["compressed"]), budget)
+        except Stop as error:
+            if error.reason == "timeout":
+                raise
+            return None  # 그림 하나가 깨지거나 그림 예산을 넘겨도 본문 판독은 계속한다
+
+    return pdf.picture(doc, anchor, name or f"BIN#{reference}", load, base.hwp_size(*size) if size else None, hidden)
 
 
 def _lists(node, anchor, doc):
@@ -406,8 +428,8 @@ def _table(control, anchor, doc):
         if not text:
             doc.stats["empty_table_cells"] += 1
         doc.add("table_cell", text, location, track=False)
-        if background:
-            _picture(doc, location, background, None)  # 칸 배경을 그림으로 채운 경우(도면·안내 그림 등)
+        if background:  # 칸 배경을 그림으로 채운 경우(도면·안내 그림 등). "크기에 맞추어"가 아니면 일부만 보일 수 있다
+            _picture(doc, location, background[0], None, None if background[1] == 5 else "fill_mode")
         counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
         for paragraph in paragraphs:
             _controls(paragraph, location, doc, counts)

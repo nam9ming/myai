@@ -1,8 +1,10 @@
 """첨부 판독 공통 부분: 상한값, 블록 모음, 원문 번호 체계, 안전한 XML 파싱, 하위 프로세스 실행."""
+import os
 import re
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
 from collections import Counter
@@ -21,6 +23,17 @@ MAX_PDF_PAGES = 100
 OCR_MAX_PIXELS = 40_000_000
 TOOL_OUTPUT_LIMIT = 1024 * 1024  # 외부 도구가 표준 출력으로 내는 양(pdfinfo 등)
 OCR_NUMBER_CONFIDENCE = 60  # 이보다 신뢰도가 낮은 OCR 줄의 번호는 쓰지 않는다
+PICTURE_EXPANDED_LIMIT = 100 * 1024 * 1024  # 문서 안 그림을 풀어 읽는 양(본문 예산과 따로)
+QUOTE_LINES = 40  # 인용 법령 영역이 이만큼 이어지도록 끝나지 않으면 귀속을 확정할 수 없다
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def work_root():
+    """판독 작업 파일(묶음 속 PDF 사본·그림 원본 등)을 두는 폴더. 원문 사본이므로 Git 제외 data/private 아래에 둔다.
+    MYAI_READING_WORK로 바꿀 수 있다(격리 판독의 부모가 작업자에게 넘긴다)."""
+    folder = Path(os.environ.get("MYAI_READING_WORK") or ROOT / "data/private/reading-work")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
 
 
 class Stop(Exception):
@@ -38,6 +51,13 @@ class Budget:
     def __init__(self, limit=None):
         self.left = EXPANDED_LIMIT if limit is None else limit
         self.entries_left = ZIP_ENTRIES  # ZIP 항목 수(묶음 안 문서까지 함께 센다)
+        self._pictures = None
+
+    def pictures(self):
+        """문서 안 그림용 예산. 그림이 본문 예산을 다 써서 뒤 본문이 잘리지 않게 따로 센다(묶음 전체가 함께 씀)."""
+        if self._pictures is None:
+            self._pictures = Budget(PICTURE_EXPANDED_LIMIT)
+        return self._pictures
 
     def take(self, count):
         self.left -= count
@@ -112,8 +132,9 @@ def _continues(outline, style, value):
     return 0 < value - previous <= 3 if previous is not None else value <= 3
 
 
-# 공고문 안에 인용한 법령: "「공직선거법」제60조(…)" 같은 줄부터 그 법령의 번호가 공고 항 번호와 섞인다.
-_CITATION = re.compile(r"\s*(?:[①-⑳]\s*)?「[^」]{1,60}」\s*제\s?\d+\s?조")
+# 공고문 안에 인용한 법령: "「공직선거법」제60조(결격사유)"처럼 조문 제목 괄호로 끝나는 줄부터 그 법령의 번호가
+# 공고 항 번호와 섞인다. 줄이 바뀐 근거 문장("「…」제13조, 같은 법 시행령 …")은 인용 머리가 아니다.
+_CITATION = re.compile(r"\s*(?:[①-⑳]\s*)?「[^」]{1,60}」\s*제\s?\d+\s?조(?:의\s?\d{1,2})?\s*\([^()]{1,40}\)\s*$")
 
 
 def _heading_like(text, marker):
@@ -139,27 +160,39 @@ class Doc:
         self.prefix = prefix or {}  # ZIP 묶음 안 항목이면 {"entry": 이름}
         self.prior = prior  # 같은 결과에 앞서 들어간 블록 수(블록 수 상한용)
         self.quote = None  # 인용 법령 영역이면 시작할 때의 outline(공고 항)
+        self.quote_lines = 0
         self.listing = False  # "붙임 1. …" 첨부 목록 구간이면 번호를 outline에 쌓지 않는다
+        self.list_last = 0  # 첨부 목록의 마지막 번호
         self.form = None  # 서식 구간이면 그 서식 제목
         self.pictures = 0  # 문서 안 그림 순번
         self.tools = {}  # 쓴 외부 도구의 판
         self.ocr_quality = []  # OCR한 쪽·그림마다 품질 요약
         self.unread_pages = None  # PDF에서 못 읽은 쪽
+        self.duplicate_pages = []  # 앞 쪽과 그림이 같아 다시 읽지 않은 쪽 {"page", "same_as"}
         self.media = None  # 형식별 판독기가 그림 바이트를 꺼낼 때 쓰는 상태
         self.entries = None  # ZIP 묶음이면 안의 항목별 결과
 
     def reset(self):
-        """새 구역·서식에서 번호 맥락을 비운다."""
+        """새 구역·문서·서식에서 번호 맥락과 서식 구간을 비운다."""
+        self.forget()
+        self.form = None
+
+    def forget(self):
+        """번호 맥락만 비운다(서명란·자동 번호). 서식 구간은 서식 안이므로 유지한다."""
         self.outline.clear()
         self.quote = None
         self.listing = False
 
     def heading(self, text):
-        """머리글 상자(한 행짜리 표의 "1 | 제목")처럼 블록이 아닌 곳에 있는 번호로 outline을 갱신한다."""
+        """머리글 상자(한 행짜리 표의 "1 | 제목")처럼 블록이 아닌 곳에 있는 번호로 outline을 갱신한다.
+        번호가 이어지지 않아 기각하면 앞 항을 물려받지 않게 outline을 비운다(틀린 항보다 빈 항)."""
         marker, style, value = numbering(text, bare=True)
-        if marker and _continues(self.outline, style, value) and self.quote is None and not self.listing:
+        if not marker or self.quote is not None or self.listing:
+            return False
+        if _continues(self.outline, style, value):
             self._push(style, marker, value)
             return True
+        self.outline.clear()
         return False
 
     def _push(self, style, marker, value):
@@ -172,7 +205,7 @@ class Doc:
     def add(self, kind, text, location, *, track=True, bare=False, auto=False, **extra):
         self.check_time()
         if auto and track:
-            self.reset()  # 자동 번호는 값을 모르므로 앞 번호를 물려주지 않는다(글자가 없는 문단도)
+            self.forget()  # 자동 번호는 값을 모르므로 앞 번호를 물려주지 않는다(글자가 없는 문단도)
         text = text.strip()
         if not text:
             return
@@ -190,26 +223,35 @@ class Doc:
             self.reset()  # 새 문서·서식·별지는 앞 공고의 번호를 물려받지 않는다
             first = text.split("\n", 1)[0]
             self.form = _title(first) if not _NOTICE_HEAD.search(re.sub(r"\s+", "", first)) else None
-            self.listing = bool(_LISTING.match(re.sub(r"\s+", "", first)))
+            self.listing, self.list_last = bool(_LISTING.match(re.sub(r"\s+", "", first))), 1
         elif track and _SIGNATURE.search(text) and len(re.sub(r"\s+", "", text)) <= 40:
-            self.reset()  # 서명란·날짜 빈칸은 앞 문항 번호를 물려받지 않는다
+            self.forget()  # 서명란·날짜 빈칸은 앞 문항 번호를 물려받지 않는다
+        if track and self.listing and marker:
+            if style == "N." and value == self.list_last + 1:
+                self.list_last = value
+            else:
+                self.listing = False  # 목록 번호가 이어지지 않으면 목록은 이미 끝났다
         closing = track and self.listing and bool(_LIST_END.search(text))  # "끝."이 있는 줄까지 목록
-        quoted = False
+        quoted = uncertain = False
         if track and self.quote is None and _citation_header(text):
-            self.quote = list(self.outline)  # 인용 법령 시작: 공고 항 번호를 고정한다
+            self.quote, self.quote_lines = list(self.outline), 0  # 인용 법령 시작: 공고 항 번호를 고정한다
         elif track and self.quote is not None and marker and _ends_quote(self.quote, style, value, text, marker):
             self.outline, self.quote = list(self.quote), None  # 같은 형식의 다음 공고 항이 짧은 제목으로 나왔다
         if track and self.quote is not None:
-            quoted = True  # 번호는 인용 법령의 것이라 outline을 바꾸지 않는다
+            self.quote_lines += 1
+            quoted = self.quote_lines <= QUOTE_LINES  # 번호는 인용 법령의 것이라 outline을 바꾸지 않는다
+            uncertain = not quoted  # 너무 길게 이어지면 인용이 끝났는지 확정할 수 없어 outline을 비운다
         elif track and self.listing:
             pass  # 첨부 목록 "2. …"~"8. …"은 본문 항 번호가 아니다
+        elif marker and style == "N" and track and self.outline and self.outline[0][0] != "N":
+            marker = None  # 다른 번호 항 아래의 점 없는 숫자("1   중앙도서관")는 표 연번이라 본문 번호로 보지 않는다
         elif marker and style in _STRICT and not _continues(self.outline if track else [], style, value):
             marker = None  # 이어지지 않는 번호(약칭 "(사)", 표의 연번)는 번호로 보지 않는다
             if track:
                 self.outline.clear()  # 번호가 불확실한 독립 항목은 앞 항을 물려받지 않는다
         elif marker and track:
             self._push(style, marker, value)
-        shown = self.quote if quoted else self.outline
+        shown = self.quote if quoted else [] if uncertain else self.outline
         block = {"kind": kind, "text": text, "location": {**self.prefix, **location}, "numbering": marker,
                  "outline": [mark for _, mark, _ in shown], **extra}
         if quoted:
@@ -265,9 +307,10 @@ def _citation_header(text):
 
 
 def _ends_quote(anchor, style, value, text, marker):
-    """인용 영역 끝: 공고 항과 같은 형식의 다음 값(직전+1, 시작 때 그 형식이 없었으면 1)이 짧은 제목으로 나왔다."""
+    """인용 영역 끝: 인용을 시작한 공고 항과 같은 형식의 다음 값(직전+1)이 짧은 제목으로 나왔다.
+    시작 때 없던 형식의 첫 값("① …", "가. …")은 인용 법령의 것일 수 있어 끝으로 보지 않는다."""
     previous = next((seen_value for seen, _, seen_value in anchor if seen == style), None)
-    return value == (1 if previous is None else previous + 1) and _heading_like(text, marker)
+    return previous is not None and value == previous + 1 and _heading_like(text, marker)
 
 
 def local(tag):
@@ -317,6 +360,7 @@ def run(command, seconds, env=None):
     표준 출력·오류는 메모리가 아니라 임시 파일로 받고 상한까지만 읽는다(넘치면 tool_output_limit)."""
     if seconds <= 0:
         raise Stop("timeout")
+    env = {**(os.environ if env is None else env), "TMPDIR": tempfile.gettempdir()}  # 도구의 임시 파일도 작업 폴더에
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
             process = subprocess.Popen([str(part) for part in command], stdout=out, stderr=err, env=env)
@@ -337,7 +381,7 @@ def run(command, seconds, env=None):
 
 
 _FORM_TITLE = re.compile(r"(신청서|제출서|원서|이력서|동의서|서약서|확인서|계획서|소개서|서식|양식)$")
-_LISTING = re.compile(r"[\[<〈【(]?붙임[\]>〉】)]?\s*1\.?(?!\d)")  # "붙임  1. …" 첨부 목록 시작
+_LISTING = re.compile(r"붙임1\.(?!\d).")  # "붙임  1. 일정표 1부." 첨부 목록 시작(공백 뺀 글). "[붙임 1] 제목"은 별지 머리
 _LIST_END = re.compile(r"(^|\s)끝\.?\s*$")
 _SIGNATURE = re.compile(r"\(서명|\(인\)|서명\s*또는\s*인|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}\.")
 _BLANK = re.compile(r"서명|\(인\)|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}\.|귀하")
@@ -350,11 +394,11 @@ _QUOTED = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|\
 def _title(line):
     """번호·글머리 없이 서식 이름으로 끝나는 짧은 줄이면 공백을 뺀 제목을 돌려준다."""
     compact = re.sub(r"\s+", "", line)
-    if not compact or compact[0] in _BULLETS or numbering(line)[0]:
-        return None
+    if not compact or len(compact) > 40 or compact[0] in _BULLETS or numbering(line)[0]:
+        return None  # 길이를 먼저 본다: 긴 줄에 정규식을 돌리면 닫히지 않은 괄호에서 제곱 시간이 든다
     if re.search(r"[,，、]", _QUOTED.sub("", compact)):
         return None  # "응시원서, 자기소개서, … 동의서" 같은 제출 서류 나열. 「우리사이, 플러스+」 안 쉼표는 제목의 일부
-    return compact if len(compact) <= 40 and _FORM_TITLE.search(compact) else None
+    return compact if _FORM_TITLE.search(compact) else None
 
 
 def boundary(text, marker, layout=False):
@@ -363,10 +407,11 @@ def boundary(text, marker, layout=False):
     first = re.sub(r"\s+", "", line)
     if marker or not first or first[0] in _BULLETS:
         return False
+    head = re.sub(r"\s+", "", re.split(r"\s{2,}", line)[0]) if layout else first
+    if _ANNEX.match(head) or _LISTING.match(first):
+        return True  # 별지 머리("붙임 2   대표메뉴 예정가격")·목록 도입부("붙임  1. 일정표 1부.")는 PDF 표 행 규칙보다 먼저
     if layout and sum(len(part) > 1 for part in re.split(r"\s{2,}", line)) > 1:
         return False  # PDF 한 줄에 여러 칸이 섞인 표 행. "서   약   서"처럼 글자를 띄운 제목은 통과한다.
-    if _ANNEX.match(first):
-        return True
     return bool(_title(line)) or (len(first) <= 40 and bool(_NOTICE_HEAD.search(first)))
 
 
@@ -391,13 +436,13 @@ _BOX_NUMBER = re.compile(r"\s*(\d{1,2}|[Ⅰ-Ⅹ])\s*\.?\s*")
 
 
 def box_heading(doc, cells):
-    """머리글 상자: 한 행짜리 표의 첫 칸이 번호뿐이고 둘째 칸이 제목이면("1 | 채용개요") 그 번호를 본문 번호로 쓴다.
-    한 칸짜리면 그 칸이 "1. 제목"처럼 짧은 번호 제목일 때만. cells는 (row, col, text)."""
+    """머리글 상자: 한 행짜리 표가 빈 칸을 빼고 "번호 | 제목" 두 칸뿐이면("1 | 채용개요") 그 번호를 본문 번호로 쓴다
+    ("1 | 일반 | 5만 원" 같은 표 행은 아님). 한 칸짜리면 그 칸이 "1. 제목"처럼 짧은 번호 제목일 때만. cells는 (row, col, text)."""
     if not cells or any(row != 1 for row, _, _ in cells):
         return False
     texts = [text.strip() for _, _, text in sorted(cells, key=lambda cell: cell[1] or 0)]
     filled = [text for text in texts if text]  # "1 | (간격용 빈 칸) | 공급대상"의 빈 칸은 건너뛴다
-    if len(filled) >= 2 and _BOX_NUMBER.fullmatch(filled[0]) and "\n" not in filled[1] and len(filled[1]) <= 40:
+    if len(filled) == 2 and _BOX_NUMBER.fullmatch(filled[0]) and "\n" not in filled[1] and len(filled[1]) <= 40:
         return doc.heading(f"{filled[0].rstrip('.')}   {filled[1]}")
     if len(texts) == 1 and texts[0] and "\n" not in texts[0] and len(re.sub(r"\s+", "", texts[0])) <= 30:
         return doc.heading(texts[0])

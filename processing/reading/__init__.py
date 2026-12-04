@@ -4,6 +4,7 @@
 원본 바이트는 읽기만 하며 바꾸지 않는다.
 """
 import codecs
+import contextlib
 import hashlib
 import json
 import os
@@ -49,22 +50,38 @@ def sniff(data):
         return "hwp3"
     if b"%PDF-" in data[:1024]:
         return "pdf"
-    if data.lstrip()[:1] == b"<" and b"<HWPML" in data[:4096]:
-        return "hwpml"  # 한글 XML 문서(.hml)
-    if re.match(rb"(?:\xef\xbb\xbf)?\s*(?:<!doctype\s+html|<html)", data[:1024], re.I):
-        return "html"  # 첨부 대신 받은 웹 화면(오류·로그인 안내 등)
-    return "text" if _is_text(data[:4096]) else "unknown"
+    head = data.removeprefix(b"\xef\xbb\xbf").lstrip()[:4096]  # BOM을 뗀 머리에서 구조화 문서를 먼저 가린다
+    if head.startswith(b"<"):
+        if b"<HWPML" in head:
+            return "hwpml"  # 한글 XML 문서(.hml)
+        if re.match(rb"(?:<!--.*?-->\s*)*(?:<!doctype\s+html|<html)", head, re.I | re.S):
+            return "html"  # 첨부 대신 받은 웹 화면(오류·로그인 안내 등)
+        if re.match(rb"<[A-Za-z?!]", head):
+            return "markup"  # XML·SVG·스크립트 등 마크업은 평문으로 읽지 않는다("<안내> …"는 평문)
+    if head.startswith(b"{\\rtf"):
+        return "rtf"
+    if head[:1] in (b"{", b"[") and _json(data):
+        return "json"
+    return "text" if _is_text(data) else "unknown"
 
 
-def _is_text(head):
-    """UTF-8로 읽히고 널·제어 문자가 없는 평문인지. 머리 끝에서 잘린 다바이트 글자는 허용한다."""
-    if b"\0" in head:
+def _json(data):
+    try:
+        json.loads(data.decode("utf-8-sig"))
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return True
+
+
+def _is_text(data):
+    """UTF-8로 읽히고 널·제어 문자가 없는 평문인지(입력 전체). 끝에서 잘린 다바이트 글자는 허용한다(머리만 받은 경우)."""
+    if b"\0" in data:
         return False
     try:
-        text = codecs.getincrementaldecoder("utf-8")().decode(head)
+        text = codecs.getincrementaldecoder("utf-8")().decode(data)
     except UnicodeDecodeError:
         return False
-    return bool(text.strip()) and not any(ord(c) < 32 and c not in "\t\r\n\f" for c in text)
+    return bool(text.strip()) and not re.search(r"[\x00-\x08\x0b\x0e-\x1f]", text)
 
 
 def _read_text(data, doc):
@@ -102,7 +119,8 @@ def _shell(name, size, head, digest=None):
     """결과 머리. 해시는 상한 안의 파일을 판독할 때 읽은 바이트로 한 번만 계산한다."""
     return {"reader_version": base.READER_VERSION, "file": {"name": name, "bytes": size, "sha256": digest},
             "format": sniff(head), "status": None, "reason": None, "flags": [], "stats": {},
-            "form": base.form_signals([], {}), "entries": None, "unread_pages": None, "ocr_quality": None, "tools": {}}
+            "form": base.form_signals([], {}), "entries": None, "unread_pages": None, "duplicate_pages": None,
+            "ocr_quality": None, "tools": {}}
 
 
 def read_attachment(path, name=None, seconds=DEFAULT_SECONDS, emit=None):
@@ -120,23 +138,40 @@ def read_attachment(path, name=None, seconds=DEFAULT_SECONDS, emit=None):
     result = _shell(name, len(data), data, hashlib.sha256(data).hexdigest())
     doc = Doc(time.monotonic() + seconds, emit)
     stop = None
-    try:
-        _read(path, data, doc, Budget())
-    except Stop as error:
-        stop = error
-    except Exception as error:  # 손상 파일이 표준 라이브러리 안에서 낸 오류도 결과로 남긴다
-        stop = Stop(f"error:{type(error).__name__}")
+    with _workspace():
+        try:
+            _read(path, data, doc, Budget())
+        except Stop as error:
+            stop = error
+        except Exception as error:  # 손상 파일이 표준 라이브러리 안에서 낸 오류도 결과로 남긴다
+            stop = Stop(f"error:{type(error).__name__}")
     if _mismatch(name, doc.format):  # 형식이 확정된 경우에만 대조한다
         doc.flags.add("extension_mismatch")
     if any(_QR.search(block["text"]) for block in doc.blocks):
         doc.flags.add("qr_mentioned")  # QR 그림은 해독하지 않는다: 신청 주소가 QR에만 있을 수 있어 사람 확인
+    if doc.ocr_quality and all(quality["nothing_usable"] for quality in doc.ocr_quality):
+        doc.flags.add("ocr_unusable")  # OCR한 쪽·그림 어디에서도 쓸 만한 줄을 얻지 못했다
     if "table_cells" in doc.stats:
         doc.stats["empty_table_cells"] += 0  # 빈 칸이 없어도 0을 적는다
     status, reason = _finish(stop, doc)
     result.update(format=doc.format or result["format"], status=status, reason=reason, flags=sorted(doc.flags),
                   stats=dict(doc.stats), entries=doc.entries, form=base.form_signals(doc.blocks, doc.stats),
-                  unread_pages=doc.unread_pages, ocr_quality=doc.ocr_quality or None, tools=doc.tools, blocks=doc.blocks)
+                  unread_pages=doc.unread_pages, duplicate_pages=doc.duplicate_pages or None,
+                  ocr_quality=doc.ocr_quality or None, tools=doc.tools, blocks=doc.blocks)
     return result
+
+
+@contextlib.contextmanager
+def _workspace():
+    """이 판독의 임시 파일(묶음 속 PDF 사본, 문서에서 꺼낸 그림, 도구 출력)을 data/private 아래 작업 폴더에만 만든다.
+    tempfile의 기본 폴더를 판독 동안 이 폴더로 고정하므로 시스템 임시 폴더로 대체되지 않는다."""
+    folder = tempfile.mkdtemp(prefix="reading-", dir=base.work_root())
+    previous, tempfile.tempdir = tempfile.tempdir, folder
+    try:
+        yield Path(folder)
+    finally:
+        tempfile.tempdir = previous
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _read(path, data, doc, budget, nested=False):
@@ -163,7 +198,7 @@ def _read(path, data, doc, budget, nested=False):
     else:
         doc.format = kind
         if kind == "pdf" and path is None:
-            with tempfile.TemporaryDirectory(prefix="reading-") as folder:
+            with tempfile.TemporaryDirectory(prefix="reading-") as folder:  # _workspace 안(data/private)
                 path = Path(folder) / "entry.pdf"  # poppler에 넘길 사본. 원본 묶음은 바꾸지 않는다
                 path.write_bytes(data)
                 pdf.read_pdf(path, doc)
@@ -187,13 +222,14 @@ def _read_bundle(archive, doc, budget):
     """
     if doc.flags & {"embedded_executable", "macro"}:
         raise Stop("zip_executable")
-    doc.entries = []
+    doc.entries, accepted = [], []  # 항목 블록은 묶음 판정(매크로·실행 파일)이 끝난 뒤에 채택·전송한다
     for index, info in enumerate(archive.infolist(), 1):
         if info.is_dir():
             continue
         name = entry_name(info)
         # 원래 이름이 달라도 CP949로 다시 읽은 이름은 겹칠 수 있어 항목 순번을 위치에 함께 둔다
-        sub = Doc(doc.deadline, doc.emit, prefix={"entry": name, "entry_index": index}, prior=len(doc.blocks))
+        sub = Doc(doc.deadline, None, prefix={"entry": name, "entry_index": index},
+                  prior=len(doc.blocks) + sum(len(blocks) for blocks in accepted))
         sub.size = doc.size
         stop = None
         try:
@@ -206,31 +242,49 @@ def _read_bundle(archive, doc, budget):
             sub.flags.add("extension_mismatch")
         status, reason = _finish(stop, sub)
         doc.entries.append({"name": name, "index": index, "format": sub.format, "status": status, "reason": reason,
-                            "flags": sorted(sub.flags), "blocks": len(sub.blocks), "unread_pages": sub.unread_pages})
-        doc.blocks += sub.blocks
+                            "flags": sorted(sub.flags), "blocks": len(sub.blocks), "unread_pages": sub.unread_pages,
+                            "duplicate_pages": sub.duplicate_pages or None})
+        accepted.append(sub.blocks)
         doc.size = sub.size
         doc.flags |= sub.flags
         doc.stats.update(sub.stats)
         doc.tools.update(sub.tools)
         doc.ocr_quality += [{**quality, "entry": name} for quality in sub.ocr_quality]
-        if stop and stop.reason in _BUNDLE_FATAL:
-            raise stop
         if sub.flags & {"embedded_executable", "macro"}:
-            raise Stop("zip_executable")  # 묶음 안 문서의 매크로·실행 파일도 묶음 거부 규칙을 따른다
+            raise Stop("zip_executable")  # 묶음 안 문서의 매크로·실행 파일: 어떤 항목의 블록도 내지 않는다
+        if stop and stop.reason in _BUNDLE_FATAL:
+            _adopt(doc, accepted)  # 여기까지 읽은 항목은 각각 판정을 마쳤다
+            raise stop
+    _adopt(doc, accepted)
     if not doc.blocks and all(entry["status"] == "unsupported" for entry in doc.entries):
         raise Stop("zip_no_documents", "unsupported")  # 읽을 문서가 하나도 없는 묶음
     if any(entry["status"] != "ok" for entry in doc.entries):
         doc.reason = "entry_incomplete"
 
 
+def _adopt(doc, accepted):
+    for blocks in accepted:
+        for block in blocks:
+            doc.blocks.append(block)
+            if doc.emit:
+                doc.emit(block)
+
+
 def _finish(stop, doc):
-    """판독 결과의 (status, reason)."""
+    """판독 결과의 (status, reason). 글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
     reason = stop.reason if stop else doc.reason
     if stop and stop.status:
         return stop.status, reason
+    text = any(block["text"] for block in doc.blocks)
     if not reason:
-        return ("ok", None) if doc.blocks else ("unsupported", "no_text")  # 읽었지만 글자가 없다(그림만 든 문서 등)
-    if doc.blocks:
+        if text:
+            return "ok", None
+        if doc.stats.get("pictures_unread_model"):
+            return "unsupported", "ocr_model_missing"  # 그림만 든 문서인데 OCR 모델이 없다
+        if any(count for key, count in doc.stats.items() if key.startswith("pictures_unread_")):
+            return "unsupported", "picture_text_unread"
+        return "unsupported", "no_text"  # 읽었지만 글자가 없다
+    if text:
         return "partial", reason
     if reason == "timeout":
         return "timeout", reason
@@ -243,16 +297,16 @@ def read_isolated(path, name=None, seconds=DEFAULT_SECONDS):
     path = Path(path).resolve()
     name = _clean(name or path.name)
     command = [sys.executable, "-I", str(WORKER), str(path), name, str(seconds)]
-    # 작업자·도구의 임시 파일은 부모가 만든 작업 폴더에만 두고, 묶음을 끈 뒤 부모가 지운다
-    job = tempfile.mkdtemp(prefix="reading-job-")
+    # 작업자·도구의 임시 파일은 부모가 data/private 아래 만든 작업 폴더에만 두고, 묶음을 끈 뒤 부모가 지운다
+    job = tempfile.mkdtemp(prefix="reading-job-", dir=base.work_root())
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-                               env={**os.environ, "TMPDIR": job})
+                               env={**os.environ, "TMPDIR": job, "MYAI_READING_WORK": job})
     expired = threading.Event()
 
     def kill():
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # macOS는 좀비만 남은 묶음에 EPERM을 낸다
             pass
 
     def expire():
@@ -280,15 +334,18 @@ def read_isolated(path, name=None, seconds=DEFAULT_SECONDS):
                 result = item["result"]
     finally:
         timer.cancel()
-        process.stdout.close()
-        process.wait()
-        kill()  # 작업자가 끝나도 남은 도구가 있으면 묶음째 끈다
-        shutil.rmtree(job, ignore_errors=True)
+        try:
+            kill()  # 작업자가 끝나도 남은 도구가 있으면 묶음째 끈 뒤 기다린다
+            process.stdout.close()
+            process.wait()
+        finally:
+            shutil.rmtree(job, ignore_errors=True)
     if result is None:
-        with path.open("rb") as stream:  # 부모는 해시를 다시 계산하지 않는다(시간·크기 상한 밖)
+        # 부모는 해시·서식 신호를 다시 계산하지 않는다(시간·크기 상한 밖에서 도는 일이 없게)
+        with path.open("rb") as stream:
             result = _shell(name, os.fstat(stream.fileno()).st_size, stream.read(4096))
         reason = reason or ("timeout" if expired.is_set() else f"worker_exit_{process.returncode}")
-        result.update(status="partial" if blocks else ("timeout" if reason == "timeout" else "failed"), reason=reason,
-                      form=base.form_signals(blocks, {}))
+        text = any(block.get("text") for block in blocks)
+        result.update(status="partial" if text else ("timeout" if reason == "timeout" else "failed"), reason=reason)
     result["blocks"] = blocks
     return result

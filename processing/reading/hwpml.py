@@ -30,6 +30,10 @@ def read_hwpml(data, doc):
     auto = {shape.get("Id") for shape in root.iter("PARASHAPE") if shape.get("HeadingType") in ("Outline", "Number")}
     body = root.find("BODY")
     sections = [] if body is None else body.findall("SECTION")
+    pictures = sum(1 for _ in root.iter("PICTURE"))
+    if pictures:  # HWPML 그림 속 글자는 읽지 않는다(사람 확인)
+        doc.stats["pictures_unread_format"] += pictures
+        doc.flags.add("picture_text_unread")
     if not sections:
         raise Stop("hwpml_no_section")
     for number, section in enumerate(sections, 1):

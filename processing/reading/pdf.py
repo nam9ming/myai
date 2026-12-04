@@ -20,6 +20,7 @@ _WORD = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax=
 _TOKEN = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)</word>')
 _FURNITURE = re.compile(r"-\s*\d{1,3}\s*-|\d{1,3}\s*/\s*\d{1,3}|\d{1,3}\s*쪽")  # 쪽 번호 줄
 MAX_PICTURES = 20  # 문서 하나에서 OCR할 그림 수
+SHRINK_MAX_PIXELS = 200_000_000  # 줄여서 읽는 JPEG의 선언 화소 상한(디코더가 선언 크기만큼 메모리를 잡는다)
 _HANGUL4 = re.compile(r"[가-힣]")
 
 
@@ -71,13 +72,15 @@ def read_pdf(path, doc):
                     doc.flags.add("multi_column")  # 단을 나눠 (걸친 제목 →) 왼쪽 단 → 오른쪽 단 순서로 읽었다
                     doc.stats["multi_column_pages"] += 1
                 found = False
-                finder = _Finder(tokens[page - 1] if page <= len(tokens) else [])
+                # 2단으로 나눈 쪽은 단별 좌표를 확정할 수 없어 좌표를 싣지 않는다(틀린 좌표보다 빈 좌표)
+                finder = _Finder(tokens[page - 1] if page <= len(tokens) and len(parts) == 1 else [])
                 for column, part in parts:
                     lines = [line.strip() for line in part.splitlines() if line.strip()]
                     for number, line in enumerate(lines, 1):
                         location = {"page": page, "line": number, **({"column": column} if column else {})}
                         doc.add("line", line, location, bare=True, **_line_extra(line, finder))
-                    found = found or bool(lines)
+                    # 쪽 번호("- 3 -")만 있는 글자층은 읽은 것으로 치지 않는다(스캔 쪽은 OCR한다)
+                    found = found or any(not _FURNITURE.fullmatch(line) for line in lines)
                 if found or _ocr_pdf_page(path, page, sizes.get(page), folder, doc, seen):
                     done.add(page)
     finally:
@@ -112,6 +115,10 @@ def _line_extra(line, finder):
     """PDF 줄 블록의 가로·세로 위치(pt), 넓은 공백으로 토막이 붙은 줄의 표 표시와 토막별 위치, 쪽 번호 줄 표시."""
     segments = [part for part in re.split(r"\s{3,}", line) if part]
     spots = [finder.find(part.split()[0]) for part in segments]
+    found = [spot for spot in spots if spot]
+    if found and (max(y for _, y in found) - min(y for _, y in found) > 4
+                  or any(a[0] >= b[0] for a, b in zip(found, found[1:]))):
+        spots = [None] * len(segments)  # 토막들이 한 줄·왼→오른 순서가 아니면 다른 줄 단어를 잡은 것이라 좌표를 비운다
     extra = {}
     if spots[0]:
         extra["x"], extra["y"] = spots[0]
@@ -245,10 +252,12 @@ def _ocr_pdf_page(path, page, size, folder, doc, seen):
     digest = hashlib.sha256(image.with_suffix(".png").read_bytes()).hexdigest()
     if digest in seen:
         doc.stats["ocr_duplicate_pages"] += 1
+        doc.duplicate_pages.append({"page": page, "same_as": seen[digest]})
         image.with_suffix(".png").unlink()
-        return True  # 같은 그림의 쪽: 앞 쪽(seen[digest]) 결과와 같다
-    seen[digest] = page
+        return True  # 같은 그림의 쪽: 앞 쪽(same_as)을 읽은 결과와 같다
     read = ocr(image.with_suffix(".png"), page, folder, doc, models, round(dpi))
+    if read:
+        seen[digest] = page  # 읽기에 성공한 쪽만 같은 그림의 다른 쪽에 다시 쓴다
     image.with_suffix(".png").unlink()
     return read
 
@@ -267,14 +276,14 @@ def read_image(path, data, doc):
 def _prepare(data, path, folder, doc):
     """OCR할 그림 파일. 4천만 화소를 넘는 JPEG는 PDF로 감싸 pdftoppm으로 상한에 맞춰 줄인다(새 도구 없이).
     줄일 수 없는 형식(큰 PNG 등)이면 None."""
-    width, height = image_size(data)
+    marker, width, height = _frame(data)
     if width * height <= base.OCR_MAX_PIXELS:
         if path is None:
             path = folder / ("picture.png" if data.startswith(b"\x89PNG") else "picture.jpg")
             path.write_bytes(data)
         return path
-    if not data.startswith(b"\xff\xd8"):
-        return None
+    if not data.startswith(b"\xff\xd8") or width * height > SHRINK_MAX_PIXELS or marker in (0xC2, 0xC6, 0xCA, 0xCE):
+        return None  # 줄일 수 없는 형식(PNG), 선언 화소가 지나치게 큰 JPEG, 점진(progressive) JPEG
     scale = (base.OCR_MAX_PIXELS / (width * height)) ** 0.5
     columns, rows = max(1, int(width * scale)), max(1, int(height * scale))
     wrapper = folder / "large.pdf"
@@ -324,27 +333,35 @@ def _jpeg_components(data):
     return 3
 
 
-def picture(doc, location, name, data, size=None):
-    """문서 안 그림: 위치·이름·크기를 가진 picture 블록을 내고, 읽을 수 있으면 같은 위치의 ocr_line 블록으로 OCR한다."""
+def picture(doc, location, name, load, size=None, hidden=None):
+    """문서 안 그림: 위치·이름·크기를 가진 picture 블록을 내고, 읽을 수 있으면 같은 위치의 ocr_line 블록으로 OCR한다.
+
+    load()는 그림 바이트(못 꺼내면 None)를 돌려준다. 반복·모델·장수 상한은 풀기 전에 판정한다.
+    hidden은 그림 전체가 보이는지 확정할 수 없는 사유("cropped": 잘라 낸 그림, "unplaced": 위치 미상,
+    "fill_mode": 칸을 일부만 채우는 배경)다. 가려진 영역을 OCR로 되살리지 않도록 이때는 읽지 않는다.
+    돌려주는 값은 그림 위치(캡션 등 그림에 딸린 블록에 쓴다)."""
     spot = doc.picture(location, name, size)
     done = (doc.media or {}).setdefault("ocr_done", set())  # 이 문서에서 이미 OCR한 BinData
-    reason = None
-    try:
-        width, height = image_size(data) if data else (0, 0)
-    except Stop:
-        # PNG·JPEG가 아닌 그림(WMF·EMF·BMP 등). 양변 20mm 미만은 글머리·장식으로 본다
-        reason = "small" if size and max(size) < 20 else "format"
+    data, reason = None, None
+    if hidden:
+        reason = hidden
+    elif name in done:
+        reason = "repeat"  # 같은 그림을 여러 칸·쪽에 다시 쓴 경우. 글자는 처음 위치에 이미 있다
+    elif tessdata() is None:
+        reason = "model"
+    elif doc.stats["pictures_ocr"] >= MAX_PICTURES:
+        reason = "limit"
     else:
-        if not data:
-            reason = "missing"
-        elif width * height < 20_000 or min(width, height) < 24:
-            reason = "small"  # 아이콘·선·장식
-        elif name in done:
-            reason = "repeat"  # 같은 그림을 여러 칸·쪽에 다시 쓴 경우. 글자는 처음 위치에 이미 있다
-        elif tessdata() is None:
-            reason = "model"
-        elif doc.stats["pictures_ocr"] >= MAX_PICTURES:
-            reason = "limit"
+        data = load()
+        try:
+            width, height = image_size(data) if data else (0, 0)
+        except Stop:  # PNG·JPEG가 아닌 그림(WMF·EMF·BMP 등). 양변 20mm 미만은 글머리·장식으로 본다
+            reason = "small" if size and max(size) < 20 else "format"
+        else:
+            if not data:
+                reason = "missing"
+            elif width * height < 20_000 or min(width, height) < 24:
+                reason = "small"  # 아이콘·선·장식
     if reason is None:
         with tempfile.TemporaryDirectory(prefix="reading-") as folder:
             image = _prepare(data, None, Path(folder), doc)
@@ -353,12 +370,14 @@ def picture(doc, location, name, data, size=None):
             else:
                 doc.stats["pictures_ocr"] += 1
                 done.add(name)
-                ocr(image, None, Path(folder), doc, tessdata(), location=spot, track=False)
+                if not ocr(image, None, Path(folder), doc, tessdata(), location=spot, track=False):
+                    reason = "failed"  # OCR 도구가 없거나 실패: 본문은 다 읽었으니 그 그림만 미판독
     if reason == "repeat":
         doc.stats["pictures_repeated"] += 1
     elif reason and reason != "small":
         doc.stats[f"pictures_unread_{reason}"] += 1
         doc.flags.add("picture_text_unread")  # 그림 속 글자를 읽지 못한 그림이 있다(사람 확인)
+    return spot
 
 
 def ocr(image, page, folder, doc, models, dpi=None, location=None, track=True):
@@ -379,7 +398,8 @@ def ocr(image, page, folder, doc, models, dpi=None, location=None, track=True):
         code = None
     text, table = output.with_suffix(".txt"), output.with_suffix(".tsv")
     if code != 0 or not text.is_file() or not table.is_file():
-        doc.reason = "ocr_failed"
+        if location is None:
+            doc.reason = "ocr_failed"  # 쪽 OCR 실패는 일부 판독. 문서 안 그림은 부르는 쪽이 그 그림만 미판독으로 센다
         return False
     lines = [line.strip() for line in _bounded(text, doc).splitlines() if line.strip()]
     words = {}
@@ -416,13 +436,18 @@ def _bounded(path, doc, limit=None):
         data = stream.read(limit + 1)
     if len(data) > limit:
         doc.reason = "tool_output_limit"
-        data = data[:limit]
+        data = data[:data.rfind(b"\n", 0, limit) + 1]  # 잘린 마지막 줄("금액 150…")은 버리고 다 읽은 줄까지만
     return data.decode("utf-8", "replace")
 
 
 def image_size(data):
+    return _frame(data)[1:]
+
+
+def _frame(data):
+    """(JPEG SOF 표지 또는 None, 너비, 높이). PNG·JPEG가 아니면 Stop."""
     if data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR":
-        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        return None, int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
     i = 2
     while data.startswith(b"\xff\xd8") and i + 9 <= len(data):
         if data[i] != 0xFF:
@@ -435,6 +460,6 @@ def image_size(data):
             i += 2
             continue
         if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+            return marker, int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
         i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
     raise Stop("image_malformed")

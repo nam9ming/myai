@@ -17,28 +17,48 @@ _CENTRAL_LIMIT = 8 * 1024 * 1024  # 중앙 디렉터리 크기(항목 1만 개 �
 
 
 def central_directory(data):
-    """EOCD(필요하면 zip64)에서 항목 수·중앙 디렉터리 크기를 읽는다. ZipFile이 목록 전체를 만들기 전에 검사한다."""
+    """EOCD에서 항목 수·중앙 디렉터리 크기·시작 위치를 읽는다. zipfile과 같게, EOCD 바로 앞에 zip64 로케이터가
+    있으면 옛 EOCD 값과 상관없이 그 앞 zip64 기록(EOCD−76)을 쓴다."""
     at = data.rfind(b"PK\x05\x06", max(0, len(data) - 65_557))
     if at < 0 or at + 22 > len(data):
         raise Stop("zip_malformed")
     entries, size = int.from_bytes(data[at + 10:at + 12], "little"), int.from_bytes(data[at + 12:at + 16], "little")
-    if entries == 0xFFFF or size == 0xFFFFFFFF:  # zip64: 로케이터가 가리키는 zip64 EOCD를 본다
-        locator = at - 20
-        if locator < 0 or data[locator:locator + 4] != b"PK\x06\x07":
-            raise Stop("zip_malformed")
-        record = int.from_bytes(data[locator + 8:locator + 16], "little")
-        if record + 56 > len(data) or data[record:record + 4] != b"PK\x06\x06":
+    start = at - size
+    if at >= 20 and data[at - 20:at - 16] == b"PK\x06\x07":
+        record = at - 76
+        if record < 0 or data[record:record + 4] != b"PK\x06\x06":
             raise Stop("zip_malformed")
         entries = int.from_bytes(data[record + 32:record + 40], "little")
         size = int.from_bytes(data[record + 40:record + 48], "little")
-    return entries, size
+        start = record - size
+    if start < 0:
+        raise Stop("zip_malformed")
+    return entries, size, start
+
+
+def _count_records(data, start, size, limit):
+    """중앙 디렉터리 레코드를 실제로 세며(zipfile이 목록을 만드는 방식대로) 예산을 넘으면 그 자리에서 멈춘다."""
+    count, at, end = 0, start, start + size
+    while at < end:
+        if data[at:at + 4] != b"PK\x01\x02" or at + 46 > len(data):
+            raise Stop("zip_malformed")
+        count += 1
+        if count > limit:
+            raise Stop("zip_entry_limit")
+        at += 46 + sum(int.from_bytes(data[at + k:at + k + 2], "little") for k in (28, 30, 32))
+    return count
 
 
 def open_zip(data, doc, budget):
     """항목 이름·개수·암호·압축 방식을 검사하고, 매크로·실행 파일은 표시만 남긴다(판독기는 실행하지 않는다)."""
-    entries, size = central_directory(data)
+    entries, size, start = central_directory(data)
     if size > _CENTRAL_LIMIT:
         raise Stop("zip_entry_limit")
+    if entries > budget.entries_left:
+        raise Stop("zip_entry_limit")
+    # 선언 개수를 믿지 않고 ZipFile이 목록을 만들기 전에 실제 레코드를 남은 예산까지만 센다
+    if _count_records(data, start, size, budget.entries_left) != entries:
+        raise Stop("zip_malformed")
     budget.take_entries(entries)  # 묶음 안 문서까지 항목 수 예산을 함께 쓴다
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -157,12 +177,12 @@ def read_hwpx(archive, names, doc, budget):
             heading = shape.find(HH + "heading")
             if heading is not None and heading.get("type") in ("NUMBER", "OUTLINE"):
                 auto.add(shape.get("id"))
-        for fill in header.iter(HH + "borderFill"):  # 표 칸 배경을 그림으로 채운 경우
-            image = fill.find(f".//{HC}img")
+        for fill in header.iter(HH + "borderFill"):  # 표 칸 배경을 그림으로 채운 경우(그림 참조, 채우기 방식)
+            image, brush = fill.find(f".//{HC}img"), fill.find(f".//{HC}imgBrush")
             if image is not None:
-                fills[fill.get("id")] = image.get("binaryItemIDRef")
+                fills[fill.get("id")] = (image.get("binaryItemIDRef"), None if brush is None else brush.get("mode"))
     doc.media = {"archive": archive, "names": names, "budget": budget, "binaries": binaries, "fills": fills,
-                 "seen": set()}
+                 "seen": set(), "hidden": set()}
     sections = sorted((int(m[1]), m[0]) for n in names if (m := re.fullmatch(r"Contents/section(\d{1,6})\.xml", n)))
     if not sections:
         raise Stop("hwpx_no_section")
@@ -179,11 +199,12 @@ def read_hwpx(archive, names, doc, budget):
             doc.add("paragraph", _hwpx_text(paragraph), location, auto=paragraph.get("paraPrIDRef") in auto,
                     **({"page_break": True} if paragraph.get("pageBreak") == "1" else {}))
             _hwpx_objects(paragraph, location, doc)
-    doc.reset()
-    doc.form = None  # 문서 끝 그림이 마지막 문단의 번호·서식 구간을 물려받지 않게
-    for reference, href in binaries.items():  # 위치를 잇지 못한 그림(그리기 개체 채우기 등). OLE 개체는 제외
-        if href not in doc.media["seen"] and not href.lower().endswith(".ole"):
-            _hwpx_picture(doc, {"unplaced": True}, reference, None)
+    doc.reset()  # 문서 끝 그림이 마지막 문단의 번호·서식 구간을 물려받지 않게
+    # 위치를 잇지 못한 그림(그리기 개체 채우기 등)은 표시만 한다(보이는 영역을 몰라 읽지 않음). OLE 개체와
+    # 숨은 설명 안에서만 쓴 그림은 화면에 없으므로 표시하지 않는다.
+    for reference, href in binaries.items():
+        if href not in doc.media["seen"] and reference not in doc.media["hidden"] and not href.lower().endswith(".ole"):
+            _hwpx_picture(doc, {"unplaced": True}, reference, None, "unplaced")
 
 
 def _hwpx_text(paragraph):
@@ -204,15 +225,23 @@ def _hwpx_objects(element, anchor, doc, container=None, counts=None):
     counts = Counter() if counts is None else counts
     for child in element:
         name = local(child.tag)
-        if name in ("t", "hiddenComment"):  # 숨은 설명은 화면에 보이지 않는다
+        if name == "t":
+            continue
+        if name == "hiddenComment":  # 숨은 설명은 화면에 보이지 않는다: 그 안 그림은 위치 미상으로도 되살리지 않는다
+            (doc.media or {}).setdefault("hidden", set()).update(
+                ref for item in child.iter() if (ref := item.get("binaryItemIDRef")))
             continue
         if name == "tbl":
             _hwpx_table(child, anchor, doc)
         elif name == "pic":
             image = child.find(f".//{HC}img")
             size = child.find(HP + "sz")
-            _hwpx_picture(doc, anchor, None if image is None else image.get("binaryItemIDRef"),
-                          None if size is None else (size.get("width"), size.get("height")))
+            spot = _hwpx_picture(doc, anchor, None if image is None else image.get("binaryItemIDRef"),
+                                 None if size is None else (size.get("width"), size.get("height")), _cropped(child))
+            for caption in child.findall(HP + "caption"):  # 그림 캡션은 그림 위치에 잇는다
+                for index, paragraph in enumerate(caption.iter(HP + "p"), 1):
+                    location = {**spot, "container": "caption", "container_paragraph": index}
+                    doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
         elif name == "subList":
             kind = container or "other"
             counts[kind] += 1
@@ -231,12 +260,33 @@ def _number(value):
         return None
 
 
-def _hwpx_picture(doc, location, reference, size):
+def _cropped(pic):
+    """잘라 낸 그림이면 "cropped". imgClip이 원본 크기(imgDim) 전체와 같을 때만 전체가 보인다."""
+    clip, dim = pic.find(HP + "imgClip"), pic.find(HP + "imgDim")
+    if clip is None:
+        return None
+    box = [_number(clip.get(key)) for key in ("left", "top", "right", "bottom")]
+    full = None if dim is None else [0, 0, _number(dim.get("dimwidth")), _number(dim.get("dimheight"))]
+    return None if box == full else "cropped"
+
+
+def _hwpx_picture(doc, location, reference, size, hidden=None):
+    """그림 참조를 BinData로 이어 공통 그림 판독으로 넘긴다. 바이트는 읽기로 정했을 때만 그림 예산으로 푼다."""
     media = doc.media or {}
     href = media.get("binaries", {}).get(reference)
     media.get("seen", set()).add(href)
-    data = read_entry(media["archive"], href, media["budget"]) if href and href in media.get("names", ()) else None
-    pdf.picture(doc, location, href or reference, data, base.hwp_size(*size) if size else None)
+
+    def load():
+        if not href or href not in media.get("names", ()):
+            return None
+        try:
+            return read_entry(media["archive"], href, media["budget"].pictures())
+        except Stop as error:
+            if error.reason == "timeout":
+                raise
+            return None  # 그림 하나가 깨지거나 크거나 그림 예산을 넘겨도 본문 판독은 계속한다
+
+    return pdf.picture(doc, location, href or reference, load, base.hwp_size(*size) if size else None, hidden)
 
 
 def _hwpx_table(table, anchor, doc):
@@ -264,8 +314,8 @@ def _hwpx_table(table, anchor, doc):
     box_heading(doc, [(loc["row"], loc["col"], text) for loc, text, _, _ in cells])
     for location, text, paragraphs, fill in cells:
         _cell(doc, text, location)
-        if fill:
-            _hwpx_picture(doc, location, fill, None)  # 칸 배경 그림(도면·포스터 등)
+        if fill:  # 칸 배경 그림(도면·포스터 등). "크기에 맞추어"(TOTAL)가 아니면 일부만 보일 수 있다
+            _hwpx_picture(doc, location, fill[0], None, None if fill[1] == "TOTAL" else "fill_mode")
         counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
         for paragraph in paragraphs:
             _hwpx_objects(paragraph, location, doc, counts=counts)
@@ -289,15 +339,50 @@ def read_docx(archive, names, doc, budget):
     body = parse_xml(read_entry(archive, "word/document.xml", budget)).find(W + "body")
     if body is None:
         raise Stop("docx_no_body")
+    styles = _docx_styles(archive, names, budget)
+    pictures = sum(1 for item in body.iter() if item.tag in (W + "drawing", W + "pict", W + "object"))
+    if pictures:  # DOCX 그림 속 글자는 읽지 않는다(사람 확인)
+        doc.stats["pictures_unread_format"] += pictures
+        doc.flags.add("picture_text_unread")
     ordinal = 0
     for element in _docx_blocks(body):
         if element.tag == W + "p":
             ordinal += 1
             pr = element.find(W + "pPr")
-            doc.add("paragraph", _docx_text(element), {"paragraph": ordinal},
+            doc.add("paragraph", _docx_text(element, styles), {"paragraph": ordinal},
                     auto=pr is not None and pr.find(W + "numPr") is not None)
         else:
-            _docx_table(element, {"after_paragraph": ordinal}, doc)
+            _docx_table(element, {"after_paragraph": ordinal}, doc, styles)
+
+
+def _docx_styles(archive, names, budget):
+    """styles.xml의 스타일별 (w:vanish 명시값 또는 None, basedOn), 기본 단락 스타일, 문서 기본 vanish."""
+    table, paragraph, default = {}, None, None
+    if "word/styles.xml" in names:
+        root = parse_xml(read_entry(archive, "word/styles.xml", budget))
+        default = _vanish(root.find(f"{W}docDefaults/{W}rPrDefault/{W}rPr"))
+        for style in root.findall(W + "style"):
+            based = style.find(W + "basedOn")
+            table[style.get(W + "styleId")] = (_vanish(style.find(W + "rPr")), None if based is None else based.get(W + "val"))
+            if style.get(W + "type") == "paragraph" and style.get(W + "default") in ("1", "true"):
+                paragraph = style.get(W + "styleId")
+    return table, paragraph, default
+
+
+def _vanish(pr):
+    """rPr의 w:vanish. 켜면 True, 끄면 False, 없으면 None(상속)."""
+    mark = None if pr is None else pr.find(W + "vanish")
+    return None if mark is None else mark.get(W + "val") not in ("0", "false", "off")
+
+
+def _style_vanish(table, style):
+    seen = set()
+    while style in table and style not in seen:  # basedOn 순환에도 멈춘다
+        seen.add(style)
+        own, style = table[style]
+        if own is not None:
+            return own
+    return None
 
 
 def _docx_blocks(container):
@@ -309,13 +394,16 @@ def _docx_blocks(container):
             yield from _docx_blocks(child)
 
 
-def _docx_text(element):
+def _docx_text(element, styles, paragraph_style=None):
+    if element.tag == W + "p":
+        pr = element.find(f"{W}pPr/{W}pStyle")
+        paragraph_style = pr.get(W + "val") if pr is not None else styles[1]
     parts = []
     for child in element:
         tag = child.tag
         if tag in (MC + "Fallback", W + "pPr", W + "tbl", W + "delText"):  # Fallback은 Choice의 사본
             continue
-        if tag == W + "r" and _hidden(child):
+        if tag == W + "r" and _hidden(child, styles, paragraph_style):
             continue  # 숨김 글자(w:vanish)는 화면에 보이지 않는다
         if tag == W + "t":
             parts.append(child.text or "")
@@ -324,17 +412,26 @@ def _docx_text(element):
         elif tag in (W + "br", W + "cr"):
             parts.append("\n")
         else:
-            parts.append(_docx_text(child))
+            parts.append(_docx_text(child, styles, paragraph_style))
     return "".join(parts)
 
 
-def _hidden(run):
+def _hidden(run, styles, paragraph_style):
+    """글자의 숨김 여부: run의 명시값 → 문자 스타일(rStyle, basedOn 상속) → 단락 스타일 → 문서 기본값 순으로 정한다."""
+    table, _, default = styles
     pr = run.find(W + "rPr")
-    vanish = None if pr is None else pr.find(W + "vanish")
-    return vanish is not None and vanish.get(W + "val") not in ("0", "false", "off")
+    own = _vanish(pr)
+    if own is not None:
+        return own
+    style = None if pr is None else pr.find(W + "rStyle")
+    for found in (_style_vanish(table, None if style is None else style.get(W + "val")),
+                  _style_vanish(table, paragraph_style), default):
+        if found is not None:
+            return found
+    return False
 
 
-def _docx_table(table, anchor, doc):
+def _docx_table(table, anchor, doc, styles):
     doc.tables += 1
     number = doc.tables
     for row_no, row in enumerate(table.findall(W + "tr"), 1):
@@ -347,12 +444,12 @@ def _docx_table(table, anchor, doc):
             merge = pr.find(W + "vMerge") if pr is not None else None
             location = {**anchor, "table": number, "row": row_no, "col": col, "col_span": span or 1}
             items = list(_docx_blocks(cell))
-            text = "\n".join(_docx_text(p).strip() for p in items if p.tag == W + "p")
+            text = "\n".join(_docx_text(p, styles).strip() for p in items if p.tag == W + "p")
             if merge is None or merge.get(W + "val") == "restart":  # 세로 병합의 이어지는 칸은 세지 않는다
                 _cell(doc, text, location)
             for nested in items:
                 if nested.tag == W + "tbl":
-                    _docx_table(nested, location, doc)
+                    _docx_table(nested, location, doc, styles)
             col += span or 1
 
 
@@ -396,6 +493,7 @@ def read_xlsx(archive, names, doc, budget):
                 ref = cell.get("r") or ""
                 match = re.fullmatch(r"([A-Z]{1,3})(\d+)", ref)
                 col_no = _column(match[1]) if match else col_no + 1
+                row_no = int(match[2]) if match else row_no  # 명시 셀에서 확정한 행을 뒤 셀 추론에 쓴다
                 text, raw = _xlsx_value(cell, shared, dates, epoch)
                 location = {"sheet": name, "cell": ref if match else f"{_letters(col_no)}{row_no}"}
                 if hidden:
@@ -434,20 +532,23 @@ def _xlsx_value(cell, shared, dates, epoch):
             return raw, None
         if not 0 <= serial < 2958466:
             return raw, None
-        clock = (datetime.min + timedelta(days=serial % 1)).replace(microsecond=0).strftime("%H:%M")
-        if style == "time" or serial < 1:  # 시각 서식이거나 시각만 있는 칸에는 날짜를 붙이지 않는다
+        kind, layout = style
+        moment = datetime.combine(epoch, datetime.min.time()) + timedelta(seconds=round(serial * 86400))  # 초 단위 반올림
+        clock = moment.strftime(layout)
+        if kind == "time" or serial < 1:  # 시각 서식이거나 시각만 있는 칸에는 날짜를 붙이지 않는다
             return clock, raw
-        day = (datetime.combine(epoch, datetime.min.time()) + timedelta(days=serial)).date().isoformat()
-        return (f"{day}T{clock}" if style == "datetime" else day), raw
+        return (f"{moment.date().isoformat()}T{clock}" if kind == "datetime" else moment.date().isoformat()), raw
     return raw, None
 
 
-_BUILTIN_TIME = {"date": set(range(14, 18)) | set(range(27, 37)) | set(range(50, 59)),
-                 "time": set(range(18, 22)) | {45, 47}, "datetime": {22}}
+# 내장 서식 번호 → (종류, 시각 표기). 45 "mm:ss"·47 "mmss.0"은 분·초, 19·21은 초까지.
+_BUILTIN_TIME = {**{number: ("date", "%H:%M") for number in [*range(14, 18), *range(27, 37), *range(50, 59)]},
+                 18: ("time", "%H:%M"), 19: ("time", "%H:%M:%S"), 20: ("time", "%H:%M"), 21: ("time", "%H:%M:%S"),
+                 45: ("time", "%M:%S"), 47: ("time", "%M:%S"), 22: ("datetime", "%H:%M")}
 
 
 def _date_styles(archive, names, budget):
-    """cellXfs 번호별 서식 종류(date·time·datetime). 내장 14~22·27~36·45·47·50~58(한국어 로캘 포함)과
+    """cellXfs 번호별 (서식 종류 date·time·datetime, 시각 표기). 내장 14~22·27~36·45·47·50~58(한국어 로캘 포함)과
     y·m·d·h·s가 든 사용자 서식. [h]·[m]·[s] 경과 시간(내장 46 포함)은 날짜·시각이 아니다."""
     if "xl/styles.xml" not in names:
         return {}
@@ -461,13 +562,15 @@ def _date_styles(archive, names, budget):
             continue  # 경과 시간
         has_date = bool(re.search(r"[yd]", code)) or ("m" in code and not re.search(r"[hs]", code))
         has_time = bool(re.search(r"[hs]", code))
+        layout = "%M:%S" if "s" in code and "h" not in code else "%H:%M:%S" if "s" in code else "%H:%M"
         if has_date or has_time:
-            custom[_number(item.get("numFmtId"))] = "datetime" if has_date and has_time else ("date" if has_date else "time")
+            kind = "datetime" if has_date and has_time else ("date" if has_date else "time")
+            custom[_number(item.get("numFmtId"))] = (kind, layout)
     xfs = styles.find(S + "cellXfs")
     result = {}
     for index, xf in enumerate([] if xfs is None else xfs.findall(S + "xf")):
         fmt = _number(xf.get("numFmtId"))
-        kind = custom.get(fmt) or next((name for name, ids in _BUILTIN_TIME.items() if fmt in ids), None)
+        kind = custom.get(fmt) or _BUILTIN_TIME.get(fmt)
         if kind:
             result[index] = kind
     return result
