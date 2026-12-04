@@ -1,6 +1,8 @@
-// 운영 공개 API 응답을 그대로 돌려주며 상세·온보딩 화면을 PNG로 찍는다(사용자 화면 제어 없음).
+// 운영 공개 API 응답을 그대로 돌려주며 홈·상세·온보딩 화면을 PNG로 찍는다(사용자 화면 제어 없음).
 // UX_JSON_DIR=<notices.json·detail.json·places.json·changes.json 폴더> UX_OUT=<저장 폴더> UX_LABEL=before \
 //   flutter test tool/ux_capture_test.dart
+// UX_NOW=2026-12-05T03:00:00Z 처럼 주면 그 시각을 '지금'으로 본다(마감·지난 소식 판정). 없으면 실제 시각이다.
+// ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -27,6 +29,9 @@ void main() {
     Size size,
     String name, {
     String mode = 'api',
+    // 본문 전체 길이에 맞춰 화면 높이를 늘린다.
+    bool full = false,
+    double scale = 1,
   }) async {
     final sans = FontLoader('sans-serif')
       ..addFont(
@@ -40,7 +45,10 @@ void main() {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     tester.binding.platformDispatcher.defaultRouteNameTestValue = path;
+    final clock = appClock;
+    if (env['UX_NOW'] != null) appClock = () => DateTime.parse(env['UX_NOW']!);
     addTearDown(() {
+      appClock = clock;
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       tester.binding.platformDispatcher.clearDefaultRouteNameTestValue();
@@ -64,12 +72,43 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: YeogiApp(state: state),
+        child: MediaQuery.fromView(
+          view: tester.view,
+          child: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: YeogiApp(state: state),
+            ),
+          ),
+        ),
       ),
     );
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pumpAndSettle();
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await settle();
+    if (full) {
+      final extent = tester
+          .state<ScrollableState>(
+            find
+                .byWidgetPredicate(
+                  (w) =>
+                      w is Scrollable && w.axisDirection == AxisDirection.down,
+                )
+                .first,
+          )
+          .position
+          .maxScrollExtent;
+      tester.view.physicalSize = Size(size.width, size.height + extent);
+      await settle();
+      // 화면 길이를 비교할 수 있게 남긴다.
+      // ignore: avoid_print
+      print('$label-$name 전체 높이 ${(size.height + extent).round()}px');
     }
     final boundary =
         key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -97,6 +136,25 @@ void main() {
     ('detail-1280-full', const Size(1280, 1900)),
   ]) {
     testWidgets('상세 캡처 $name', (tester) => capture(tester, route, size, name));
+  }
+  for (final (name, width, full, scale) in [
+    ('home-390x844', 390.0, false, 1.0),
+    ('home-390-full', 390.0, true, 1.0),
+    ('home-390-200pct-full', 390.0, true, 2.0),
+    ('home-1280x900', 1280.0, false, 1.0),
+    ('home-1280-full', 1280.0, true, 1.0),
+  ]) {
+    testWidgets(
+      '홈 캡처 $name',
+      (tester) => capture(
+        tester,
+        '/home',
+        Size(width, width < 600 ? 844 : 900),
+        name,
+        full: full,
+        scale: scale,
+      ),
+    );
   }
   for (final (name, path) in [
     ('start0-390x844', '/start?step=0'),
