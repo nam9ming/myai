@@ -310,6 +310,34 @@ void main() {
     expect(headlineText(tester), endsWith('확인된 6건'));
   });
 
+  testWidgets('열어 둔 홈은 한국 자정을 넘기거나 앱으로 돌아오면 스스로 다시 그려 목록 건수와 맞춘다', (
+    tester,
+  ) async {
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    appClock = () => DateTime.utc(2026, 11, 15, 14, 59, 59);
+    await home(tester, 390);
+    expect(dayCounts(tester), [0, 4, 0, 0, 0, 0, 1]);
+    // 한국 자정(15:00Z)이 지나면 누르거나 저장하지 않아도 요일 띠가 넘어간다.
+    appClock = () => DateTime.utc(2026, 11, 15, 15, 0, 1);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(dayLabel(tester, 0), '11월 16일 월요일, 오늘, 마감 4건, 선택됨');
+    expect(dayCounts(tester), [4, 0, 0, 0, 0, 1, 1]);
+    // 홈의 건수와 거기서 여는 목록의 건수가 같다.
+    expect(headlineText(tester), endsWith('확인된 6건'));
+    await tapFirst(tester, button('마감 6건 모두 보기'));
+    expect(cardTitles(tester), hasLength(6));
+    // 잠들었다 돌아온 탭(타이머가 밀린 경우)은 돌아오는 즉시 다시 그린다.
+    await browserTo(tester, '/home');
+    appClock = () => DateTime.utc(2026, 11, 16, 15, 0, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(dayLabel(tester, 0), startsWith('11월 17일 화요일, 오늘, 마감 없음'));
+    expect(dayCounts(tester), [0, 0, 0, 0, 1, 1, 0]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('집계는 공개본·지역·기준일이 바뀔 때만 다시 센다', (tester) async {
     final state = await home(tester, 390);
     final tallies = HomePage.tallies;
@@ -367,10 +395,18 @@ void main() {
     expect(rowTitles(tester), ['저녁에 닫는 모집', '오늘까지 받는 모집']);
     expect(find.textContaining('접수 종료'), findsNothing);
     expect(find.text('18:00 신청 마감 · 지원·혜택 · 안성시 전체'), findsOneWidget);
-    // 18:00 — 건수는 그대로이고, 끝난 공지는 뒤로 가며 글자로 알린다.
-    appClock = () => DateTime.utc(2026, 11, 15, 9);
+    // 마감 시각 전에는 다시 그려도 날짜별 목록을 다시 훑거나 정렬하지 않는다(집계 때 나눠 둔 목록을 쓴다).
+    final tallies = HomePage.tallies;
     state.toggleSaved(state.items.first);
     await tester.pumpAndSettle();
+    expect(HomePage.tallies, tallies);
+    expect(rowTitles(tester), ['저녁에 닫는 모집', '오늘까지 받는 모집']);
+    // 18:00 — 누르지 않아도 마감 시각을 넘기면 한 번 다시 세어 순서와 글자를 바꾼다.
+    // 건수는 그대로이고, 끝난 공지는 뒤로 간다.
+    appClock = () => DateTime.utc(2026, 11, 15, 9, 0, 1);
+    await tester.pump(const Duration(minutes: 1, seconds: 2));
+    await tester.pumpAndSettle();
+    expect(HomePage.tallies, tallies + 1);
     expect(dayLabel(tester, 0), '11월 15일 일요일, 오늘, 마감 2건, 선택됨');
     expect(rowTitles(tester), ['오늘까지 받는 모집', '저녁에 닫는 모집']);
     expect(find.text('접수 종료 · 18:00 신청 마감 · 지원·혜택 · 안성시 전체'), findsOneWidget);
@@ -580,6 +616,8 @@ void main() {
       for (final id in ['0004', '0201', '0202', '0203', '0204']) '$prefix$id',
     ]);
     expect(shorts.at, '${prefix}0204');
+    // 묶음을 만든 공개본도 함께 넘긴다(공개본이 바뀌면 예전 묶음을 쓰지 않는다).
+    expect(shorts.snapshot, state.repository.snapshot);
     expect(find.text('5 / 5'), findsOneWidget);
     expect(find.text('엿새 뒤 마감 강좌'), findsOneWidget);
     expect(find.text('11월 21일(토)'), findsOneWidget);
@@ -627,6 +665,60 @@ void main() {
     await state.reload();
     await tester.pumpAndSettle();
     expect(dayLabel(tester, 1), endsWith('선택됨'));
+    await tester.pump(AppRouter.backLock);
+  });
+
+  testWidgets('쇼츠를 보는 동안 공개본이 바뀌면 예전 묶음 대신 새 일정표로 안내한다', (tester) async {
+    var replaced = false;
+    final before = homeBrowser();
+    // 새 공개본: '내일 마감 강좌'(0004)는 다음 달로 미뤄지고 '새로 생긴 마감'이 이번 주에 들어온다.
+    final after = homeBrowser([
+      for (final n in notices)
+        n.$1 == '0004'
+            ? (n.$1, n.$2, n.$3, '2026-11-10~2026-12-16', n.$5, n.$6)
+            : n,
+      ('0299', '새로 생긴 마감', 'support', '2026-11-10~2026-11-17', null, null),
+    ]);
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async {
+        final result = await (replaced ? after : before).request(
+          url,
+          method: method,
+          body: body,
+        );
+        if (!replaced || result.status != 200) return result;
+        final json = jsonDecode(result.body) as Map<String, dynamic>;
+        if (json['snapshot_id'] is String)
+          json['snapshot_id'] = '30000000-0000-4000-8000-000000000002';
+        return HttpResult(200, jsonEncode(json));
+      };
+    final state = await home(tester, 390, browser: browser);
+    await tapFirst(tester, find.text('내일 마감 강좌'));
+    expect(find.text('1 / 5'), findsOneWidget);
+    // 공개본 교체(409 안내에서 새 공개본을 고른 뒤와 같다).
+    replaced = true;
+    await state.reload();
+    await tester.pumpAndSettle();
+    expect(state.repository.snapshot, '30000000-0000-4000-8000-000000000002');
+    // 주소의 예전 ID를 새 자료에서 찾아 보이지 않는다(미뤄진 0004가 남고 새 공지가 빠진다).
+    expect(find.byType(PageView), findsNothing);
+    expect(find.text('내일 마감 강좌'), findsNothing);
+    expect(find.text('공개 자료가 새로 바뀌었어요.'), findsOneWidget);
+    expect(navButton('뒤로'), findsOneWidget);
+    await tester.tap(navButton('홈 일정표로'));
+    await tester.pumpAndSettle();
+    expect(routerOf(tester).route.path, '/home');
+    expect(dayCounts(tester), [0, 3, 1, 0, 0, 0, 1]);
+    expect(rowTitles(tester), ['내일 마감 행사', '내일 마감 지원', '내일 마감 넷째']);
+    // 새 일정표에서 연 쇼츠는 새 묶음이다.
+    await tapFirst(tester, find.text('내일 마감 행사'));
+    final shorts = tester.widget<NoticeShortsPage>(
+      find.byType(NoticeShortsPage),
+    );
+    expect(shorts.ids, [
+      for (final id in ['0201', '0202', '0203', '0299', '0204']) '$prefix$id',
+    ]);
+    expect(find.text('1 / 5'), findsOneWidget);
     await tester.pump(AppRouter.backLock);
   });
 

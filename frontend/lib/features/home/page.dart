@@ -59,13 +59,16 @@ class FeedGate extends StatelessWidget {
   }
 }
 
-/// 홈 집계. 공개본·설정(지역·관심)·한국 날짜·변경 목록이 바뀔 때만 다시 만든다.
+/// 홈 집계. 공개본·설정(지역·관심)·변경 목록이 바뀌거나 시각이 다음 경계(한국 자정, 명시된 신청 시작·마감 시각)를
+/// 넘길 때만 다시 만든다.
 typedef _HomeData = ({
   // 선택 지역의 지금 소식(관련순).
   List<Notice> local,
-  // 오늘부터 7일 동안 신청 마감이 확인된 공지와 날짜별(오늘~D+6) 건수.
+  // 오늘부터 7일 동안 신청 마감이 확인된 공지와 날짜별(오늘~D+6) 목록. 둘 다 목록의 마감 조회와 같은 순서다.
   List<Notice> week,
-  List<int> counts,
+  List<List<Notice>> days,
+  // 가장 가까운 마감일(아직 신청할 수 있는 공지가 있는 날부터). 마감이 없으면 -1.
+  int nearest,
   int past,
   List<Map<String, dynamic>> changes,
 });
@@ -87,38 +90,53 @@ class _HomePageState extends State<HomePage> {
   // 고른 마감일(공개본, 날짜). 상세에서 돌아와도 그대로이고, 공개본이 바뀌면 가장 가까운 마감일로 돌아간다.
   static (List<Notice>, String)? _picked;
 
-  static _HomeData _tally(AppState app) {
+  /// [now]는 한 번 읽은 기준 시각이다(집계 안에서 시계를 다시 읽지 않는다).
+  static _HomeData _tally(AppState app, DateTime now) {
     HomePage.tallies++;
     final api = app.mode == 'api';
+    final today = api ? DateTime.utc(now.year, now.month, now.day) : app.today;
     final area = NoticeQuery(district: app.settings.district);
     final local = filterNotices(
-      app.current,
+      app.currentAt(today),
       app.isPrototype || api ? area : const NoticeQuery(),
       app.settings,
-      app.day,
+      now,
     );
     // 목록의 마감 조회(due=7d)와 같은 계산이라 요일별 합과 목록 건수가 같다.
     final week = api
-        ? filterNotices(local, area.copyWith(due: '7d'), app.settings, app.day)
+        ? filterNotices(local, area.copyWith(due: '7d'), app.settings, now)
         : const <Notice>[];
-    final counts = List.filled(7, 0);
-    for (final n in week) counts[n.daysLeft(app.day)!]++;
+    // 날짜별 목록은 여기서 한 번만 나눈다(다시 그릴 때마다 훑고 정렬하지 않는다).
+    // week가 이미 마감 조회 순서라 그날 마감 조회(due=날짜)와 건수·순서가 같다.
+    final days = [for (var i = 0; i < 7; i++) <Notice>[]];
+    for (final n in week) days[n.daysLeft(now)!].add(n);
+    final open = days.indexWhere((d) => d.any((n) => !n.closed(now)));
     return (
       local: local,
       week: week,
-      counts: counts,
+      days: days,
+      // 오늘 마감이 모두 끝났으면 다음 마감일이다.
+      nearest: open >= 0 ? open : days.indexWhere((d) => d.isNotEmpty),
       // 지난 소식만 보기 목록과 같은 계산으로 센다(같은 공개본·지역·한국 날짜).
-      past: api ? app.pastOnly(area.copyWith(past: 'only')).length : 0,
-      changes: api ? app.currentChanges : const [],
+      past: api ? app.pastOnly(area.copyWith(past: 'only'), now).length : 0,
+      changes: api ? app.changesAt(today) : const [],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
-    final key = (app, app.items, app.settings, app.today, app.changes);
+    // 기준 시각은 한 번만 읽는다(읽는 사이에 자정이나 마감 시각을 넘겨도 집계와 화면이 어긋나지 않게).
+    final now = app.day;
+    final key = (
+      app,
+      app.items,
+      app.settings,
+      app.changeAfter(now) ?? app.today,
+      app.changes,
+    );
     if (key != _key) {
-      _data = _tally(app);
+      _data = _tally(app, now);
       _key = key;
     }
     final heading = SectionHeading(
@@ -130,7 +148,7 @@ class _HomePageState extends State<HomePage> {
       action: '관심 분야 바꾸기',
       onTap: () => env.go('/settings'),
     );
-    if (app.mode == 'api') return _citizen(context, heading);
+    if (app.mode == 'api') return _citizen(context, heading, now);
     final local = _data.local;
     if (!app.isPrototype)
       return FeedGate(
@@ -302,38 +320,24 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// 시민 공개 API 홈: 일정표 → 달라진 소식 → 교육·행사 → 공사·교통 → 공개된 소식.
-  Widget _citizen(BuildContext context, Widget heading) {
+  Widget _citizen(BuildContext context, Widget heading, DateTime now) {
     final env = AppContext.of(context), app = env.state, d = _data;
     final district = app.settings.district;
     final area = NoticeQuery(district: district);
+    final today = DateTime.utc(now.year, now.month, now.day);
     final days = [
       for (var i = 0; i < 7; i++)
-        app.today.add(Duration(days: i)).toIso8601String().substring(0, 10),
+        today.add(Duration(days: i)).toIso8601String().substring(0, 10),
     ];
     // 고른 날이 이번 7일의 마감일이면 그날, 아니면 가장 가까운 마감일. 마감이 없으면 -1.
     final remembered = identical(_picked?.$1, app.items)
         ? days.indexOf(_picked!.$2)
         : -1;
-    // 가장 가까운 마감일은 아직 신청할 수 있는 공지가 있는 날부터 찾는다(오늘 마감이 모두 끝났으면 다음 마감일).
-    final open = [
-      for (final n in d.week)
-        if (!n.closed(app.day)) n.daysLeft(app.day)!,
-    ];
-    final nearest = open.isEmpty
-        ? d.counts.indexWhere((c) => c > 0)
-        : open.reduce((a, b) => a < b ? a : b);
-    final at = remembered >= 0 && d.counts[remembered] > 0
+    final at = remembered >= 0 && d.days[remembered].isNotEmpty
         ? remembered
-        : nearest;
-    // 고른 날의 공지. 목록의 그날 마감 조회와 같은 계산·순서다.
-    final rows = at < 0
-        ? const <Notice>[]
-        : filterNotices(
-            d.week,
-            area.copyWith(due: days[at]),
-            app.settings,
-            app.day,
-          );
+        : d.nearest;
+    // 고른 날의 공지(집계 때 나눠 둔 목록).
+    final rows = at < 0 ? const <Notice>[] : d.days[at];
     // 위 구역에 나온 공지는 아래 미리보기에서 빼고 다음 공지로 채운다(건수·전체 목록에는 그대로 있다).
     // 일정표 대신 보이는 공개 공지 띠는 예전처럼 아래 구역과 겹쳐도 둔다(공지가 적은 동네에서 아래가 비지 않게).
     final shown = {for (final n in rows.take(3)) n.id};
@@ -365,9 +369,9 @@ class _HomePageState extends State<HomePage> {
           if (at >= 0)
             _DueCalendar(
               total: d.local.length,
-              today: app.today,
-              now: app.day,
-              counts: d.counts,
+              today: today,
+              now: now,
+              counts: [for (final day in d.days) day.length],
               selected: at,
               rows: rows,
               focus: district,
@@ -379,7 +383,11 @@ class _HomePageState extends State<HomePage> {
               // 이번 7일의 마감 공지를 마감 가까운 순으로 넘겨 보고, 누른 공지부터 시작한다.
               onOpenNotice: (n) => env.go(
                 '/shorts',
-                shortsParams(d.week.map((w) => w.id), at: n.id),
+                shortsParams(
+                  d.week.map((w) => w.id),
+                  at: n.id,
+                  snapshot: app.repository.snapshot,
+                ),
               ),
             )
           else ...[

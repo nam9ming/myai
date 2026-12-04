@@ -35,10 +35,31 @@ class YeogiApp extends StatefulWidget {
   State<YeogiApp> createState() => _YeogiAppState();
 }
 
-class _YeogiAppState extends State<YeogiApp> {
+class _YeogiAppState extends State<YeogiApp> with WidgetsBindingObserver {
   late final router = AppRouter(widget.state);
   final keyboardInput = ValueNotifier(false);
   StreamSubscription<bool>? motionSubscription;
+  Timer? _clock;
+
+  /// 화면이 다음에 달라지는 때(한국 자정, 명시된 신청 시작·마감 시각)에 다시 그리도록 맞춘다.
+  /// 열어 둔 화면의 건수·배지가 그 뒤에 여는 목록과 어긋나지 않게 한다.
+  void _arm() {
+    _clock?.cancel();
+    final state = widget.state, now = state.day;
+    final next = state.changeAfter(now);
+    if (next == null) return;
+    // 경계를 확실히 넘긴 뒤에 그리도록 1초 늦춘다.
+    _clock = Timer(
+      next.difference(now) + const Duration(seconds: 1),
+      state.refresh,
+    );
+  }
+
+  /// 탭·앱으로 돌아오면(잠든 동안 타이머가 밀렸을 수 있다) 바로 다시 그린다.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) widget.state.refresh();
+  }
 
   KeyEventResult _handleKey(KeyEvent event) {
     if (event is KeyDownEvent) keyboardInput.value = true;
@@ -49,6 +70,10 @@ class _YeogiAppState extends State<YeogiApp> {
   void initState() {
     super.initState();
     FocusManager.instance.addEarlyKeyEventHandler(_handleKey);
+    WidgetsBinding.instance.addObserver(this);
+    // 목록이 새로 오거나 다시 그릴 때마다 다음 경계로 다시 맞춘다.
+    widget.state.addListener(_arm);
+    _arm();
     motionSubscription = widget.state.browser.reducedMotionChanges.listen((_) {
       if (mounted) setState(() {});
     });
@@ -57,6 +82,9 @@ class _YeogiAppState extends State<YeogiApp> {
   @override
   void dispose() {
     FocusManager.instance.removeEarlyKeyEventHandler(_handleKey);
+    WidgetsBinding.instance.removeObserver(this);
+    widget.state.removeListener(_arm);
+    _clock?.cancel();
     keyboardInput.dispose();
     unawaited(motionSubscription?.cancel());
     router.dispose();

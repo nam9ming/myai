@@ -206,6 +206,9 @@ void main() {
     expect(shortsIds(route.params), [a, b, c]);
     expect(route.params['at'], b);
     expect(shortsParams([a]).containsKey('at'), isFalse);
+    // 묶음을 만든 공개본은 줄 때만 싣는다.
+    expect(shortsParams([a]).containsKey('snapshot_id'), isFalse);
+    expect(shortsParams([a], snapshot: 's1')['snapshot_id'], 's1');
     expect(shortsIds(const {}), isEmpty);
     expect(shortsIds(const {'ids': ',,'}), isEmpty);
   });
@@ -930,6 +933,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(titleA), findsOneWidget);
     expect(find.text('1 / 3'), findsOneWidget);
+  });
+
+  testWidgets('묶음의 공개본이 지금 공개본과 다르면 묶음을 보이지 않고 홈 일정표로 안내한다', (tester) async {
+    const current = '30000000-0000-4000-8000-000000000001',
+        old = '30000000-0000-4000-8000-000000000000';
+    // 같은 공개본이면 그대로 연다.
+    final state = await open(tester, '$path&snapshot_id=$current');
+    expect(state.repository.snapshot, current);
+    expect(find.text('1 / 3'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    // 예전 공개본에서 만든 묶음은 같은 ID가 지금 목록에 있어도 보이지 않는다.
+    await open(tester, '$path&snapshot_id=$old');
+    expect(find.byType(PageView), findsNothing);
+    expect(find.text(titleA), findsNothing);
+    expect(find.text('공개 자료가 새로 바뀌었어요.'), findsOneWidget);
+    expect(navButton('목록으로'), findsOneWidget);
+    await tester.tap(navButton('홈 일정표로'));
+    await tester.pumpAndSettle();
+    expect(routerOf(tester).route.path, '/home');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('공개 목록에 없는 공지는 건너뛰고, 하나도 없으면 없음을 알린다', (tester) async {

@@ -53,42 +53,78 @@ class AppState extends ChangeNotifier {
       : repository.day;
   DateTime get today => kstDay(appClock().toUtc().toIso8601String());
 
+  /// 화면이 다음에 달라지는 때([day]와 같은 한국 시각): 다음 자정, 또는 그 전에 오는 시각이 명시된 신청 시작·마감.
+  /// 이때를 넘기기 전에는 상태·집계가 같으므로 화면은 이 값을 넘길 때 [refresh]로 다시 그린다.
+  /// 시민 공지(api 모드)에만 있다. 공지는 경계를 넘기거나 목록이 바뀔 때만 훑는다.
+  DateTime? changeAfter(DateTime now) {
+    if (mode != 'api') return null;
+    final cached = _change;
+    if (cached != null &&
+        identical(cached.$1, items) &&
+        now.isBefore(cached.$2) &&
+        cached.$2.difference(now) <= const Duration(days: 1)) {
+      return cached.$2;
+    }
+    var next = DateTime.utc(now.year, now.month, now.day + 1);
+    for (final n in items) {
+      for (final at in [n.from, n.until]) {
+        if (at != null && at.isAfter(now) && at.isBefore(next)) next = at;
+      }
+    }
+    _change = (items, next);
+    return next;
+  }
+
+  (List<Notice>, DateTime)? _change;
+
+  /// 시각이 흘러 상태가 달라졌을 때(자정·마감 시각·앱 복귀) 화면을 다시 그린다.
+  void refresh() => notifyListeners();
+
   /// 홈·목록·검색·지도에 보이는 공지. 시민 공지는 원문 날짜가 모두 오늘 전인 것(지난 소식)을 뺀다.
   /// 날짜를 읽지 못한 공지는 그대로 두고, 저장한 소식·상세 주소는 [items]로 그대로 연다.
-  List<Notice> get current {
-    if (mode != 'api') return items;
-    final day = today;
-    return [
-      for (final n in items)
-        if (!ended(n, day)) n,
-    ];
-  }
+  List<Notice> get current => currentAt(today);
+
+  /// [day](한국 날짜) 기준의 [current]. 한 번의 집계가 기준 시각을 한 번만 읽도록 날짜를 받는다
+  /// ([pastOnly]·[changesAt]도 같다).
+  List<Notice> currentAt(DateTime day) => mode != 'api'
+      ? items
+      : [
+          for (final n in items)
+            if (!ended(n, day)) n,
+        ];
 
   /// 판정된 지난 소식인지. 끝 날짜를 읽지 못한 공지는 지난 소식이 아니다(그대로 보인다).
   bool ended(Notice n, [DateTime? day]) =>
       mode == 'api' && (n.lastDate?.isBefore(day ?? today) ?? false);
 
   /// 목록·검색의 '지난 소식 포함'에 덧붙이는 공지. 같은 공개본([items])에서 고르고 취소된 공지는 뺀다.
-  List<Notice> get past {
-    if (mode != 'api') return const [];
-    final day = today;
-    return [
-      for (final n in items)
-        if (ended(n, day) && !n.cancelled) n,
-    ];
-  }
+  List<Notice> get past => _pastAt(today);
+  List<Notice> _pastAt(DateTime day) => mode != 'api'
+      ? const []
+      : [
+          for (final n in items)
+            if (ended(n, day) && !n.cancelled) n,
+        ];
 
   /// 지난 소식만 보기(past=only)의 목록: 최근에 끝난 순, 같은 날이면 ID순.
   /// 홈 '지난 소식 N건 보기'도 이 결과로 세어 목록 첫 화면의 건수와 맞춘다.
-  List<Notice> pastOnly(NoticeQuery f) =>
-      filterNotices(past, f, settings, day)..sort((a, b) {
-        final last = b.lastDate!.compareTo(a.lastDate!);
-        return last != 0 ? last : a.id.compareTo(b.id);
-      });
+  /// [now]는 한국 시각의 지금([day])이다.
+  List<Notice> pastOnly(NoticeQuery f, [DateTime? now]) {
+    final at = now ?? day;
+    return filterNotices(
+      _pastAt(DateTime.utc(at.year, at.month, at.day)),
+      f,
+      settings,
+      at,
+    )..sort((a, b) {
+      final last = b.lastDate!.compareTo(a.lastDate!);
+      return last != 0 ? last : a.id.compareTo(b.id);
+    });
+  }
 
   /// '달라진 소식'도 지난 소식은 뺀다.
-  List<Map<String, dynamic>> get currentChanges {
-    final day = today;
+  List<Map<String, dynamic>> get currentChanges => changesAt(today);
+  List<Map<String, dynamic>> changesAt(DateTime day) {
     final ended = {
       for (final n in items)
         if (n.lastDate != null && n.lastDate!.isBefore(day)) n.id,

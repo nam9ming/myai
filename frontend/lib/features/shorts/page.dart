@@ -18,10 +18,12 @@ import '../notices/detail_page.dart' show showSource, sourceRefs;
 /// 쇼츠 주소(`#/shorts?ids=a,b,c&at=b`)의 조건. [ids] 순서대로 넘겨 보고 [at] 공지부터 연다.
 /// 부르는 화면은 `env.go('/shorts', shortsParams(ids, at: id))`로 연다.
 /// 돌아오면 그 화면의 `env.returnFocus`가 [at]이 된다(스크롤은 주소별로 기억한 값을 셸이 되돌린다).
-Map<String, String> shortsParams(Iterable<String> ids, {String? at}) => {
-  'ids': ids.join(','),
-  'at': ?at,
-};
+/// [snapshot]은 묶음을 만든 공개본이다. 공개본이 바뀌면 그 묶음을 새 자료에 맞춰 보이지 않고 홈으로 안내한다.
+Map<String, String> shortsParams(
+  Iterable<String> ids, {
+  String? at,
+  String? snapshot,
+}) => {'ids': ids.join(','), 'at': ?at, 'snapshot_id': ?snapshot};
 
 /// 주소의 `ids`를 순서대로, 겹친 것은 한 번만 읽는다.
 List<String> shortsIds(Map<String, String> params) =>
@@ -104,6 +106,7 @@ class ShortsShell extends StatelessWidget {
             NoticeShortsPage(
               ids: shortsIds(route.params),
               at: route.params['at'],
+              snapshot: route.params['snapshot_id'],
             ),
             // 셸(shell.dart)의 알림과 같은 모양·읽기 방식이다.
             ValueListenableBuilder<String?>(
@@ -155,8 +158,14 @@ class ShortsShell extends StatelessWidget {
 /// 따로 요청하지 않는다. 지금 공개 목록에 없는 ID는 건너뛴다.
 class NoticeShortsPage extends StatelessWidget {
   final List<String> ids;
-  final String? at;
-  const NoticeShortsPage({super.key, required this.ids, this.at});
+  // snapshot은 묶음을 만든 공개본(없으면 따지지 않는다).
+  final String? at, snapshot;
+  const NoticeShortsPage({
+    super.key,
+    required this.ids,
+    this.at,
+    this.snapshot,
+  });
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context), app = env.state;
@@ -182,6 +191,17 @@ class NoticeShortsPage extends StatelessWidget {
         ),
       );
     MaintenancePanel.reset('feed');
+    // 묶음(이번 7일의 마감 공지)을 만든 공개본이 교체됐으면 마감이 미뤄지거나 새로 생긴 공지가 있을 수 있다.
+    // 예전 묶음의 ID를 새 자료에서 찾아 보이지 않고 새 일정표로 안내한다.
+    if (snapshot != null && snapshot != app.repository.snapshot)
+      return panel(
+        EmptyPanel(
+          '공개 자료가 새로 바뀌었어요.',
+          '마감 공지가 달라졌을 수 있어요. 홈 일정표에서 다시 확인해주세요.',
+          action: '홈 일정표로',
+          onTap: () => env.go('/home'),
+        ),
+      );
     final byId = {for (final n in app.items) n.id: n};
     final notices = [
       for (final id in ids)
