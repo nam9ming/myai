@@ -740,8 +740,10 @@ void main() {
       };
     await mount(tester, '/home', 1200, browser: browser, mode: 'api');
     await tester.pumpAndSettle();
-    expect(find.text('달라진 소식'), findsNothing);
+    // 구역은 남기고 보일 변경이 없다고 알린다.
+    expect(find.text('달라진 소식'), findsOneWidget);
     expect(find.text('내용 변경'), findsNothing);
+    expect(find.text('최근 공개본에서 확인된 변경이 없어요.'), findsOneWidget);
   });
 
   test('다른 조회 오류에는 종류 없이 다시 받지 않는다', () async {

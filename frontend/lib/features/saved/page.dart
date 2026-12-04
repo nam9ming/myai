@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_context.dart';
 import '../../core/ui.dart';
+import '../../data/changes.dart';
+import '../../data/models.dart';
+import '../notices/detail_page.dart' show evidenceText;
 
 class SavedPage extends StatelessWidget {
   final bool changedOnly;
@@ -23,9 +28,11 @@ class SavedPage extends StatelessWidget {
                   app.saved[n.id]!['revision_id'] != n.revisionId),
         )
         .toList();
-    final unknown = app.saved.keys
-        .where((id) => !known.any((n) => n.id == id))
-        .toList();
+    // 목록을 받는 중이거나 받지 못했으면 저장 공지가 목록에 없다고 단정하지 않는다.
+    final ready = !app.loading && app.error == null;
+    final unknown = ready
+        ? app.saved.keys.where((id) => !known.any((n) => n.id == id)).toList()
+        : const <String>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -57,6 +64,13 @@ class SavedPage extends StatelessWidget {
             '소식 카드의 저장 버튼을 눌러 관심정보를 모아보세요.',
             onTap: () => env.go('/list'),
           )
+        else if (!ready)
+          EmptyPanel(
+            app.loading ? '공개 목록을 불러오는 중이에요.' : '공개 목록을 불러오지 못했어요.',
+            '목록을 받은 뒤 저장한 소식이 지금도 공개 중인지 맞춰 볼게요.',
+            action: '다시 시도',
+            onTap: app.loading ? null : () => unawaited(app.reload()),
+          )
         else if (shown.isEmpty && unknown.isEmpty)
           EmptyPanel(
             '달라진 소식이 아직 없어요.',
@@ -64,31 +78,205 @@ class SavedPage extends StatelessWidget {
             action: '전체 관심정보 보기',
             onTap: () => env.go('/saved'),
           )
+        else if (changedOnly && app.mode == 'api')
+          Column(children: [for (final n in shown) _SavedChange(n)])
         else
           NoticeGrid(shown),
         if (unknown.isNotEmpty) ...[
           const SizedBox(height: 24),
-          Text('저장한 공개본을 다시 확인해주세요.', style: type(16, weight: FontWeight.w600)),
+          Text('지금 공개 목록에 없는 저장 소식', style: type(16, weight: FontWeight.w600)),
           const SizedBox(height: 8),
+          // 목록에 없다는 것만으로 공개 철회나 행사 취소로 단정하지 않는다.
           Text(
-            '현재 불러온 자료에 없는 저장 항목입니다. 공개본 교체 또는 제공 범위 변경으로 조회되지 않을 수 있어요.',
+            '지금 불러온 공개본에서 찾지 못했어요. 최신 공개본에서 확인하거나 관심정보에서 해제할 수 있어요.',
             style: type(12, color: Palette.sub),
           ),
           for (final id in unknown)
             Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: UiButton(
-                '저장한 소식 확인',
-                icon: 'chevron',
-                onTap: () => env.go('/detail', {
-                  'id': id,
-                  if (app.saved[id]?['snapshot_id'] is String)
-                    'snapshot_id': app.saved[id]!['snapshot_id'],
-                }),
+              padding: const EdgeInsets.only(top: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    app.saved[id]?['title'] is String
+                        ? app.saved[id]!['title'] as String
+                        : '제목을 저장하지 않은 소식',
+                    style: type(14, weight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      UiButton(
+                        '최신 공개본에서 확인',
+                        icon: 'chevron',
+                        onTap: () => env.go('/detail', {
+                          'id': id,
+                          if (app.repository.snapshot != null)
+                            'snapshot_id': app.repository.snapshot!,
+                        }),
+                      ),
+                      UiButton(
+                        '관심정보에서 해제',
+                        onTap: () {
+                          app.removeSaved(id);
+                          env.toast('관심정보에서 해제했어요.');
+                        },
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
         ],
       ],
     );
   }
+}
+
+/// 저장한 뒤 판(revision)이 바뀐 시민 공지. 지금 공개본의 상세 이력에서 저장한 판을 찾아
+/// 일정·장소·비용의 전후와 근거를 보여 준다. 찾지 못하면 값을 지어내지 않고 바뀌었다는 것만 알린다.
+class _SavedChange extends StatefulWidget {
+  final Notice notice;
+  const _SavedChange(this.notice);
+  @override
+  State<_SavedChange> createState() => _SavedChangeState();
+}
+
+class _SavedChangeState extends State<_SavedChange> {
+  @override
+  Widget build(BuildContext context) {
+    final env = AppContext.of(context), app = env.state, n = widget.notice;
+    final revision = app.saved[n.id]?['revision_id'];
+    Widget note(String text) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(text, style: type(12, color: Palette.sub)),
+    );
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Palette.mist,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Pressable(
+            onTap: () => env.go('/detail', {
+              'id': n.id,
+              if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
+            }),
+            child: Text(n.title, style: type(15, weight: FontWeight.w600)),
+          ),
+          FutureBuilder<Notice?>(
+            future: app.detail(n.id),
+            builder: (context, result) {
+              if (result.connectionState != ConnectionState.done)
+                return note('저장할 때와 달라진 점을 확인하는 중이에요.');
+              final error = result.error;
+              if (error != null) {
+                final retired =
+                    error is ApiFailure && error.code == 'SNAPSHOT_RETIRED';
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    note(
+                      retired
+                          ? '새 공개본이 나와 목록을 다시 받아야 비교할 수 있어요.'
+                          : '달라진 점을 불러오지 못했어요.',
+                    ),
+                    const SizedBox(height: 8),
+                    retired
+                        ? UiButton(
+                            '새 공개본으로 다시 보기',
+                            onTap: () => unawaited(app.reload()),
+                          )
+                        : UiButton(
+                            '다시 시도',
+                            onTap: () => setState(() => app.retryDetail(n.id)),
+                          ),
+                  ],
+                );
+              }
+              final diff = savedFactChanges(
+                result.data?.api,
+                revision is String ? revision : null,
+              );
+              if (diff == null)
+                return note(
+                  '공개본이 바뀌었어요. 저장할 때 값과 비교할 수 없어 상세에서 지금 내용을 확인해주세요.',
+                );
+              if (diff.isEmpty)
+                return note('공개본이 바뀌었어요. 일정·장소·비용은 저장할 때와 같아요.');
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [for (final d in diff) _FactDiff(d)],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FactDiff extends StatelessWidget {
+  final FactChange change;
+  const _FactDiff(this.change);
+
+  Widget _side(String when, String value, List<String> quotes, bool old) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: '$when  ',
+                    style: type(12, color: Palette.sub),
+                  ),
+                  TextSpan(
+                    text: value,
+                    style: old
+                        ? type(
+                            13,
+                            color: Palette.sub,
+                          ).copyWith(decoration: TextDecoration.lineThrough)
+                        : type(13, weight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+            for (final q in quotes)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  '근거 “${evidenceText(q)}”',
+                  style: type(11, color: Palette.sub),
+                ),
+              ),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          change.label,
+          style: type(12, color: Palette.green, weight: FontWeight.w600),
+        ),
+        _side('저장할 때', change.before, change.beforeQuotes, true),
+        _side('지금', change.after, change.afterQuotes, false),
+      ],
+    ),
+  );
 }

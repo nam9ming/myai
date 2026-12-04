@@ -379,21 +379,21 @@ class CitizenNoticeRepository implements NoticeRepository {
     }
   }
 
-  /// 최근 공개본끼리 비교한 변경(바뀜·제외·다시 공개). 홈의 '달라진 소식'에 쓴다.
-  Future<List<Map<String, dynamic>>> changes({
-    int limit = 6,
-    String? kinds,
-  }) async {
+  /// 최근 공개본끼리 비교한 변경(바뀜·제외·다시 공개)과 비교 범위(window). 홈의 '달라진 소식'에 쓴다.
+  /// 목록과 같은 공개본으로만 묻는다. 그 사이 교체됐으면 서버가 409를 주고, 다른 공개본 응답은 섞지 않는다.
+  Future<Map<String, dynamic>> changes({int limit = 6, String? kinds}) async {
     final selected = snapshot;
     final result = await requestEnvelope(
       browser,
       '$baseUrl/citizen/notices/changes?limit=$limit${kinds == null ? '' : '&kinds=$kinds'}${selected == null ? '' : '&snapshot_id=${Uri.encodeQueryComponent(selected)}'}',
       schema,
     );
-    return ((result['data'] as Map)['changes'] as List? ?? [])
-        .whereType<Map>()
-        .map((c) => Map<String, dynamic>.from(c))
-        .toList();
+    if (selected != null && result['snapshot_id'] != selected)
+      throw const ApiFailure('SNAPSHOT_MISMATCH', '목록과 변경 내용의 공개본이 달라요.');
+    final data = Map<String, dynamic>.from(result['data'] as Map);
+    if (data['changes'] is! List)
+      throw const ApiFailure('PROTOCOL_ERROR', '변경 내용 형식을 확인할 수 없어요.');
+    return data;
   }
 
   @override

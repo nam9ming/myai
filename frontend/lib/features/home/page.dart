@@ -256,8 +256,8 @@ class HomePage extends StatelessWidget {
               ),
             ),
           ] else ...[
-            if (app.mode == 'api' && app.currentChanges.isNotEmpty) ...[
-              _CitizenChanges(app.currentChanges),
+            if (app.mode == 'api') ...[
+              const _CitizenChanges(),
               const SizedBox(height: 32),
             ],
             if (app.mode == 'api' && learn.isNotEmpty) ...[
@@ -634,10 +634,10 @@ const _changeKinds = {
   'restored': '다시 공개',
 };
 
-/// 시민 API 변경 피드(홈 '달라진 소식'). 바뀐 첫 필드의 전후를 보여 주고, 철회는 제목만 보인다.
+/// 시민 API 변경 피드(홈 '달라진 소식'). 지금 공개된 공지의 바뀐 첫 필드 전후와 다시 공개를 보여 준다.
+/// 0건·조회 실패·공개본 교체(409)·조회 범위 제한도 이 구역 안에서 알린다. 처음 공개는 변경이 아니다.
 class _CitizenChanges extends StatelessWidget {
-  final List<Map<String, dynamic>> changes;
-  const _CitizenChanges(this.changes);
+  const _CitizenChanges();
 
   static String _text(String field, dynamic value) {
     if (value == null) return '안내 없음';
@@ -656,7 +656,14 @@ class _CitizenChanges extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final env = AppContext.of(context);
+    final env = AppContext.of(context), app = env.state;
+    final changes = app.currentChanges;
+    final error = app.changesError;
+    final publications = app.changesWindow?['publications'];
+    Widget note(String text, {Color color = Palette.sub}) => Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Text(text, style: type(12, color: color)),
+    );
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -676,66 +683,96 @@ class _CitizenChanges extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '최근 공개본끼리 비교한 변경이에요. 신청 전 원문을 확인해주세요.',
+            publications is int
+                ? '최근 공개본 $publications개를 차례로 비교한 변경이에요. 신청 전 원문을 확인해주세요.'
+                : '최근 공개본끼리 비교한 변경이에요. 신청 전 원문을 확인해주세요.',
             style: type(11, color: Palette.sub),
           ),
-          for (final c in changes.take(mobile(context) ? 3 : 6))
-            Pressable(
-              onTap:
-                  c['in_current_snapshot'] == true && c['kind'] != 'withdrawn'
-                  ? () => env.go('/detail', {
-                      'id': c['event_id'] as String,
-                      if (env.state.repository.snapshot != null)
-                        'snapshot_id': env.state.repository.snapshot!,
-                    })
-                  : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _changeKinds[c['kind']] ?? '공개 상태 변경',
-                      style: type(10, color: Palette.green),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      c['title']?.toString() ?? '제목 확인 필요',
-                      style: type(12, weight: FontWeight.w600),
-                    ),
-                    if (c['kind'] == 'changed' &&
-                        (c['fields'] as List? ?? []).isNotEmpty) ...[
-                      Builder(
-                        builder: (context) {
-                          final f = Map<String, dynamic>.from(
-                            (c['fields'] as List).first as Map,
-                          );
-                          final field = f['field'] as String;
-                          final label =
-                              citizenFactLabels[field] ??
-                              (field == 'title'
-                                  ? '제목'
-                                  : field == 'categories'
-                                  ? '분야'
-                                  : field);
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 4),
-                              _ChangeValues(
-                                '$label: ${_text(field, f['before'])}',
-                                '$label: ${_text(field, f['after'])}',
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+          if (app.changesLoading)
+            note('변경 내용을 확인하는 중이에요.')
+          else if (error != null) ...[
+            note(
+              error.code == 'SNAPSHOT_RETIRED'
+                  ? '새 공개본이 나와 지금 목록과 변경 내용을 맞춰 볼 수 없어요.'
+                  : '변경 내용을 불러오지 못했어요. 공지 목록은 그대로 볼 수 있어요.',
             ),
+            const SizedBox(height: 10),
+            error.code == 'SNAPSHOT_RETIRED'
+                ? UiButton(
+                    '새 공개본으로 다시 보기',
+                    onTap: () => unawaited(app.reload()),
+                  )
+                : UiButton('다시 시도', onTap: () => unawaited(app.loadChanges())),
+          ] else ...[
+            if (app.changesLimited)
+              note(
+                '조회 범위 제한 · 서버가 종류별 조회를 지원하지 않아 최근 변경 100건까지만 확인했어요. 그보다 앞선 변경은 빠졌을 수 있어요.',
+                color: Palette.red,
+              )
+            else if (changes.isEmpty) ...[
+              note('최근 공개본에서 확인된 변경이 없어요.', color: Palette.ink),
+              note('처음 공개된 소식은 변경으로 세지 않아요.'),
+            ],
+          ],
+          if (!app.changesLoading && error == null)
+            for (final c in changes.take(mobile(context) ? 3 : 6))
+              _item(env, c),
         ],
+      ),
+    );
+  }
+
+  Widget _item(AppContext env, Map<String, dynamic> c) {
+    final fields = (c['fields'] as List? ?? [])
+        .whereType<Map>()
+        .where((f) => f['field'] is String)
+        .toList();
+    final field = fields.isEmpty ? null : fields.first['field'] as String;
+    final label = field == null
+        ? null
+        : citizenFactLabels[field] ??
+              (field == 'title'
+                  ? '제목'
+                  : field == 'categories'
+                  ? '분야'
+                  : field);
+    return Pressable(
+      // visibleChanges가 지금 목록에 있는 공지만 남기므로 같은 공개본으로 상세를 연다.
+      onTap: () => env.go('/detail', {
+        'id': c['event_id'] as String,
+        if (env.state.repository.snapshot != null)
+          'snapshot_id': env.state.repository.snapshot!,
+      }),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _changeKinds[c['kind']] ?? '공개 상태 변경',
+              style: type(10, color: Palette.green),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              c['title']?.toString() ?? '제목 확인 필요',
+              style: type(12, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            if (c['kind'] == 'changed' && field != null)
+              _ChangeValues(
+                '$label: ${_text(field, fields.first['before'])}',
+                '$label: ${_text(field, fields.first['after'])}',
+              )
+            else
+              Text(
+                c['kind'] == 'restored'
+                    ? '최근 공개본에서 빠졌다가 다시 공개됐어요.'
+                    // 바뀐 값을 받지 못하면 전후를 지어내지 않는다.
+                    : '공개본이 바뀌었어요. 상세에서 지금 내용을 확인해주세요.',
+                style: type(12, color: Palette.sub),
+              ),
+          ],
+        ),
       ),
     );
   }

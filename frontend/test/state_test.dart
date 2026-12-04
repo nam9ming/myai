@@ -69,6 +69,7 @@ void main() {
     expect(state.saved['event'], {
       'snapshot_id': 'snapshot',
       'revision_id': 'revision',
+      'title': '공개 자료',
     });
   });
   test('알 수 없는 모드는 예시로 대체하지 않는다', () async {
