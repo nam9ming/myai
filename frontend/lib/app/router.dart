@@ -112,16 +112,18 @@ class AppRouter extends RouterDelegate<AppRoute>
   /// 상세를 여는 요소를 누를 때 부른다. 다음 이동이 그 요소를 이 화면 기록에 붙인다.
   void markReturn(String tag) => _tap = tag;
 
-  void go(String path, [Map<String, String> params = const {}]) {
+  /// 이동을 받았는지 돌려준다. 앱 뒤로 직후에는 받지 않는다(false).
+  bool go(String path, [Map<String, String> params = const {}]) {
     if (_settle?.isActive ?? false) {
       _tap = null;
-      return;
+      return false;
     }
     _push(
       AppRoute.parse(
         Uri(path: path, queryParameters: params.isEmpty ? null : params),
       ),
     );
+    return true;
   }
 
   void _push(AppRoute next, {String? focus}) {
@@ -170,10 +172,14 @@ class AppRouter extends RouterDelegate<AppRoute>
     final from = _at, target = _entries[from - 1];
     _waiting = Timer(backTimeout, () {
       if (_at != from) return;
-      _push(
-        target ?? _listFor(route),
-        focus: target == null ? null : _tapped[from - 1],
-      );
+      if (target == null) return _push(_listFor(route));
+      // 새 기록을 쌓지 않고 위치를 되감는다. 쌓으면 다음 뒤로의 목표가 방금 떠난 화면이 된다.
+      _tap = null;
+      _entries.removeWhere((key, _) => key >= from);
+      _tapped.removeWhere((key, _) => key >= from);
+      route = target;
+      returnFocus = _tapped[from - 1];
+      notifyListeners();
     });
     state.browser.back();
   }

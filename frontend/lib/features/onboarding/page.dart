@@ -88,8 +88,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   void _finish({bool skipProfile = false}) {
     final env = AppContext.of(context);
+    // '이전' 직후(0.35초)에는 이동을 받지 않는다. 그때는 저장·알림도 하지 않는다(화면은 남았는데 끝난 것처럼 알리지 않게).
+    if (!env.go('/home')) return;
     env.state.finishOnboarding(skipProfile: skipProfile);
-    env.go('/home');
     env.toast('선택한 지역의 소식부터 살펴보세요.');
   }
 

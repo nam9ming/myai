@@ -366,50 +366,54 @@ void main() {
     for (final (width, interests) in [
       (390.0, <String>[]),
       (1200.0, ['education']),
+      // 관심 분야가 여럿이면 좁은 화면에서 설명이 두세 줄로 꺾인다.
+      (390.0, ['education', 'support', 'event']),
+      (390.0, ['education', 'support', 'event', 'traffic', 'life']),
     ]) {
-      testWidgets('$width px 홈 스켈레톤은 공통 영역을 실제 크기로 잡아 로딩 뒤 크게 움직이지 않는다', (
-        tester,
-      ) async {
-        Completer<void>? gate;
-        final fallback = FakeBrowser();
-        final browser = FakeBrowser()
-          ..values['yeogi-settings-v2'] = jsonEncode({
-            'version': 2,
-            'value': Preferences(
-              onboarded: true,
-              interests: interests,
-            ).toJson(),
-          })
-          ..responder = (url, method, body) async {
-            if (!isList(url))
-              return fallback.request(url, method: method, body: body);
-            if (gate != null) await gate.future;
-            return HttpResult(200, jsonEncode(list()));
-          };
-        final state = await mount(
-          tester,
-          '/home',
-          width,
-          browser: browser,
-          mode: 'api',
-        );
-        gate = Completer<void>();
-        unawaited(state.reload());
-        await tester.pump();
-        await tester.pump(Skeleton.delay);
-        final skeleton = tester.getRect(
-          find.byKey(const ValueKey('skeleton-due-calendar')),
-        );
-        gate.complete();
-        await tester.pumpAndSettle();
-        expect(find.byType(FeedSkeleton), findsNothing);
-        final real = tester.getRect(
-          find.byKey(const ValueKey('home-due-calendar')),
-        );
-        // 제목 줄(관심 분야 문구 포함) 아래 요일 띠가 같은 자리에서 시작하고, 끝은 제목 한 줄(약 23px) 안에서 맞는다.
-        expect((real.top - skeleton.top).abs(), lessThan(1));
-        expect((real.bottom - skeleton.bottom).abs(), lessThan(24));
-      });
+      testWidgets(
+        '$width px·관심 ${interests.length}개 홈 스켈레톤은 공통 영역을 실제 크기로 잡아 로딩 뒤 크게 움직이지 않는다',
+        (tester) async {
+          Completer<void>? gate;
+          final fallback = FakeBrowser();
+          final browser = FakeBrowser()
+            ..values['yeogi-settings-v2'] = jsonEncode({
+              'version': 2,
+              'value': Preferences(
+                onboarded: true,
+                interests: interests,
+              ).toJson(),
+            })
+            ..responder = (url, method, body) async {
+              if (!isList(url))
+                return fallback.request(url, method: method, body: body);
+              if (gate != null) await gate.future;
+              return HttpResult(200, jsonEncode(list()));
+            };
+          final state = await mount(
+            tester,
+            '/home',
+            width,
+            browser: browser,
+            mode: 'api',
+          );
+          gate = Completer<void>();
+          unawaited(state.reload());
+          await tester.pump();
+          await tester.pump(Skeleton.delay);
+          final skeleton = tester.getRect(
+            find.byKey(const ValueKey('skeleton-due-calendar')),
+          );
+          gate.complete();
+          await tester.pumpAndSettle();
+          expect(find.byType(FeedSkeleton), findsNothing);
+          final real = tester.getRect(
+            find.byKey(const ValueKey('home-due-calendar')),
+          );
+          // 제목 줄(관심 분야 문구 포함) 아래 요일 띠가 같은 자리에서 시작하고, 끝은 제목 한 줄(약 23px) 안에서 맞는다.
+          expect((real.top - skeleton.top).abs(), lessThan(1));
+          expect((real.bottom - skeleton.bottom).abs(), lessThan(24));
+        },
+      );
     }
   });
 }

@@ -4,7 +4,8 @@ import 'app_state.dart';
 
 class AppContext extends InheritedWidget {
   final AppState state;
-  final void Function(String path, Map<String, String> params) navigate;
+  // 이동을 받았는지 돌려준다(앱 뒤로 직후에는 받지 않는다).
+  final bool Function(String path, Map<String, String> params) navigate;
   // 지금 화면의 주소만 바꾼다(뒤로 가기 기록을 늘리지 않는다).
   final void Function(String path, Map<String, String> params) replace;
   final VoidCallback back;
@@ -31,7 +32,7 @@ class AppContext extends InheritedWidget {
     this.replace = _ignoreBack,
     required super.child,
   });
-  void go(String path, [Map<String, String> params = const {}]) =>
+  bool go(String path, [Map<String, String> params = const {}]) =>
       navigate(path, params);
   static AppContext of(BuildContext context) => maybeOf(context)!;
   // 대화상자처럼 셸 밖에서 그려지는 위젯은 없을 수 있다.

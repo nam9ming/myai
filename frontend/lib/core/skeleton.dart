@@ -215,21 +215,33 @@ class FeedSkeleton extends StatelessWidget {
         children: [
           // 글줄 높이는 글자 크기의 1.6배(type 기본값)다.
           if (home) ...[
-            // '우리 동네 소식' 줄: 관심 분야를 골랐으면 설명 줄이 붙고, 아니면 오른쪽 단추 높이(46)다.
-            SizedBox(
-              height: described ? (small ? 54.4 : 60.9) : 46,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  line(small ? 150 : 190, small ? 22 : 26, small ? 31.2 : 37.7),
-                  if (described) ...[
-                    const SizedBox(height: 4),
-                    line(small ? 230 : 300, 11, 19.2),
+            // '우리 동네 소식' 줄: 실제 제목 줄을 보이지 않게 두어 높이를 그대로 잡는다.
+            // 관심 분야 설명은 고른 수와 화면 폭에 따라 여러 줄로 꺾이므로 고정 높이로는 맞지 않는다.
+            Stack(
+              children: [
+                Visibility(
+                  visible: false,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: homeHeading(AppContext.of(context).state.settings),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    line(
+                      small ? 150 : 190,
+                      small ? 22 : 26,
+                      small ? 31.2 : 37.7,
+                    ),
+                    if (described) ...[
+                      const SizedBox(height: 4),
+                      line(small ? 230 : 300, 11, 19.2),
+                    ],
                   ],
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(height: 18),
             // 일정표 블록. 높이는 home/page.dart의 _DueCalendar와 같게 둔다(시험이 요일 띠 상자 위치를 맞춰 본다).
             LayoutBuilder(
               builder: (context, c) {

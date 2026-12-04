@@ -6,7 +6,9 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yeogi_it/app/router.dart';
 import 'package:yeogi_it/core/ui.dart';
+import 'package:yeogi_it/features/home/page.dart';
 import 'package:yeogi_it/features/notices/list_page.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/features/notices/detail_page.dart';
@@ -564,14 +566,19 @@ void main() {
     tester,
   ) async {
     final browser = FakeBrowser(), history = FakeHistory(tester);
-    await mount(
-      tester,
-      '/list?free=1',
-      390,
-      browser: browser,
-      history: history,
-    );
+    await mount(tester, '/home', 390, browser: browser, history: history);
     history.attach(tester, browser, respond: false);
+    // 홈 → 무료 목록 → 상세로 기록을 셋 쌓는다.
+    final router =
+        tester
+                .widgetList<Router<dynamic>>(
+                  find.byWidgetPredicate((w) => w is Router<dynamic>),
+                )
+                .first
+                .routerDelegate
+            as AppRouter;
+    router.go('/list', {'free': '1'});
+    await tester.pumpAndSettle();
     final card = find.byType(NoticeCard).hitTestable().first;
     final id = tester.widget<NoticeCard>(card).notice.id;
     await tester.tap(card);
@@ -589,6 +596,12 @@ void main() {
     expect(focusedTag(), 'card:$id');
     await tester.binding.handlePopRoute();
     expect(history.backs, 2);
+    // 대체 이동이 기록을 새로 쌓지 않았으므로, 두 번째 뒤로는 방금 떠난 상세가 아니라 그 앞 화면(홈)으로 간다.
+    await tester.pump(AppRouter.backTimeout);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomePage), findsOneWidget);
+    expect(find.byType(NoticeDetailPage), findsNothing);
+    expect(router.canGoBack, isFalse);
   });
   testWidgets('브라우저 뒤로 뒤 앞으로 와도 아래 뒤로는 거쳐 온 조건 목록으로 간다', (tester) async {
     final browser = FakeBrowser(), history = FakeHistory(tester);

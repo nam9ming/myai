@@ -91,6 +91,10 @@ class _NoticeListPageState extends State<NoticeListPage> {
     ];
     // 장소를 못 받으면 카드의 지역이 '지역 확인 필요'로 보인다(동네로 거른 목록은 FeedGate가 따로 알린다).
     final missing = api && app.placesMissing;
+    // 그때 읍면동 이름으로 찾으면 지역으로는 찾지 못한다. 비었으면 결과 없음이 아니라 장소 실패로 알린다.
+    final lost = missing
+        ? f.q.split(RegExp(r'\s+')).where(app.districts.contains).firstOrNull
+        : null;
     String? note(Notice n) {
       final parts = [
         if (f.q.isNotEmpty) '일치: ${(n.matchedFields(f.q) ?? []).join(', ')}',
@@ -304,8 +308,12 @@ class _NoticeListPageState extends State<NoticeListPage> {
                   ),
                 ),
               // 화면 읽기에서 켜짐·꺼짐 상태로 읽히게 한다.
-              // 마감 조회에는 지난 소식이 들 수 없어(마감이 오늘 뒤다) 토글을 두지 않는다.
-              if (api && !only && f.due.isEmpty)
+              // 오늘부터의 마감 조회(7일간·오늘 이후 날짜)에는 지난 소식이 들 수 없어 토글을 두지 않는다.
+              // 지난 날짜의 마감 조회는 그날 마감한 공지가 지난 소식이 되므로 토글을 보인다.
+              if (api &&
+                  !only &&
+                  (f.due.isEmpty ||
+                      f.due != '7d' && dateOnly(f.due)!.isBefore(app.today)))
                 Semantics(
                   toggled: f.past == '1',
                   child: UiButton(
@@ -332,8 +340,11 @@ class _NoticeListPageState extends State<NoticeListPage> {
             )
           else
             FeedGate(
-              district: district,
-              onCitywide: () => _apply(f.copyWith(district: citywide)),
+              district: lost != null && items.isEmpty ? lost : district,
+              // 동네 이름으로 찾다 막혔으면 조건을 넓힐 곳이 없으므로 안성시 전체 목록을 연다(FeedGate 기본).
+              onCitywide: lost != null && items.isEmpty
+                  ? null
+                  : () => _apply(f.copyWith(district: citywide)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -418,7 +429,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
                   const SizedBox(height: 16),
                   if (missing && district == citywide) ...[
                     Text(
-                      '동네 정보를 불러오지 못해 지역이 ‘지역 확인 필요’로 보여요.',
+                      '동네 정보를 불러오지 못해 지역이 ‘지역 확인 필요’로 보여요.'
+                      '${lost == null ? '' : ' $lost 소식은 제목·내용에 $lost이(가) 적힌 공지만 찾았어요.'}',
                       style: type(12, color: Palette.sub),
                     ),
                     UiButton(
@@ -428,21 +440,21 @@ class _NoticeListPageState extends State<NoticeListPage> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  if (only && items.isEmpty)
-                    EmptyPanel(
-                      '지난 소식이 없어요.',
-                      '지금 조건에서 끝난 공지를 찾지 못했어요.',
-                      action: '지금 소식 보기',
-                      onTap: () => _apply(f.copyWith(past: '')),
-                    )
-                  else if (items.isEmpty)
-                    // 동네로 좁힌 0건은 그 동네 기준임을 밝히고 범위를 넓히게 한다.
+                  if (items.isEmpty)
+                    // 동네로 좁힌 0건은 그 동네 기준임을 밝히고 범위를 넓히게 한다(지난 소식만 보기도 같다).
                     api && district != citywide
                         ? EmptyPanel(
-                            '조건에 맞는 소식이 없어요.',
+                            only ? '지난 소식이 없어요.' : '조건에 맞는 소식이 없어요.',
                             '$district 소식 중에서 찾았어요. 안성시 전체에서 다시 살펴보세요.',
                             action: '안성시 전체에서 보기',
                             onTap: () => _apply(f.copyWith(district: citywide)),
+                          )
+                        : only
+                        ? EmptyPanel(
+                            '지난 소식이 없어요.',
+                            '지금 조건에서 끝난 공지를 찾지 못했어요.',
+                            action: '지금 소식 보기',
+                            onTap: () => _apply(f.copyWith(past: '')),
                           )
                         : EmptyPanel(
                             '조건에 맞는 소식이 없어요.',

@@ -110,6 +110,13 @@ class SavedPage extends StatelessWidget {
             '소식 카드의 저장 버튼을 눌러 관심정보를 모아보세요.',
             onTap: () => env.go('/list'),
           )
+        else if (!ready && app.error?.code == 'MAINTENANCE')
+          // 배포 중에는 홈·목록과 같은 업데이트 안내를 보이고 스스로 다시 확인한다.
+          ApiErrorPanel(
+            app.error!,
+            onRetry: () => unawaited(app.reload()),
+            onRefresh: () => unawaited(app.reload()),
+          )
         else if (!ready)
           // 다시 시도를 누르면 받는 동안 버튼이 사라진다. 초점은 이 구역이 지키고 상태는 바로 알린다.
           Focus(
@@ -168,7 +175,8 @@ class SavedPage extends StatelessWidget {
                       UiButton(
                         '최신 공개본에서 확인',
                         icon: 'chevron',
-                        returnTag: 'saved:$id',
+                        // 상세가 열렸다면 그 공지는 최신 목록에 있어, 돌아온 화면에서는 카드로 보인다.
+                        returnTag: 'card:$id',
                         onTap: () => unawaited(_openLatest(context, id)),
                       ),
                       UiButton(
@@ -244,6 +252,8 @@ class _SavedChangeState extends State<_SavedChange> {
         children: [
           Pressable(
             label: '${n.title}, 상세 보기',
+            // 전체 탭의 카드와 같은 이름이라 어느 탭에서 돌아와도 이 공지로 초점이 온다.
+            returnTag: 'card:${n.id}',
             onTap: () => env.go('/detail', {
               'id': n.id,
               if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,

@@ -69,8 +69,12 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  void _go(String path, Map<String, String> params) =>
-      Router.navigate(context, () => widget.router.go(path, params));
+  bool _go(String path, Map<String, String> params) {
+    var moved = false;
+    Router.navigate(context, () => moved = widget.router.go(path, params));
+    return moved;
+  }
+
   void _replace(String path, Map<String, String> params) =>
       Router.neglect(context, () => widget.router.replace(path, params));
   Future<void> _region() async {

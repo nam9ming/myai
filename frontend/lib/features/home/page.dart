@@ -226,15 +226,7 @@ class _HomePageState extends State<HomePage> {
       _data = _tally(app, now);
       _key = key;
     }
-    final heading = SectionHeading(
-      '우리 동네 소식',
-      prominent: true,
-      description: app.settings.interests.isEmpty
-          ? null
-          : '${app.settings.interests.map((c) => categories[c]).join(' · ')} 소식부터 모았어요.',
-      action: '관심 분야 바꾸기',
-      onTap: () => env.go('/settings'),
-    );
+    final heading = homeHeading(app.settings, onTap: () => env.go('/settings'));
     if (app.mode == 'api') return _citizen(context, heading, now);
     final local = _data.local;
     if (!app.isPrototype)

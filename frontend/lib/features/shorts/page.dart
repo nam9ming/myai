@@ -98,8 +98,11 @@ class ShortsShell extends StatelessWidget {
     listenable: state,
     builder: (context, _) => AppContext(
       state: state,
-      navigate: (path, params) =>
-          Router.navigate(context, () => router.go(path, params)),
+      navigate: (path, params) {
+        var moved = false;
+        Router.navigate(context, () => moved = router.go(path, params));
+        return moved;
+      },
       back: router.back,
       toast: router.toast,
       // 쇼츠에는 지역 선택이 없다.
@@ -683,7 +686,12 @@ class _Card extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    categories[n.category] ?? '공개 소식',
+                    // 문서형 상세와 같이 관련 분야를 모두 보인다.
+                    categories[n.category] == null
+                        ? '공개 소식'
+                        : n.allCategories
+                              .map((c) => categories[c] ?? c)
+                              .join(' · '),
                     style: type(
                       12,
                       color: Palette.green,

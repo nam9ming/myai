@@ -609,6 +609,20 @@ class SectionHeading extends StatelessWidget {
   );
 }
 
+/// 홈 첫 줄의 큰 제목. 로딩 자리 표시(FeedSkeleton)가 같은 위젯을 보이지 않게 두어 높이를 맞춘다.
+SectionHeading homeHeading(
+  Preferences settings, {
+  VoidCallback? onTap,
+}) => SectionHeading(
+  '우리 동네 소식',
+  prominent: true,
+  description: settings.interests.isEmpty
+      ? null
+      : '${settings.interests.map((c) => categories[c]).join(' · ')} 소식부터 모았어요.',
+  action: '관심 분야 바꾸기',
+  onTap: onTap,
+);
+
 class EmptyPanel extends StatelessWidget {
   final String title, message, action;
   final VoidCallback? onTap;
