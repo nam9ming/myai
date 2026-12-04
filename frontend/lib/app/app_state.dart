@@ -63,15 +63,24 @@ class AppState extends ChangeNotifier {
   bool ended(Notice n, [DateTime? day]) =>
       mode == 'api' && (n.lastDate?.isBefore(day ?? today) ?? false);
 
-  /// 목록·검색의 '지난 소식 포함'에 덧붙이는 공지. 같은 공개본([items])에서 고르고 취소된 공지는 뺀다.
+  /// 목록·검색의 '지난 소식 포함'에 덧붙이는 공지. 같은 공개본([items])에서 고르므로
+  /// 철회 공지(공개 목록에서 빠진 공지)는 들어오지 않는다. 행사 취소 공지는 날짜가 읽히면 들어온다.
   List<Notice> get past {
     if (mode != 'api') return const [];
     final day = today;
     return [
       for (final n in items)
-        if (ended(n, day) && !n.cancelled) n,
+        if (ended(n, day)) n,
     ];
   }
+
+  /// 다음 한국 자정까지 남은 시간. 앱이 그때 [dayChanged]로 다시 그려 지난 소식 판정과 건수를 새 날짜로 맞춘다.
+  Duration get untilNextDay {
+    final now = appClock().toUtc(), kst = now.add(const Duration(hours: 9));
+    return DateTime.utc(kst.year, kst.month, kst.day + 1, -9).difference(now);
+  }
+
+  void dayChanged() => notifyListeners();
 
   /// 지난 소식만 보기(past=only)의 목록: 최근에 끝난 순, 같은 날이면 ID순.
   /// 홈 '지난 소식 N건 보기'도 이 결과로 세어 목록 첫 화면의 건수와 맞춘다.

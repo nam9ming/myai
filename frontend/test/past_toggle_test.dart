@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,9 +47,13 @@ Map<String, dynamic> fact(String? value) => value == null
         'reason': null,
       };
 
-/// 위 공지 8건과 그 장소를 돌려주는 시민 API. [current]·[ended]만큼 안성시 전체 공지를 더한다.
-/// 나머지(상세·변경)는 기본 시험 자료다.
-FakeBrowser pastBrowser({int current = 0, int ended = 0}) {
+/// 위 공지 8건과 그 장소를 돌려주는 시민 API. [current]·[ended]만큼 안성시 전체 공지를 더하고,
+/// [lifecycle]은 제목별 진행·취소 원문이다. 나머지(상세·변경)는 기본 시험 자료다.
+FakeBrowser pastBrowser({
+  int current = 0,
+  int ended = 0,
+  Map<String, String> lifecycle = const {},
+}) {
   final all = [
     for (final (id, title, schedule, application, district) in notices)
       (
@@ -78,7 +83,8 @@ FakeBrowser pastBrowser({int current = 0, int ended = 0}) {
               ..['event_id'] = id
               ..['title'] = title
               ..['occurrences'] = fact(schedule)
-              ..['application_period'] = fact(application),
+              ..['application_period'] = fact(application)
+              ..['lifecycle'] = fact(lifecycle[title]),
         ];
         return HttpResult(200, jsonEncode(json));
       }
@@ -155,7 +161,7 @@ Future<void> browserTo(WidgetTester tester, String uri) async {
 }
 
 void main() {
-  test('지난 소식은 판정된 공지만 최근에 끝난 순으로 고르고 취소·날짜 미상은 넣지 않는다', () {
+  test('지난 소식은 판정된 공지만 최근에 끝난 순으로 고르고 날짜 미상은 넣지 않는다', () {
     Notice ended(String id, int day, {bool cancelled = false}) => Notice(
       id: id,
       category: 'event',
@@ -172,12 +178,14 @@ void main() {
         ended('c', 12),
         ended('today', 15),
       ];
-    expect(state.past.map((n) => n.id), ['b', 'a', 'c']);
+    // 행사 취소 공지도 날짜가 지났으면 지난 소식이다(철회 공지는 items에 없다).
+    expect(state.past.map((n) => n.id), ['b', 'cancelled', 'a', 'c']);
     // 같은 날 끝났으면 ID순.
     expect(state.pastOnly(const NoticeQuery(past: 'only')).map((n) => n.id), [
       'c',
       'a',
       'b',
+      'cancelled',
     ]);
     expect(state.current.map((n) => n.id), ['unknown', 'today']);
     final prototypeState = AppState(prototype(), FakeBrowser())
@@ -451,10 +459,47 @@ void main() {
     expect(scrollOffset(tester), closeTo(before, 1));
   });
 
-  testWidgets('한국 시각 자정이 지나면 그날 끝난 공지가 지난 소식 맨 앞으로 온다', (tester) async {
+  testWidgets('한국 자정이 지나면 홈과 목록이 저절로 새 날짜 건수로 바뀐다', (tester) async {
     final clock = appClock;
     addTearDown(() => appClock = clock);
     appClock = () => DateTime.utc(2026, 11, 15, 14, 59);
+    final state = await mount(
+      tester,
+      '/home',
+      1200,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    expect(find.text('지난 소식 3건 보기'), findsOneWidget);
+    // 다른 상태 변화 없이 한국 자정(15:00Z)이 지나기만 한다.
+    appClock = () => DateTime.utc(2026, 11, 15, 15);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('지난 소식 4건 보기'), findsOneWidget);
+    await tapText(tester, '지난 소식 4건 보기');
+    expect(find.text('지난 소식 4건'), findsOneWidget);
+    expect(cardTitles(tester), ['오늘 끝나는 행사', ...pastOrder]);
+    expect(state.current.map((n) => n.title), isNot(contains('오늘 끝나는 행사')));
+  });
+
+  testWidgets('행사 취소 원문이 있어도 추측하지 않고 홈과 목록이 같은 건수를 보인다', (tester) async {
+    await mount(
+      tester,
+      '/home',
+      1200,
+      browser: pastBrowser(lifecycle: {'끝난 대덕면 행사': '우천으로 행사가 취소되었습니다'}),
+      mode: 'api',
+    );
+    await tapText(tester, '지난 소식 3건 보기');
+    expect(find.text('지난 소식 3건'), findsOneWidget);
+    final card = tester.widget<NoticeCard>(
+      find.widgetWithText(NoticeCard, '끝난 대덕면 행사'),
+    );
+    expect(card.notice.cancelled, isFalse);
+    expect(pastBadges(tester), contains('끝난 대덕면 행사'));
+  });
+
+  testWidgets('취소로 확정된 공지는 지난 소식이어도 행사 취소 배지를 보인다', (tester) async {
     final state = await mount(
       tester,
       '/list?past=only',
@@ -462,14 +507,139 @@ void main() {
       browser: pastBrowser(),
       mode: 'api',
     );
-    expect(cardTitles(tester), pastOrder);
-    appClock = () => DateTime.utc(2026, 11, 15, 15);
-    // 아무 상태 변화로 다시 그리게 한다.
-    state.savePreferences(state.settings);
+    state.items = [
+      ...state.items,
+      Notice(
+        id: '20000000-0000-4000-8000-0000000001ff',
+        category: 'education',
+        title: '취소된 지난 행사',
+        lastDate: DateTime.utc(2026, 11, 12),
+        cancelled: true,
+        api: const {'citizen': true},
+        scope: 'citywide',
+      ),
+    ];
+    state.dayChanged();
     await tester.pumpAndSettle();
-    expect(find.text('지난 소식 4건'), findsOneWidget);
-    expect(cardTitles(tester), ['오늘 끝나는 행사', ...pastOrder]);
-    expect(state.current.map((n) => n.title), isNot(contains('오늘 끝나는 행사')));
+    final card = find.widgetWithText(NoticeCard, '취소된 지난 행사');
+    expect(
+      find.descendant(of: card, matching: find.text('행사 취소')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('지난 소식')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('카드의 화면 읽기 내용에 지난 소식은 있고 날짜 미상 공지에는 없다', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await mount(
+      tester,
+      '/list?past=1',
+      1200,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    Future<String> read(String title) async {
+      final labels = <String>[];
+      void walk(SemanticsNode node) {
+        labels.add(node.label);
+        node.visitChildren((child) {
+          walk(child);
+          return true;
+        });
+      }
+
+      final card = find.widgetWithText(NoticeCard, title);
+      // 화면 밖 카드는 시맨틱 노드가 없으므로 먼저 보이게 한다.
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      // 카드 위젯 자체에는 노드가 없으므로 카드를 누르는 영역(Pressable)의 노드를 읽는다.
+      walk(
+        tester.getSemantics(
+          find.descendant(of: card, matching: find.byType(Pressable)).first,
+        ),
+      );
+      final text = labels.join(' ');
+      expect(text, isNot(contains('우리 동네 모든 소식')));
+      // 그 카드의 노드를 읽었는지 제목으로 확인한다.
+      expect(text, contains(title));
+      return text;
+    }
+
+    expect(await read('끝난 대덕면 행사'), contains('지난 소식'));
+    expect(await read('날짜 미상 안내'), isNot(contains('지난 소식')));
+    expect(await read('매주 열리는 모임'), isNot(contains('지난 소식')));
+    semantics.dispose();
+  });
+
+  testWidgets('검색어 없이 지금 소식도 보기를 눌러도 목록을 보인다', (tester) async {
+    await mount(
+      tester,
+      '/search?past=only',
+      390,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    await tapButton(tester, '지금 소식도 보기');
+    expect(listQuery(tester).past, '1');
+    expect(find.text('이런 소식은 어떠세요?'), findsNothing);
+    expect(cardTitles(tester), hasLength(8));
+    expect(toggle(), findsOneWidget);
+  });
+
+  testWidgets('지난 소식만 보기는 주소에 남은 마감순 정렬로 막히지 않고 값은 지킨다', (tester) async {
+    await mount(
+      tester,
+      '/list?past=only&sort=deadline',
+      1200,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    expect(find.text('지난 소식 3건'), findsOneWidget);
+    expect(cardTitles(tester), pastOrder);
+    await tapButton(tester, '지금 소식도 보기');
+    expect(listQuery(tester).past, '1');
+    expect(listQuery(tester).sort, 'deadline');
+  });
+
+  testWidgets('지난 소식 포함에서 지난 소식만 보기로 바로 간다', (tester) async {
+    await mount(
+      tester,
+      '/list?past=1&district=공도읍',
+      390,
+      browser: pastBrowser(current: 40),
+      mode: 'api',
+    );
+    // 지금 소식 44건 뒤라 첫 화면(24건)에는 지난 소식이 없다.
+    expect(pastBadges(tester), isEmpty);
+    await tapButton(tester, '지난 소식만 보기');
+    expect(listQuery(tester).past, 'only');
+    expect(listQuery(tester).district, '공도읍');
+    expect(cardTitles(tester), ['신청 끝난 모집', '끝난 공도읍 행사']);
+  });
+
+  testWidgets('분야 탭을 바꿔도 지난 소식 보기를 지킨다', (tester) async {
+    Finder tab(String label) =>
+        find.byWidgetPredicate((w) => w is Pressable && w.label == label);
+    await mount(
+      tester,
+      '/list?past=only',
+      1200,
+      browser: pastBrowser(),
+      mode: 'api',
+    );
+    await tester.tap(tab('행사·문화 소식'));
+    await tester.pumpAndSettle();
+    expect(
+      (listQuery(tester).category, listQuery(tester).past),
+      ('event', 'only'),
+    );
+    await browserTo(tester, '/list?past=1&cat=event');
+    await tester.tap(tab('전체 소식'));
+    await tester.pumpAndSettle();
+    expect((listQuery(tester).category, listQuery(tester).past), ('all', '1'));
   });
 
   testWidgets('저장한 지난 소식은 저장 화면에서도 지난 소식 배지를 단다', (tester) async {
@@ -503,10 +673,18 @@ void main() {
     expect(state.currentChanges, isEmpty);
   });
 
-  testWidgets('시제품 자료에는 토글과 홈 진입을 두지 않는다', (tester) async {
+  testWidgets('시제품 자료에는 토글과 홈 진입을 두지 않고 past 주소도 기본 보기로 연다', (tester) async {
     await mount(tester, '/list', 1200);
     expect(toggle(), findsNothing);
-    await mount(tester, '/home', 1201);
+    final all = cardTitles(tester);
+    expect(all, isNotEmpty);
+    await browserTo(tester, '/list?past=only');
+    expect(cardTitles(tester), all);
+    expect(find.textContaining('지난 소식'), findsNothing);
+    await browserTo(tester, '/search?past=only');
+    expect(find.text('이런 소식은 어떠세요?'), findsOneWidget);
+    await browserTo(tester, '/home');
+    expect(find.byType(NoticeListPage), findsNothing);
     expect(find.textContaining('지난 소식'), findsNothing);
   });
 }

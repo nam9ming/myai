@@ -39,6 +39,13 @@ class _YeogiAppState extends State<YeogiApp> {
   late final router = AppRouter(widget.state);
   final keyboardInput = ValueNotifier(false);
   StreamSubscription<bool>? motionSubscription;
+  Timer? dayTimer;
+
+  // 한국 날짜가 바뀌는 때 다시 그려 홈과 목록의 지난 소식 건수를 같은 날짜로 맞춘다.
+  void _watchDay() => dayTimer = Timer(widget.state.untilNextDay, () {
+    widget.state.dayChanged();
+    _watchDay();
+  });
 
   KeyEventResult _handleKey(KeyEvent event) {
     if (event is KeyDownEvent) keyboardInput.value = true;
@@ -49,6 +56,7 @@ class _YeogiAppState extends State<YeogiApp> {
   void initState() {
     super.initState();
     FocusManager.instance.addEarlyKeyEventHandler(_handleKey);
+    _watchDay();
     motionSubscription = widget.state.browser.reducedMotionChanges.listen((_) {
       if (mounted) setState(() {});
     });
@@ -57,6 +65,7 @@ class _YeogiAppState extends State<YeogiApp> {
   @override
   void dispose() {
     FocusManager.instance.removeEarlyKeyEventHandler(_handleKey);
+    dayTimer?.cancel();
     keyboardInput.dispose();
     unawaited(motionSubscription?.cancel());
     router.dispose();
