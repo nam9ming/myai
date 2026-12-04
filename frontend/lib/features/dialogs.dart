@@ -78,7 +78,7 @@ class _RegionDialogState extends State<_RegionDialog> {
             ],
             const SizedBox(height: 16),
             Text(
-              '지역 목록은 일부 예시입니다. 현재 제공하는 시제품 내용은 안성시 예시예요.',
+              '시·군 목록은 일부만 담았어요. 소식은 경기도 안성시만 제공하고 다른 지역은 준비 중이에요.',
               style: type(11, color: Palette.sub),
             ),
             const SizedBox(height: 26),

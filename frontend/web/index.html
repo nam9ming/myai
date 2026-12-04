@@ -64,16 +64,22 @@
     #loading .sk-icon { width:22px; height:22px; border-radius:50%; }
     #loading .sk-tabs { height:62px; border-bottom:1px solid var(--line); display:flex; justify-content:center; align-items:center; gap:34px; }
     #loading .sk-tab { width:64px; height:14px; }
-    /* 홈과 같은 순서·간격: 작은 제목·큰 제목·설명(글줄 높이 안 글자 크기 상자), 일정 안내 줄, 구역 제목·설명, 카드 격자. */
+    /* 홈과 같은 순서·간격(글줄 높이 안 글자 크기 상자). 자료와 상관없이 같은 자리인 공통 영역('우리 동네 소식' 제목 줄,
+       공개 공지 묶음 머리줄·3건)을 실제 크기로 잡고, 그 아래는 구역 제목·설명과 카드 격자(lib/core/skeleton.dart FeedSkeleton과 같다). */
     #loading .sk-banner { height:32px; display:flex; align-items:center; justify-content:center; background:#f4f5ef; }
     #loading .sk-banner .sk { width:220px; height:9px; }
     /* 세로 flex: 글줄 여백이 서로 겹치지(margin collapse) 않게 한다. */
     #loading .sk-body { padding-top:36px; display:flex; flex-direction:column; align-items:flex-start; }
-    #loading .sk-info, #loading .sk-grid { align-self:stretch; }
-    #loading .sk-kicker { width:140px; height:10px; margin:3.8px 0; }
-    #loading .sk-title { width:300px; height:26px; margin:15.6px 0 8.6px; }
-    #loading .sk-sub { width:300px; height:11px; margin:12.1px 0 4.1px; }
-    #loading .sk-info { height:33.6px; border-radius:9px; margin-top:25px; }
+    #loading .sk-strip, #loading .sk-grid { align-self:stretch; }
+    /* 제목 줄은 오른쪽 단추 높이 46px, 아래 18px. 공지 묶음 머리줄은 위아래 8px 안의 글줄 하나. */
+    #loading .sk-title { width:180px; height:29px; margin:4.35px 0 30.65px; }
+    #loading .sk-strip-head { width:220px; height:21px; margin:14.3px 0; }
+    /* 공지 묶음: 넓으면 3칸 한 줄(제목 두 줄), 앱 폭 820px 미만이면 세로 3건(제목 1·2·1줄). */
+    #loading .sk-strip { display:grid; grid-template-columns:repeat(3,1fr); gap:7px 16px; }
+    #loading .sk-tile { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:12px; padding:13px 16px; }
+    #loading .sk-tile .t { width:90%; height:15px; margin:4.125px 0; }
+    #loading .sk-tile .t + .t { width:55%; }
+    #loading .sk-tile .m { width:30%; height:11px; margin:11.3px 0 3.3px; }
     #loading .sk-section { width:240px; height:20px; margin:38.8px 0 6.8px; }
     #loading .sk-section-sub { width:250px; height:11px; margin:8.1px 0 4.1px; }
     /* 홈 격자와 같은 열 수·간격(넓은 화면 4열·20px, 좁은 화면 2열·15px, 370px 이하 12px). */
@@ -107,6 +113,7 @@
     @keyframes sk-shimmer { from { background-position:-400px 0; } to { background-position:400px 0; } }
     @keyframes sk-show { to { opacity:1; } }
     @keyframes dot-pulse { from { opacity:.45; } to { opacity:1; } }
+    @media (max-width:883px) { #loading .sk-strip { grid-template-columns:1fr; } #loading .sk-tile .t.x { display:none; } }
     @media (max-width:760px) {
       #loading .sk-header { height:65px; }
       #loading .sk-wrap { padding-inline:22px; }
@@ -117,8 +124,9 @@
       #loading .sk-icon:nth-child(n+3) { display:none; }
       #loading .sk-tabs { justify-content:flex-start; gap:22px; padding:0 22px; overflow:hidden; }
       #loading .sk-tab { flex:none; width:56px; }
-      #loading .sk-title { width:min(220px,70%); height:22px; margin:14.4px 0 7.4px; }
-      #loading .sk-sub { width:min(230px,75%); }
+      #loading .sk-title { width:min(150px,50%); height:24px; margin:3.6px 0 36.4px; }
+      #loading .sk-strip-head { width:min(170px,55%); height:18px; margin:13.4px 0; }
+      #loading .sk-tile .t { height:14px; margin:3.85px 0; }
       #loading .sk-section { width:min(190px,60%); height:17px; margin:37.9px 0 5.9px; }
       #loading .sk-section-sub { width:min(200px,65%); }
       #loading .sk-line.big { height:14px; }
@@ -140,10 +148,13 @@
       </div></div>
       <div class="sk-tabs"><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span><span class="sk sk-tab"></span></div>
       <div class="sk-wrap sk-body">
-        <div class="sk sk-kicker"></div>
         <div class="sk sk-title"></div>
-        <div class="sk sk-sub"></div>
-        <div class="sk sk-info"></div>
+        <div class="sk sk-strip-head"></div>
+        <div class="sk-strip">
+          <div class="sk-tile"><div class="sk t"></div><div class="sk t x"></div><div class="sk m"></div></div>
+          <div class="sk-tile"><div class="sk t"></div><div class="sk t"></div><div class="sk m"></div></div>
+          <div class="sk-tile"><div class="sk t"></div><div class="sk t x"></div><div class="sk m"></div></div>
+        </div>
         <div class="sk sk-section"></div>
         <div class="sk sk-section-sub"></div>
         <div class="sk-grid">

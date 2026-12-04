@@ -175,12 +175,15 @@ class NoticeCardSkeleton extends StatelessWidget {
 }
 
 /// 소식 목록·홈 로딩. 실제 화면과 같은 순서·간격으로 자리를 잡는다.
-/// 홈: 작은 제목·큰 제목·설명·일정 안내 줄·구역 제목과 4열 격자. 목록: 결과 건수 줄과 3열 격자. 좁은 화면은 2열.
-/// shortcut: 홈은 운영 자료에서 늘 먼저 나오는 교육·행사 4열 구역을 따른다. 바뀐 소식 구역이 붙거나 교육·행사 공지가 없으면
-/// 실제 배치가 달라진다(자료를 받기 전에는 알 수 없다). 그런 경우가 잦아지면 직전 홈 구성을 기억해 따르게 바꾼다.
+/// 홈: 자료와 상관없이 늘 같은 자리인 공통 영역('우리 동네 소식' 제목 줄과 공개 공지 묶음 머리줄·3건)을 실제 크기로 잡고,
+/// 그 아래는 구역 제목과 4열 격자. 목록: 결과 건수 줄과 3열 격자. 좁은 화면은 2열.
+/// shortcut: 공통 영역 아래(달라진 소식·교육·행사·공개된 소식)는 자료를 받아야 정해져 구역 하나로만 둔다. 공지 묶음의 제목 줄 수는
+/// 운영 공지 제목 길이(2026-12-05 698건 중앙값 23자)로 어림했다. 묶음 구성이 바뀌면 이 자리 표시와 web/index.html을 함께 고친다.
 class FeedSkeleton extends StatelessWidget {
   final bool home;
-  const FeedSkeleton({super.key, this.home = false});
+  // 홈 제목 아래 관심 분야 문구가 있는지(설정에 관심 분야가 있을 때).
+  final bool described;
+  const FeedSkeleton({super.key, this.home = false, this.described = false});
   @override
   Widget build(BuildContext context) {
     final small = mobile(context);
@@ -209,13 +212,24 @@ class FeedSkeleton extends StatelessWidget {
         children: [
           // 글줄 높이는 글자 크기의 1.6배(type 기본값)다.
           if (home) ...[
-            line(small ? 120 : 140, 10, 17.6),
-            const SizedBox(height: 7),
-            line(small ? 220 : 300, small ? 22 : 26, small ? 36.8 : 43.2),
-            const SizedBox(height: 8),
-            line(small ? 230 : 300, 11, 19.2),
-            const SizedBox(height: 25),
-            const SkeletonBox(height: 33.6, radius: 9),
+            // 제목 줄: 큰 제목(줄 높이 1.3)과 관심 분야 문구. 오른쪽 '관심 분야 바꾸기' 단추 높이(46)보다 낮지 않다.
+            ConstrainedBox(
+              key: const ValueKey('home-skeleton-heading'),
+              constraints: const BoxConstraints(minHeight: 46),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  line(small ? 150 : 180, small ? 24 : 29, small ? 31.2 : 37.7),
+                  if (described) ...[
+                    const SizedBox(height: 4),
+                    line(small ? 230 : 300, 11, 19.2),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            _HomeStripSkeleton(key: const ValueKey('home-skeleton-strip')),
             const SizedBox(height: 32),
             line(small ? 190 : 240, small ? 17 : 20, small ? 28.8 : 33.6),
             const SizedBox(height: 4),
@@ -240,6 +254,72 @@ class FeedSkeleton extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 홈 공개 공지 묶음: 머리줄과 공지 3건. 실제 묶음처럼 넓으면 한 줄 3칸, 좁거나 글자가 크면 세로로 쌓는다.
+class _HomeStripSkeleton extends StatelessWidget {
+  const _HomeStripSkeleton({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final small = mobile(context);
+    // 글줄(slot) 안에 글자 크기만 한 상자. 공지 제목은 줄 높이 1.55다.
+    Widget slot(double fraction, double box, double height) => SizedBox(
+      height: height,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: SkeletonLine(fraction, height: box),
+      ),
+    );
+    Widget tile(int lines) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      decoration: BoxDecoration(
+        border: Border.all(color: Palette.line),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < lines; i++)
+            slot(
+              i == lines - 1 && lines > 1 ? .55 : .9,
+              small ? 14 : 15,
+              small ? 21.7 : 23.25,
+            ),
+          const SizedBox(height: 8),
+          slot(.3, 11, 17.6),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: slot(.4, small ? 18 : 21, small ? 28.8 : 33.6),
+        ),
+        LayoutBuilder(
+          builder: (context, box) =>
+              box.maxWidth < 820 ||
+                  MediaQuery.textScalerOf(context).scale(16) > 21
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 7,
+                  children: [tile(1), tile(2), tile(1)],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: tile(2)),
+                    const SizedBox(width: 16),
+                    Expanded(child: tile(2)),
+                    const SizedBox(width: 16),
+                    Expanded(child: tile(2)),
+                  ],
+                ),
+        ),
+      ],
     );
   }
 }

@@ -108,7 +108,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             _section(
               '위치 사용',
-              '위치 권한은 선택 사항이에요. 시제품에서는 지역을 자동 판별하거나 거리순으로 계산하지 않습니다. 정확한 좌표는 저장하지 않아요.',
+              '위치 권한은 선택 사항이에요. 지금은 위치로 지역을 자동 판별하거나 거리순으로 계산하지 않아요. 정확한 좌표는 저장하지 않아요.',
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -145,7 +145,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             );
                             env.toast(
                               allowed
-                                  ? '위치 권한을 확인했어요. 선택한 지역의 예시를 보여드려요.'
+                                  ? '위치 권한을 확인했어요. 소식은 직접 고른 지역 기준으로 보여드려요.'
                                   : '위치 없이도 선택한 지역으로 이용할 수 있어요.',
                             );
                           },

@@ -274,6 +274,12 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// 목록은 받았지만 그 공개본의 장소(동네·좌표)를 받지 못했는지. 동네 조건·지도가 빈 까닭을 결과 없음과 구분해 알린다.
+  bool get placesMissing {
+    final repo = repository;
+    return repo is CitizenNoticeRepository && repo.placesMissing;
+  }
+
   /// 못 받은 장소를 다시 받아 붙인다. 붙으면 목록·지도·동네 필터가 맞춰지고 상세도 다시 부른다.
   /// 그 사이 공개본이 교체됐으면(409) 목록과 장소를 함께 새로 받는다. 동시에 여러 번 불러도
   /// 요청·반영·교체 복구를 한 번만 하고, 모두 같은 결과를 기다린다.

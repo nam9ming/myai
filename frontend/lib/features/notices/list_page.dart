@@ -197,14 +197,18 @@ class _NoticeListPageState extends State<NoticeListPage> {
             const SizedBox(height: 16),
           ],
           if (unsupported)
-            const ApiErrorPanel(
+            ApiErrorPanel(
               ApiFailure(
                 'UNSUPPORTED_FILTER',
-                '현재 공개 API는 이 분야·검색·신청 조건을 지원하지 않아요. 조건을 해제하거나 지원되는 공개 정보 범위를 확인해주세요.',
+                // 시민 API에서는 분야·검색·동네는 되고, 원문 해석이 필요한 조건만 막혀 있다.
+                app.mode == 'api'
+                    ? '무료·모집 중·기간·마감순은 공지 원문을 읽는 기준을 정하는 중이라 아직 고를 수 없어요. 위 조건을 지우면 분야·검색·동네 조건으로 볼 수 있어요.'
+                    : '현재 공개 API는 이 분야·검색·신청 조건을 지원하지 않아요. 조건을 해제하거나 지원되는 공개 정보 범위를 확인해주세요.',
               ),
             )
           else
             FeedGate(
+              district: f.district,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

@@ -13,10 +13,13 @@ class UnsupportedRegion extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context);
+    final prototype = env.state.isPrototype;
     return EmptyPanel(
       '${env.state.settings.city} 소식은 준비 중이에요.',
-      '현재 시제품은 안성시 예시 정보를 제공합니다. 다른 지역의 실제 소식으로 표시하지 않아요.',
-      action: '안성시 예시 둘러보기',
+      prototype
+          ? '현재 시제품은 안성시 예시 정보를 제공합니다. 다른 지역의 실제 소식으로 표시하지 않아요.'
+          : '여기:it은 지금 경기도 안성시 소식만 제공해요. 다른 지역 소식을 안성시 소식으로 바꿔 보여주지 않아요.',
+      action: prototype ? '안성시 예시 둘러보기' : '안성시 소식 보기',
       onTap: () {
         env.state.savePreferences(
           env.state.settings.copyWith(
@@ -34,7 +37,14 @@ class UnsupportedRegion extends StatelessWidget {
 class FeedGate extends StatelessWidget {
   final Widget child;
   final bool home;
-  const FeedGate({super.key, required this.child, this.home = false});
+  // 이 화면이 거르는 동네. 없으면 홈은 관심 동네, 목록은 안성시 전체다.
+  final String? district;
+  const FeedGate({
+    super.key,
+    required this.child,
+    this.home = false,
+    this.district,
+  });
   @override
   Widget build(BuildContext context) {
     final app = AppContext.of(context).state;
@@ -43,7 +53,10 @@ class FeedGate extends StatelessWidget {
     if (app.loading)
       return Skeleton(
         label: '소식을 불러오는 중',
-        child: FeedSkeleton(home: home),
+        child: FeedSkeleton(
+          home: home,
+          described: home && app.settings.interests.isNotEmpty,
+        ),
       );
     if (app.error != null)
       return ApiErrorPanel(
@@ -53,7 +66,54 @@ class FeedGate extends StatelessWidget {
       );
     // 목록을 받았으면(오류 없음) 목록 흐름의 업데이트 안내 자동 확인 횟수를 새로 센다.
     MaintenancePanel.reset('feed');
-    return child;
+    final area = district ?? (home ? app.settings.district : citywide);
+    // 장소만 못 받으면 동네로 거른 결과가 비므로 '결과 없음'과 구분해 알린다(시 전체는 그대로 보인다).
+    if (area == citywide || !app.placesMissing) return child;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [_PlacesMissing(area), const SizedBox(height: 20), child],
+    );
+  }
+}
+
+class _PlacesMissing extends StatelessWidget {
+  final String district;
+  const _PlacesMissing(this.district);
+  @override
+  Widget build(BuildContext context) {
+    final env = AppContext.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+      decoration: BoxDecoration(
+        color: Palette.soft,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              '동네 정보를 받지 못해 $district 소식을 고를 수 없어요. 안성시 전체 소식은 그대로 볼 수 있어요.',
+              style: type(13),
+            ),
+          ),
+          UiButton(
+            '동네 정보 다시 받기',
+            quiet: true,
+            icon: 'chevron',
+            onTap: () async {
+              await env.state.retryPlaces();
+              if (env.state.placesMissing)
+                env.toast('동네 정보를 아직 받지 못했어요. 잠시 뒤 다시 시도해주세요.');
+            },
+          ),
+        ],
+      ),
+    );
   }
 }
 

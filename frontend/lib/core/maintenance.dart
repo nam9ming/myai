@@ -128,32 +128,40 @@ class _MaintenancePanelState extends State<MaintenancePanel> {
           style: type(13, color: Palette.sub),
         ),
         const SizedBox(height: 18),
-        Row(
+        // 한 줄에 다 담기지 않으면(좁은 화면·큰 글자) 단추를 아래로 내린다. 한 줄이면 단추는 오른쪽 끝에 고정한다.
+        OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          overflowSpacing: 10,
           children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: const BoxDecoration(
-                color: Palette.accent,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              // 1초마다 바뀌는 남은 시간만 화면 읽기에서 뺀다(멈춤·안내 문구는 읽는다).
-              child: widget.onRetry == null || !auto
-                  ? Text(
-                      widget.onRetry == null
-                          ? '잠시 후 다시 시도해주세요.'
-                          : '자동 확인을 멈췄어요. 잠시 뒤 다시 확인해주세요.',
-                      style: type(12, color: Palette.sub),
-                    )
-                  : ExcludeSemantics(
-                      child: Text(
-                        '$left초 뒤 다시 확인해요',
-                        style: type(12, color: Palette.sub),
-                      ),
-                    ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: Palette.accent,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  // 1초마다 바뀌는 남은 시간만 화면 읽기에서 뺀다(멈춤·안내 문구는 읽는다).
+                  child: widget.onRetry == null || !auto
+                      ? Text(
+                          widget.onRetry == null
+                              ? '잠시 후 다시 시도해주세요.'
+                              : '자동 확인을 멈췄어요. 잠시 뒤 다시 확인해주세요.',
+                          style: type(12, color: Palette.sub),
+                        )
+                      : ExcludeSemantics(
+                          child: Text(
+                            '$left초 뒤 다시 확인해요',
+                            style: type(12, color: Palette.sub),
+                          ),
+                        ),
+                ),
+              ],
             ),
             if (widget.onRetry != null)
               UiButton('지금 다시 확인', primary: true, onTap: _retry),
