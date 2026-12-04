@@ -39,7 +39,14 @@ class _NoticeListPageState extends State<NoticeListPage> {
     final f = app.districts.contains(widget.query.district)
         ? widget.query
         : widget.query.copyWith(district: citywide);
-    final items = filterNotices(app.current, f, app.settings, app.day);
+    // 지난 소식은 고른 정렬을 따로 적용해 뒤에 붙인다(지금 볼 수 있는 소식이 먼저).
+    final ended = f.past
+        ? filterNotices(app.past, f, app.settings, app.day)
+        : const <Notice>[];
+    final items = [
+      ...filterNotices(app.current, f, app.settings, app.day),
+      ...ended,
+    ];
     final beforeSearch =
         widget.search &&
         f.q.isEmpty &&
@@ -172,6 +179,17 @@ class _NoticeListPageState extends State<NoticeListPage> {
                   onChanged: (v) => _apply(f.copyWith(sort: v)),
                 ),
               ),
+              // 화면 읽기에서 켜짐·꺼짐 상태로 읽히게 한다.
+              if (app.mode == 'api')
+                Semantics(
+                  toggled: f.past,
+                  child: UiButton(
+                    '지난 소식 포함',
+                    selected: f.past,
+                    icon: f.past ? 'check' : null,
+                    onTap: () => _apply(f.copyWith(past: !f.past)),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 16),
@@ -213,7 +231,8 @@ class _NoticeListPageState extends State<NoticeListPage> {
                     child: Text(
                       app.isPrototype
                           ? '총 ${items.length}개의 소식'
-                          : '현재 불러온 ${items.length}건 내 결과',
+                          : '현재 불러온 ${items.length}건 내 결과'
+                                '${ended.isEmpty ? '' : ' (지난 소식 ${ended.length}건 포함)'}',
                       style: type(12, color: Palette.sub),
                     ),
                   ),

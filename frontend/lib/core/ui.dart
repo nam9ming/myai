@@ -616,13 +616,17 @@ class EmptyPanel extends StatelessWidget {
 
 class NoticeBadge extends StatelessWidget {
   final Notice notice;
-  const NoticeBadge(this.notice, {super.key});
+  // 판정된 지난 소식이면 상태 대신 '지난 소식'을 보인다(진행 일정·신청 기간이 모두 끝남).
+  final bool past;
+  const NoticeBadge(this.notice, {super.key, this.past = false});
   @override
   Widget build(BuildContext context) {
     final day = AppContext.of(context).state.day;
     final days = notice.daysLeft(day);
-    final urgent = days != null && days <= 3 && notice.isOpen(day);
-    final color = notice.cancelled
+    final urgent = !past && days != null && days <= 3 && notice.isOpen(day);
+    final color = past
+        ? Palette.sub
+        : notice.cancelled
         ? Palette.red
         : notice.uncertain || urgent
         ? Palette.accent
@@ -636,7 +640,8 @@ class NoticeBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
-        notice.status(day),
+        past ? '지난 소식' : notice.status(day),
+        semanticsLabel: past ? '지난 소식, 진행 일정과 신청 기간이 끝났어요' : null,
         style: type(
           11,
           color: color,
@@ -777,7 +782,7 @@ class _NoticeCardState extends State<NoticeCard> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            NoticeBadge(n),
+            NoticeBadge(n, past: env.state.ended(n)),
             if (deadline != null)
               Text(
                 '${deadline.month}월 ${deadline.day}일 마감',

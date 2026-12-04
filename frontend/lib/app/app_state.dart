@@ -55,7 +55,21 @@ class AppState extends ChangeNotifier {
     final day = today;
     return [
       for (final n in items)
-        if (n.lastDate == null || !n.lastDate!.isBefore(day)) n,
+        if (!ended(n, day)) n,
+    ];
+  }
+
+  /// 판정된 지난 소식인지. 끝 날짜를 읽지 못한 공지는 지난 소식이 아니다(그대로 보인다).
+  bool ended(Notice n, [DateTime? day]) =>
+      mode == 'api' && (n.lastDate?.isBefore(day ?? today) ?? false);
+
+  /// 목록·검색의 '지난 소식 포함'에 덧붙이는 공지. 같은 공개본([items])에서 고르고 취소된 공지는 뺀다.
+  List<Notice> get past {
+    if (mode != 'api') return const [];
+    final day = today;
+    return [
+      for (final n in items)
+        if (ended(n, day) && !n.cancelled) n,
     ];
   }
 
