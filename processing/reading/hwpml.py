@@ -8,8 +8,9 @@ from collections import Counter
 
 from .base import Stop, box_heading, parse_xml
 
-_DTD = re.compile(rb'<!DOCTYPE\s+HWPML\s*(?:\[\s*(?:<!ENTITY\s+nbsp\s+"&#160;"\s*>\s*)?\])?\s*>')
-_PROLOG = re.compile(rb"(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*\?>)?\s*")
+# 공백 수량자가 이웃하지 않게 쓴다(이웃하면 긴 공백에서 제곱 시간).
+_DTD = re.compile(rb'<!DOCTYPE\s+HWPML\s*(?:\[\s*(?:<!ENTITY\s+nbsp\s+"&#160;"\s*>\s*)?\]\s*)?>')
+_PROLOG = re.compile(rb"(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*\?>\s*)?")
 _CONTAINERS = {"HEADER": "header", "FOOTER": "footer", "FOOTNOTE": "footnote", "ENDNOTE": "endnote",
                "DRAWTEXT": "shape"}
 _INLINE = {"TAB": "\t", "LINEBREAK": "\n", "NBSPACE": " ", "FWSPACE": " ", "HYPHEN": "-"}

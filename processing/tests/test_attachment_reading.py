@@ -1321,6 +1321,21 @@ class SecondReviewTest(ReadingCase):
         self.assertEqual(self.read("[안성시 공고] <안내> 접수 기간".encode(), "a.txt")["format"], "text")
         self.assertEqual(reading.sniff(b"plain text\n" * 500 + b"\0tail"), "unknown")  # 뒤쪽 NUL도 본다
 
+    def test_sniff_is_linear_and_json_has_no_parser(self):
+        started = time.monotonic()
+        self.assertEqual(reading.sniff(b"<!---->" * 500 + b"x"), "markup")  # 닫는 <html 없이 주석만 이어진다
+        self.assertLess(time.monotonic() - started, 1)
+        deep = b"[" * 100_000  # Python 3.13 json은 이 깊이에서 RecursionError(5,000은 ValueError)
+        self.assertEqual((reading.sniff(deep), reading._shell("a", len(deep), deep[:4096])["format"]), ("json", "json"))
+        path = self.folder / "deep.json"
+        path.write_bytes(deep)
+        result = read_isolated(path, seconds=30)
+        self.assertEqual((result["format"], result["status"], result["blocks"]), ("json", "unsupported", []))
+        started = time.monotonic()  # 이웃한 공백 수량자도 선형이다(머리글 상자 번호·HWPML 머리)
+        base._BOX_NUMBER.fullmatch("1" + " " * 100_000 + "x")
+        reading.hwpml._PROLOG.fullmatch(b" " * 100_000 + b"x")
+        self.assertLess(time.monotonic() - started, 1)
+
     def test_large_jpeg_shrink_caps(self):
         def jpeg(marker, width, height):
             return (b"\xff\xd8\xff" + bytes([marker]) + b"\x00\x11\x08" + struct.pack(">HH", height, width) + b"\x03"

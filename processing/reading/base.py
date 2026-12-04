@@ -432,7 +432,7 @@ def form_signals(blocks, stats):
             "title": title, "empty_cell_ratio": ratio, "blank_markers": markers, "sections": sections}
 
 
-_BOX_NUMBER = re.compile(r"\s*(\d{1,2}|[Ⅰ-Ⅹ])\s*\.?\s*")
+_BOX_NUMBER = re.compile(r"\s*(\d{1,2}|[Ⅰ-Ⅹ])(?:\s*\.)?\s*")  # \s*\.?\s* 는 긴 공백 칸에서 제곱 시간
 
 
 def box_heading(doc, cells):

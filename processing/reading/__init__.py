@@ -54,23 +54,40 @@ def sniff(data):
     if head.startswith(b"<"):
         if b"<HWPML" in head:
             return "hwpml"  # 한글 XML 문서(.hml)
-        if re.match(rb"(?:<!--.*?-->\s*)*(?:<!doctype\s+html|<html)", head, re.I | re.S):
+        if _html(head):
             return "html"  # 첨부 대신 받은 웹 화면(오류·로그인 안내 등)
         if re.match(rb"<[A-Za-z?!]", head):
             return "markup"  # XML·SVG·스크립트 등 마크업은 평문으로 읽지 않는다("<안내> …"는 평문)
     if head.startswith(b"{\\rtf"):
         return "rtf"
-    if head[:1] in (b"{", b"[") and _json(data):
+    if _json_like(head, data):
         return "json"
     return "text" if _is_text(data) else "unknown"
 
 
-def _json(data):
-    try:
-        json.loads(data.decode("utf-8-sig"))
-    except (ValueError, UnicodeDecodeError):
+def _html(head):
+    """앞 공백·주석(<!-- … -->)을 반복문으로 건너뛰고 <!doctype html·<html 접두를 본다.
+    정규식으로 주석 반복을 맞추면 주석이 이어진 입력에서 시간이 지수로 늘어 선형으로 훑는다."""
+    at = 0
+    while True:
+        while at < len(head) and head[at] in b" \t\r\n\f\v":
+            at += 1
+        if not head.startswith(b"<!--", at):
+            break
+        end = head.find(b"-->", at + 4)
+        if end < 0:
+            return False  # 닫히지 않은 주석: 판별을 끝낸다
+        at = end + 3
+    rest = head[at:at + 64].lower()
+    return rest.startswith(b"<html") or (rest.startswith(b"<!doctype") and rest[9:].lstrip().startswith(b"html"))
+
+
+def _json_like(head, data):
+    """JSON 모양: 첫 글자가 { 또는 [이고 다음 글자가 값의 시작({ [ " } ])이거나 끝 글자가 } 또는 ]다.
+    파서는 돌리지 않는다(깊이 겹친 [ 에서 RecursionError). 평문으로 내지 않는 쪽이 안전하다."""
+    if head[:1] not in (b"{", b"["):
         return False
-    return True
+    return head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b"") or data.rstrip()[-1:] in (b"}", b"]")
 
 
 def _is_text(data):
