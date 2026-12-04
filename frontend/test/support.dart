@@ -29,8 +29,16 @@ class FakeBrowser extends MemoryBrowserServices {
   Future<HttpResult> Function(String url, String method, String? body)?
   responder;
   bool failWrites = false;
+  // 쿠키 전면 차단처럼 읽기까지 막힌 브라우저(localStorage 접근이 모두 SecurityError).
+  bool failReads = false;
   bool locationAllowed = false;
   int locationRequests = 0;
+  @override
+  String? read(String key) {
+    if (failReads) throw StateError('blocked');
+    return super.read(key);
+  }
+
   @override
   void write(String key, String value) {
     if (failWrites) throw StateError('blocked');

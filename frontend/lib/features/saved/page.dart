@@ -28,11 +28,16 @@ Future<void> _confirmClear(BuildContext context, AppContext env) async {
     ),
   );
   if (confirmed != true) return;
-  env.toast(
-    env.state.clearSaved()
-        ? '관심정보 $count건을 지웠어요.'
-        : '화면에서는 지웠지만 이 브라우저 저장소에서 지우지 못했어요. 브라우저 설정에서 이 사이트 데이터를 지워주세요.',
-  );
+  // 대화상자를 연 사이 다른 탭이 관심정보를 바꿨으면 확인받은 건수와 다르게 지우지 않는다.
+  if (env.state.saved.length != count) {
+    env.toast('다른 창에서 관심정보가 바뀌었어요. 건수를 확인하고 다시 눌러주세요.');
+    return;
+  }
+  env.toast(switch (env.state.clearSaved()) {
+    true => '관심정보 $count건을 지웠어요.',
+    false => '화면에서는 지웠지만 이 브라우저 저장소에 남아 있어요. 브라우저 설정에서 이 사이트 데이터를 지워주세요. 관심 지역·분야 설정도 함께 지워져요.',
+    null => '관심정보 $count건을 화면에서 지웠어요. 이 브라우저는 저장소를 막고 있어 새로고침해도 다시 읽지 않아요.',
+  });
 }
 
 class SavedPage extends StatelessWidget {

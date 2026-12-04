@@ -341,20 +341,26 @@ class AppState extends ChangeNotifier {
   }
 
   /// 관심정보를 모두 지운다. 지역·관심 설정(yeogi-settings-*)은 그대로 둔다. 예전 키도 지워 다시 옮겨 오지 않게 하고,
-  /// 다시 읽어 실제로 지워졌는지 확인한다. 브라우저에 반영하지 못했으면 false(화면에서는 지운다).
-  bool clearSaved() {
+  /// 다시 읽어 실제로 남았는지 확인한다(화면에서는 늘 지운다).
+  /// true: 브라우저에 남은 것이 없다(지웠거나, 쓰기가 막혀 처음부터 저장되지 않았다).
+  /// false: 브라우저에 실제로 남아 있다. null: 읽기까지 막혀 확인할 수 없다(새로고침해도 다시 읽지 못한다).
+  bool? clearSaved() {
     saved = {};
-    var cleared = true;
+    bool? cleared = true;
     for (final key in [savedKey, _legacySavedKey]) {
       try {
         browser.remove(key);
+      } catch (_) {
+        // 지우기가 막혀도 남은 값이 없으면 지운 것과 같다. 아래에서 다시 읽어 가린다.
+      }
+      try {
         if (browser.read(key) != null) cleared = false;
       } catch (_) {
-        cleared = false;
+        if (cleared == true) cleared = null;
       }
     }
-    if (!cleared) storageFailed = true;
-    savedWriteFailed = !cleared;
+    if (cleared != true) storageFailed = true;
+    savedWriteFailed = cleared != true;
     notifyListeners();
     return cleared;
   }

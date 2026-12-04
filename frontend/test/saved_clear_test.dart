@@ -116,7 +116,19 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('저장이 막히면 저장·전체 삭제를 성공으로 알리지 않는다', (tester) async {
+  test('읽기까지 막힌 브라우저는 남았는지 확인할 수 없음(null)으로 알린다', () {
+    final browser = FakeBrowser()
+      ..failWrites = true
+      ..failReads = true;
+    final state = AppState(prototype(), browser);
+    expect(state.storageFailed, isTrue);
+    expect(state.clearSaved(), isNull);
+    expect(state.saved, isEmpty);
+  });
+
+  testWidgets('저장이 막히면 저장은 성공으로 알리지 않고, 남은 것이 없으면 전체 삭제는 지웠다고 알린다', (
+    tester,
+  ) async {
     final browser = FakeBrowser()..failWrites = true;
     await mount(tester, '/home', 390, browser: browser);
     final save = find.byType(SaveButton).first;
@@ -130,9 +142,67 @@ void main() {
     await tester.pumpAndSettle();
     await tapText(tester, '전체 삭제');
     await tapText(tester, '1건 모두 지우기');
-    expect(find.text('관심정보 1건을 지웠어요.'), findsNothing);
-    expect(find.textContaining('저장소에서 지우지 못했어요'), findsOneWidget);
+    // 쓰기가 처음부터 막혀 브라우저에는 남은 것이 없다. 머리말('이번 방문 동안만')과 맞게 지웠다고 알린다.
+    expect(browser.values.containsKey(current), isFalse);
+    expect(find.text('관심정보 1건을 지웠어요.'), findsOneWidget);
+    expect(find.textContaining('사이트 데이터를 지워주세요'), findsNothing);
     expect(find.textContaining('이번 방문 동안만 유지되며'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('읽기까지 막힌 브라우저는 사이트 데이터 삭제 대신 새로고침해도 다시 읽지 않는다고 알린다', (
+    tester,
+  ) async {
+    final browser = FakeBrowser()
+      ..failWrites = true
+      ..failReads = true;
+    await mount(tester, '/home', 390, browser: browser);
+    final save = find.byType(SaveButton).first;
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.tap(find.byTooltip('관심정보'));
+    await tester.pumpAndSettle();
+    await tapText(tester, '전체 삭제');
+    await tapText(tester, '1건 모두 지우기');
+    expect(find.text('관심정보 1건을 지웠어요.'), findsNothing);
+    expect(find.textContaining('사이트 데이터를 지워주세요'), findsNothing);
+    expect(find.textContaining('새로고침해도 다시 읽지 않아요'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('저장소에 실제로 남아 있을 때만 사이트 데이터 삭제를 안내하고, 설정도 지워진다고 알린다', (
+    tester,
+  ) async {
+    final browser = savedBrowser()..failWrites = true;
+    await mount(tester, '/saved', 390, browser: browser);
+    await tapText(tester, '전체 삭제');
+    await tapText(tester, '2건 모두 지우기');
+    expect(browser.values[current], isNotNull);
+    expect(find.textContaining('사이트 데이터를 지워주세요'), findsOneWidget);
+    expect(find.textContaining('관심 지역·분야 설정도 함께 지워져요'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('대화상자를 연 사이 다른 탭이 건수를 바꾸면 지우지 않고 다시 확인하게 한다', (tester) async {
+    final browser = savedBrowser();
+    final state = await mount(tester, '/saved', 390, browser: browser);
+    await tapText(tester, '전체 삭제');
+    expect(find.text('관심정보 2건을 모두 지울까요?'), findsOneWidget);
+    // 다른 탭이 1건을 더 저장한다.
+    browser.values[current] = jsonEncode({
+      'version': 2,
+      'items': {'edu-pottery': {}, 'evt-book': {}, 'evt-market': {}},
+    });
+    browser.storageEvents.add(current);
+    await tester.pumpAndSettle();
+    expect(find.text('전체 3'), findsOneWidget);
+    await tapText(tester, '2건 모두 지우기');
+    expect(state.saved, hasLength(3));
+    expect(browser.values[current], isNotNull);
+    expect(find.text('관심정보 2건을 지웠어요.'), findsNothing);
+    expect(find.textContaining('다른 창에서 관심정보가 바뀌었어요'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
   });
 
