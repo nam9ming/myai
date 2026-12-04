@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 import zlib
@@ -160,6 +161,20 @@ def _hwp(flags=1, version=5, scripts=None):
     return _cfb(streams)
 
 
+def _hostile_ole():
+    """FAT 섹터 중복(증폭), 파일보다 많은 FAT 개수, DIFAT 사슬 순환."""
+    data = _hwp()
+    count = (len(data) - 512) // 512
+    duplicate = bytearray(data)
+    struct.pack_into("<I", duplicate, 0x2C, 2)
+    struct.pack_into("<2I", duplicate, 0x4C, 0, 0)
+    excess = bytearray(data)
+    struct.pack_into("<I", excess, 0x2C, count + 1)
+    cycle = bytearray(data) + struct.pack("<128I", *([_FREE] * 127), count)  # 덧붙인 DIFAT 섹터가 자신을 가리킴
+    struct.pack_into("<2I", cycle, 0x44, count, 2)
+    return [bytes(duplicate), bytes(excess), bytes(cycle)]
+
+
 def _script_fields(source):
     fields = [ALIASES, source, "", ""]
     return b"".join(struct.pack("<i", len(f)) + f.encode("utf-16-le") for f in fields) + b"\xff\xff\xff\xff"
@@ -256,6 +271,16 @@ class HwpxTest(ReadingCase):
         self.assertEqual(self.read(_hwpx(section=deep))["reason"], "xml_depth")
         locked = self.read(_hwpx(extra={"META-INF/manifest.xml": "<m><encryption-data/></m>"}))
         self.assertEqual((locked["status"], locked["reason"]), ("encrypted", "hwpx_password"))
+        bare = f"<!DOCTYPE hs:sec><hs:sec {HS}/>"
+        self.assertEqual(self.read(_hwpx(section=bare))["reason"], "xml_declaration")
+        # BOM 없는 UTF-16·다른 인코딩 선언·앞쪽 잡음은 DTD 검사를 피해 갈 수 있어 파싱 전에 거부한다.
+        utf16 = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY e "boom">]>'
+                 f"<hs:sec {HS}>&e;</hs:sec>").encode("utf-16-le")
+        latin = f'<?xml version="1.0" encoding="ISO-8859-1"?><hs:sec {HS}/>'
+        for section in (utf16, latin, f"x<hs:sec {HS}/>", b"\0" + SECTION.encode()):
+            self.assertEqual(self.read(_hwpx(section=section))["reason"], "xml_encoding")
+        bom = "\ufeff<?xml version='1.0' encoding='UTF-8'?>" + SECTION
+        self.assertEqual(self.read(_hwpx(section=bom))["status"], "ok")
         escaped = self.read(_zip({"mimetype": "application/hwp+zip", "../x.xml": "<x/>"}))
         self.assertEqual((escaped["status"], escaped["reason"]), ("failed", "zip_malformed"))
 
@@ -349,6 +374,7 @@ class HwpTest(ReadingCase):
         self.assertEqual(self.read(_hwp(scripts=inert))["flags"], [])
         active = {"DefaultJScript": _script_fields("function OnDocument_New() { alert(1); }")}
         self.assertEqual(self.read(_hwp(scripts=active))["flags"], ["active_script"])
+        self.assertTrue(all(self.read(data)["reason"] == "ole_malformed" for data in _hostile_ole()))
         broken = bytearray(_hwp())
         first_dir = struct.unpack_from("<I", broken, 0x30)[0]
         struct.pack_into("<I", broken, 512 + 4 * first_dir, first_dir)  # 디렉터리 사슬이 자기 자신을 가리킴
@@ -376,8 +402,35 @@ class PdfTest(ReadingCase):
         self.assertEqual((line["kind"], line["location"]), ("ocr_line", {"page": 1, "line": 1}))
         self.assertGreater(line["confidence"], 50)
 
+    def test_ocr_render_uses_crop_box_and_pixel_cap(self):
+        """pdfinfo의 size(CropBox)와 pdftoppm 기본 MediaBox가 달라도 출력 픽셀이 상한을 넘지 않는다."""
+        tricked = _pdf([[]]).replace(b"/MediaBox [0 0 612 792]", b"/MediaBox [0 0 14400 14400] /CropBox [0 0 612 792]")
+        huge = _pdf([[]]).replace(b"/MediaBox [0 0 612 792]", b"/MediaBox [0 0 14400 14400]")
+        rendered = []
+
+        def capture(image, *_):
+            rendered.append(pdf.image_size(Path(image).read_bytes()))
+
+        with mock.patch.object(pdf, "tessdata", return_value=self.folder), mock.patch.object(pdf, "ocr", side_effect=capture):
+            self.read(tricked, "a.pdf")
+            with mock.patch.object(base, "OCR_MAX_PIXELS", 1_000_000):
+                self.read(huge, "b.pdf")
+        self.assertEqual(rendered[0], (2550, 3300))  # 612×792pt를 300dpi로
+        self.assertLessEqual(rendered[1][0] * rendered[1][1], 1_000_000)
+
     def test_malformed_pdf_fails(self):
         self.assertEqual(self.read(b"%PDF-1.4\n%%EOF\n")["status"], "failed")
+
+
+class PdfBoxTest(unittest.TestCase):
+    def test_crop_sizes_and_unknown_size(self):
+        info = ("Page    1 CropBox:     0.00     0.00 6.12e+02 7.92E2\n"
+                "Page    2 CropBox:     0 0 1e400 5\nPage    3 MediaBox:    0 0 10 10\n")
+        self.assertEqual(pdf.crop_sizes(info), {1: (612.0, 792.0)})
+        doc = base.Doc(time.monotonic() + 10)
+        with mock.patch.object(pdf, "tessdata", return_value=Path(".")):
+            pdf._ocr_pdf_page(Path("x.pdf"), 2, None, Path("."), doc)
+        self.assertEqual((doc.reason, doc.stats["ocr_skipped_pages"]), ("page_size_unknown", 1))
 
 
 class IsolationTest(ReadingCase):

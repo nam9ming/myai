@@ -38,7 +38,7 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 ```
 
 - `status`: `ok` 완전 판독, `partial` 일부만 읽음(블록 유지, 사유는 `reason`), `unsupported` 형식·환경 미지원, `encrypted` 암호·보호 문서, `failed` 손상·상한 초과로 블록 없음, `timeout` 시간 상한까지 블록 없음.
-- `reason`(영문 코드): `text_limit`·`expansion_limit`·`entry_size_limit`·`page_limit`·`timeout`·`xml_declaration`·`xml_depth`·`zip_malformed`·`ole_malformed`·`hwp_protected`·`hwpx_password`·`pdf_password`·`office_password`·`hwp_version`·`ocr_model_missing`·`ocr_failed`·`<형식>_unsupported`·`error:<예외 이름>` 등.
+- `reason`(영문 코드): `text_limit`·`expansion_limit`·`entry_size_limit`·`page_limit`·`timeout`·`xml_declaration`·`xml_encoding`·`xml_depth`·`zip_malformed`·`ole_malformed`·`hwp_protected`·`hwpx_password`·`pdf_password`·`office_password`·`hwp_version`·`ocr_model_missing`·`ocr_failed`·`page_size_unknown`·`<형식>_unsupported`·`error:<예외 이름>` 등.
 - `flags`(판독은 계속하고 표시만): `active_script`(한글 기본 빈 스크립트가 아닌 스크립트), `macro`, `embedded_executable`, `pdf_javascript`, `encrypted_permissions`(열람 암호 없는 PDF 권한 제한), `extension_mismatch`(첨부 이름 확장자와 실제 형식이 다름). 판독기는 어떤 스크립트도 실행하지 않는다.
 - 블록 `kind`: `paragraph`(HWPX·HWP·DOCX 문단), `table_cell`(표 칸 하나, 칸 안 문단은 줄바꿈으로 이음), `sheet_cell`(XLSX 셀), `line`(PDF 글자층 한 줄), `ocr_line`(OCR 한 줄, `confidence` 0~100 포함).
 - `location`은 모두 1부터 센다.
@@ -69,14 +69,18 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 | HWP 5.x | 지원 | 같은 범위. 압축 본문 해제. 암호·배포용·DRM·인증서 보호는 `encrypted` |
 | HWP 3.x | 미지원 | `unsupported` |
 | PDF(글자층) | 부분 | 쪽·줄 단위(`pdftotext -layout`). 표 칸 구조는 복원하지 않아 표 머리글이 이웃한 줄로 나뉜다 |
-| 스캔 PDF·PNG·JPEG | 부분 | 글자가 없는 쪽만 300dpi OCR(`kor+eng`, psm 6), 줄·신뢰도. 4천만 화소를 넘는 쪽은 해상도를 낮춤 |
+| 스캔 PDF·PNG·JPEG | 부분 | 글자가 없는 쪽만 300dpi OCR(`kor+eng`, psm 6), 줄·신뢰도. 4천만 화소를 넘는 쪽은 해상도를 낮추고, CropBox 크기를 모르는 쪽은 OCR하지 않음(`page_size_unknown`) |
 | DOCX | 지원 | 본문 문단·표 칸·내용 컨트롤. 머리말·각주·주석 제외, 스타일로 매긴 목록 번호는 표시 못 함 |
 | XLSX | 지원 | 셀 값(공유·인라인 문자열, 캐시된 수식 결과, 날짜 서식). 병합 범위·수식 재계산 안 함 |
 | DOC·XLS·PPT(이진), PPTX, 일반 ZIP | 미지원 | `unsupported`. 암호 걸린 DOCX·XLSX는 `encrypted` |
 
 ## 안전 상한
 
-파일 50,000,000바이트, ZIP 항목 10,000개, 압축 해제 실제 읽기 총 200MiB(선언 크기는 믿지 않음), 항목·OLE 스트림 하나 64MiB, XML 깊이 256·DTD/ENTITY 선언 거부, OLE 저장소 깊이 32·FAT 사슬 순환 거부, HWP 레코드 레벨 128, 블록 텍스트 2MiB, PDF 100쪽, OCR 쪽당 4천만 화소. `read_isolated`는 `python -I` 하위 프로세스를 새 세션으로 띄우고 파일 크기 256MiB·CPU 시간(상한+10초)·(Linux) 주소 공간 4GiB를 제한한다. 판독기는 시간 상한(기본 300초)에 스스로 멈춰 `partial`을 내고, 부모는 5초를 더 기다린 뒤 프로세스 묶음(pdftoppm·tesseract 포함)을 끈다. 블록은 JSON 줄로 흘려보내므로 강제 종료돼도 받은 블록은 남는다.
+파일 50,000,000바이트, ZIP 항목 10,000개, 압축 해제 실제 읽기 총 200MiB(선언 크기는 믿지 않음), 항목·OLE 스트림 하나 64MiB, HWP 레코드 레벨 128, 블록 텍스트 2MiB, PDF 100쪽, OCR 쪽당 4천만 화소.
+
+- XML: UTF-8만 받는다. (UTF-8 BOM·공백 뒤) ASCII `<`로 시작하지 않거나, 널 바이트가 있거나, 선언한 인코딩이 UTF-8이 아니면 파싱 전에 `xml_encoding`으로 거부한다(BOM 없는 UTF-16·UTF-7로 선언 검사를 피하는 경우). expat 처리기가 DOCTYPE·엔터티·외부 엔터티 선언에서 바로 멈추고(`xml_declaration`) 깊이 256을 넘으면 멈춘 뒤에야 나무를 만든다.
+- OLE(CFB): FAT 섹터 수·DIFAT 섹터 수가 파일의 섹터 수보다 크거나, FAT·DIFAT 섹터 번호가 겹치거나, DIFAT·FAT 사슬이 순환하면 `ole_malformed`. FAT·디렉터리·미니 FAT·미니 스트림 바이트도 압축 해제 총량에 함께 세고, 스트림은 선언 크기에 필요한 섹터까지만 따라간다. 저장소 깊이 32.
+- PDF OCR: `pdfinfo -box`의 CropBox로 쪽 크기를 재고(지수 표기 허용) `pdftoppm -cropbox`로 같은 상자를 그린다. 출력 픽셀은 `-scale-to-x`·`-scale-to-y`로 직접 정해, 두 도구가 상자를 다르게 해석해도 4천만 화소를 넘지 않는다. tesseract에는 계산한 dpi를 `--dpi`로 넘긴다. `read_isolated`는 `python -I` 하위 프로세스를 새 세션으로 띄우고 파일 크기 256MiB·CPU 시간(상한+10초)·(Linux) 주소 공간 4GiB를 제한한다. 판독기는 시간 상한(기본 300초)에 스스로 멈춰 `partial`을 내고, 부모는 5초를 더 기다린 뒤 프로세스 묶음(pdftoppm·tesseract 포함)을 끈다. 블록은 JSON 줄로 흘려보내므로 강제 종료돼도 받은 블록은 남는다.
 
 ## ACAREER에서 가져온 것과 바꾼 것
 

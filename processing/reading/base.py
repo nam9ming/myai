@@ -5,6 +5,7 @@ import signal
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from collections import Counter
 
 READER_VERSION = "attachment-reader-v1"
@@ -117,27 +118,38 @@ def local(tag):
 
 
 def parse_xml(data):
-    """DTD·엔터티 선언을 거부하고 깊이를 제한해 XML을 읽는다."""
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or re.search(rb"<!(?!--|\[CDATA\[)", data):
-        raise Stop("xml_declaration")
-    parser = ET.XMLPullParser(events=("start", "end"))
+    """UTF-8 XML만 받는다. expat 단계에서 DOCTYPE·엔터티 선언을 거부하고 깊이를 제한한 뒤 나무를 만든다."""
+    body = data.removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n")
+    # BOM 없는 UTF-16·UTF-7 등은 바이트 검사를 피해 갈 수 있으므로 시작·널 바이트·선언 인코딩을 먼저 본다.
+    if not body.startswith(b"<") or b"\0" in data:
+        raise Stop("xml_encoding")
+    declared = re.match(rb"<\?xml[^>]*?encoding\s*=\s*[\"']([^\"']*)[\"']", body)
+    if declared and declared[1].lower() not in (b"utf-8", b"utf8"):
+        raise Stop("xml_encoding")
+    checker = expat.ParserCreate()
     depth = 0
-    root = None
+
+    def start(name, attributes):
+        nonlocal depth
+        depth += 1
+        if depth > XML_DEPTH:
+            raise Stop("xml_depth")
+
+    def end(name):
+        nonlocal depth
+        depth -= 1
+
+    def declaration(*_):
+        raise Stop("xml_declaration")
+
+    checker.StartElementHandler, checker.EndElementHandler = start, end
+    checker.StartDoctypeDeclHandler = checker.EntityDeclHandler = declaration
+    checker.ExternalEntityRefHandler = checker.UnparsedEntityDeclHandler = declaration
     try:
-        for start in range(0, len(data), 1 << 20):
-            parser.feed(data[start:start + (1 << 20)])
-            for event, element in parser.read_events():
-                if event == "start":
-                    depth += 1
-                    root = element if root is None else root
-                    if depth > XML_DEPTH:
-                        raise Stop("xml_depth")
-                else:
-                    depth -= 1
-        parser.close()
-    except ET.ParseError:
+        checker.Parse(data, True)
+        return ET.fromstring(data)
+    except (expat.ExpatError, ET.ParseError):
         raise Stop("xml_malformed") from None
-    return root
 
 
 def run(command, seconds, env=None):

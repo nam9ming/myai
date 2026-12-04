@@ -72,7 +72,7 @@ def read_attachment(path, name=None, seconds=DEFAULT_SECONDS, emit=None):
                 raise Stop("zip_unknown", "unsupported")
             reader(archive, names, doc, budget)
         elif kind == "ole":
-            cfb = hwp.Compound(data)
+            cfb = hwp.Compound(data, budget)
             kind = result["format"] = hwp.ole_format(cfb)
             if kind == "ooxml_encrypted":
                 raise Stop("office_password", "encrypted")
