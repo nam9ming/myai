@@ -1,0 +1,785 @@
+{
+  "schema_version": "citizen-api-v1",
+  "snapshot_id": "40000000-0000-4000-8000-000000000103",
+  "generated_at": "2026-12-05T00:00:01Z",
+  "data": {
+    "created_at": "2026-12-05T00:00:00Z",
+    "data_kind": "synthetic",
+    "mode": "current",
+    "timezone": "Asia/Seoul",
+    "notice": {
+      "event_id": "40000000-0000-4000-8000-000000000104",
+      "revision_id": "40000000-0000-4000-8000-000000000105",
+      "title": "합성 사진 공모",
+      "categories": [
+        "culture"
+      ],
+      "application_period": {
+        "value": "2026. 12. 8. ~ 2026. 12. 18. 18:00까지",
+        "knowledge": "known",
+        "evidence_ids": [
+          "att1-item1"
+        ],
+        "reason": null,
+        "purpose": "접수 기간"
+      },
+      "occurrences": {
+        "value": "2026. 12. 28.(월) 14:00",
+        "knowledge": "known",
+        "evidence_ids": [
+          "att1-item3"
+        ],
+        "reason": null,
+        "purpose": "시상식"
+      },
+      "regions": {
+        "value": null,
+        "knowledge": "not_stated",
+        "evidence_ids": [],
+        "reason": "본문과 모든 첨부에 적용 지역이 없습니다."
+      },
+      "locations": {
+        "value": [
+          "합성문화센터",
+          "합성문화센터 1층 안내실"
+        ],
+        "knowledge": "known",
+        "evidence_ids": [
+          "att1-item3",
+          "att1-item2"
+        ],
+        "reason": null,
+        "place_purposes": [
+          {
+            "value": "합성문화센터",
+            "code": "event_venue",
+            "evidence_ids": [
+              "att1-item3"
+            ]
+          },
+          {
+            "value": "합성문화센터 1층 안내실",
+            "code": "application_office",
+            "evidence_ids": [
+              "att1-item2"
+            ]
+          }
+        ]
+      },
+      "residency_requirement": {
+        "value": null,
+        "knowledge": "not_stated",
+        "evidence_ids": [],
+        "reason": "본문과 모든 첨부에 거주 요건이 없습니다."
+      },
+      "target": {
+        "value": null,
+        "knowledge": "not_stated",
+        "evidence_ids": [],
+        "reason": "본문과 모든 첨부에 대상이 없습니다."
+      },
+      "eligibility": {
+        "value": null,
+        "knowledge": "not_stated",
+        "evidence_ids": [],
+        "reason": "본문과 모든 첨부에 신청 자격이 없습니다."
+      },
+      "application_method": {
+        "value": "전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
+        "knowledge": "known",
+        "evidence_ids": [
+          "att1-item2"
+        ],
+        "reason": null
+      },
+      "preparation": {
+        "value": null,
+        "knowledge": "not_stated",
+        "evidence_ids": [],
+        "reason": "참가 신청서·동의서는 빈 서식이며 제출 서류로 안내한 문장이 없습니다."
+      },
+      "cost": {
+        "value": null,
+        "knowledge": "not_stated",
+        "evidence_ids": [],
+        "reason": "본문과 모든 첨부에 비용이 없습니다."
+      },
+      "recruitment": {
+        "value": null,
+        "knowledge": "not_applicable",
+        "evidence_ids": [],
+        "reason": "작품 공모로 인원을 모집하지 않습니다."
+      },
+      "lifecycle": {
+        "value": null,
+        "knowledge": "not_stated",
+        "evidence_ids": [],
+        "reason": "본문과 모든 첨부에 진행·취소 상태가 없습니다."
+      },
+      "other_periods": [],
+      "attachments": [
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+          "position": 1,
+          "file_name": "공모안내문.pdf",
+          "official_url": "https://example.org/synthetic-attachment/files/11",
+          "file_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "document_version_id": "40000000-0000-4000-8000-000000000112",
+          "role": "notice",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+          "position": 2,
+          "file_name": "참가신청서.hwpx",
+          "official_url": "https://example.org/synthetic-attachment/files/12",
+          "file_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "document_version_id": "40000000-0000-4000-8000-000000000122",
+          "role": "form",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        },
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+          "position": 3,
+          "file_name": "개인정보동의서.hwp",
+          "official_url": null,
+          "file_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+          "document_version_id": "40000000-0000-4000-8000-000000000132",
+          "role": "form",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        }
+      ],
+      "source_version_ids": [
+        "40000000-0000-4000-8000-000000000102",
+        "40000000-0000-4000-8000-000000000112",
+        "40000000-0000-4000-8000-000000000122",
+        "40000000-0000-4000-8000-000000000132"
+      ],
+      "document_links": [
+        {
+          "document_id": "40000000-0000-4000-8000-000000000101",
+          "role": "original",
+          "evidence_ids": [
+            "body"
+          ]
+        },
+        {
+          "document_id": "40000000-0000-4000-8000-000000000111",
+          "role": "original",
+          "evidence_ids": [
+            "att1-item1",
+            "att1-item2",
+            "att1-item3"
+          ]
+        },
+        {
+          "document_id": "40000000-0000-4000-8000-000000000121",
+          "role": "original",
+          "evidence_ids": [
+            "att2-title"
+          ]
+        },
+        {
+          "document_id": "40000000-0000-4000-8000-000000000131",
+          "role": "original",
+          "evidence_ids": [
+            "att3-title"
+          ]
+        }
+      ],
+      "relations": [],
+      "evidence": [
+        {
+          "evidence_id": "body",
+          "document_version_id": "40000000-0000-4000-8000-000000000102",
+          "block_id": "body",
+          "quote": "붙임 1. 공모 안내문 1부.",
+          "start_char": 12,
+          "end_char": 28,
+          "text_sha256": "1b33da8cc28a543f9d3c0724d8bc664d629c8ebb2758378d3cf7dab344622529"
+        },
+        {
+          "evidence_id": "att1-item1",
+          "document_version_id": "40000000-0000-4000-8000-000000000112",
+          "block_id": "item-1",
+          "quote": "접수 기간: 2026. 12. 8. ~ 2026. 12. 18. 18:00까지",
+          "start_char": 3,
+          "end_char": 46,
+          "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+          "locator": {
+            "kind": "text",
+            "item": "1",
+            "page": 1,
+            "table": null,
+            "row": null,
+            "column": null,
+            "image": null
+          }
+        },
+        {
+          "evidence_id": "att1-item2",
+          "document_version_id": "40000000-0000-4000-8000-000000000112",
+          "block_id": "item-2",
+          "quote": "접수 방법: 전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
+          "start_char": 3,
+          "end_char": 41,
+          "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+          "locator": {
+            "kind": "text",
+            "item": "2",
+            "page": 1,
+            "table": null,
+            "row": null,
+            "column": null,
+            "image": null
+          }
+        },
+        {
+          "evidence_id": "att1-item3",
+          "document_version_id": "40000000-0000-4000-8000-000000000112",
+          "block_id": "item-3",
+          "quote": "시상식: 2026. 12. 28.(월) 14:00, 합성문화센터",
+          "start_char": 3,
+          "end_char": 38,
+          "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+          "locator": {
+            "kind": "text",
+            "item": "3",
+            "page": 1,
+            "table": null,
+            "row": null,
+            "column": null,
+            "image": null
+          }
+        },
+        {
+          "evidence_id": "att2-title",
+          "document_version_id": "40000000-0000-4000-8000-000000000122",
+          "block_id": "form",
+          "quote": "참가 신청서",
+          "start_char": 0,
+          "end_char": 6,
+          "text_sha256": "a47ddfec6de08a997d5b1f9c191301254aad3ed3649547b39a096caf625fdefb",
+          "locator": {
+            "kind": "text",
+            "item": null,
+            "page": 1,
+            "table": null,
+            "row": null,
+            "column": null,
+            "image": null
+          }
+        },
+        {
+          "evidence_id": "att3-title",
+          "document_version_id": "40000000-0000-4000-8000-000000000132",
+          "block_id": "form",
+          "quote": "개인정보 수집·이용 동의서",
+          "start_char": 0,
+          "end_char": 14,
+          "text_sha256": "f7dd36da93bd298bd08f732947bb63d7c27d27560a66f56c5e52c16033c7652b",
+          "locator": {
+            "kind": "text",
+            "item": null,
+            "page": 1,
+            "table": null,
+            "row": null,
+            "column": null,
+            "image": null
+          }
+        }
+      ]
+    },
+    "sources": [
+      {
+        "document_id": "40000000-0000-4000-8000-000000000101",
+        "document_version_id": "40000000-0000-4000-8000-000000000102",
+        "publisher": "합성 기관",
+        "official_url": "https://example.org/synthetic-attachment",
+        "title": "합성 사진 공모",
+        "official_number": null,
+        "published_date": "2026-12-02",
+        "collected_at": "2026-12-02T01:00:00Z",
+        "text_sha256": "1b33da8cc28a543f9d3c0724d8bc664d629c8ebb2758378d3cf7dab344622529",
+        "last_verified_at": "2026-12-04T02:00:00Z",
+        "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+        "check_result": "verified",
+        "checks": [
+          {
+            "checked_at": "2026-12-04T02:00:00Z",
+            "result": "verified",
+            "text_sha256": "1b33da8cc28a543f9d3c0724d8bc664d629c8ebb2758378d3cf7dab344622529"
+          }
+        ]
+      },
+      {
+        "document_id": "40000000-0000-4000-8000-000000000111",
+        "document_version_id": "40000000-0000-4000-8000-000000000112",
+        "publisher": "합성 기관",
+        "official_url": "https://example.org/synthetic-attachment",
+        "title": "공모안내문.pdf",
+        "official_number": null,
+        "published_date": "2026-12-02",
+        "collected_at": "2026-12-02T01:10:00Z",
+        "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+        "last_verified_at": "2026-12-04T02:00:00Z",
+        "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+        "check_result": "verified",
+        "checks": [
+          {
+            "checked_at": "2026-12-04T02:00:00Z",
+            "result": "verified",
+            "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c"
+          }
+        ]
+      },
+      {
+        "document_id": "40000000-0000-4000-8000-000000000121",
+        "document_version_id": "40000000-0000-4000-8000-000000000122",
+        "publisher": "합성 기관",
+        "official_url": "https://example.org/synthetic-attachment",
+        "title": "참가신청서.hwpx",
+        "official_number": null,
+        "published_date": "2026-12-02",
+        "collected_at": "2026-12-02T01:10:00Z",
+        "text_sha256": "a47ddfec6de08a997d5b1f9c191301254aad3ed3649547b39a096caf625fdefb",
+        "last_verified_at": "2026-12-04T02:00:00Z",
+        "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+        "check_result": "verified",
+        "checks": [
+          {
+            "checked_at": "2026-12-04T02:00:00Z",
+            "result": "verified",
+            "text_sha256": "a47ddfec6de08a997d5b1f9c191301254aad3ed3649547b39a096caf625fdefb"
+          }
+        ]
+      },
+      {
+        "document_id": "40000000-0000-4000-8000-000000000131",
+        "document_version_id": "40000000-0000-4000-8000-000000000132",
+        "publisher": "합성 기관",
+        "official_url": "https://example.org/synthetic-attachment",
+        "title": "개인정보동의서.hwp",
+        "official_number": null,
+        "published_date": "2026-12-02",
+        "collected_at": "2026-12-02T01:10:00Z",
+        "text_sha256": "f7dd36da93bd298bd08f732947bb63d7c27d27560a66f56c5e52c16033c7652b",
+        "last_verified_at": "2026-12-04T02:00:00Z",
+        "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+        "check_result": "verified",
+        "checks": [
+          {
+            "checked_at": "2026-12-04T02:00:00Z",
+            "result": "verified",
+            "text_sha256": "f7dd36da93bd298bd08f732947bb63d7c27d27560a66f56c5e52c16033c7652b"
+          }
+        ]
+      }
+    ],
+    "history": {
+      "scope": "same_data_kind_published_snapshots",
+      "completeness": "unknown",
+      "status": "available",
+      "window": {
+        "from_version": 0,
+        "to_version": 0,
+        "has_more": false,
+        "next_before_version": null,
+        "limit": 1000
+      },
+      "entries": [
+        {
+          "kind": "first_observed",
+          "snapshot_id": "40000000-0000-4000-8000-000000000103",
+          "published_at": "2026-12-05T00:00:00Z",
+          "action": "publish",
+          "before": null,
+          "after": {
+            "notice": {
+              "event_id": "40000000-0000-4000-8000-000000000104",
+              "revision_id": "40000000-0000-4000-8000-000000000105",
+              "title": "합성 사진 공모",
+              "categories": [
+                "culture"
+              ],
+              "application_period": {
+                "value": "2026. 12. 8. ~ 2026. 12. 18. 18:00까지",
+                "knowledge": "known",
+                "evidence_ids": [
+                  "att1-item1"
+                ],
+                "reason": null,
+                "purpose": "접수 기간"
+              },
+              "occurrences": {
+                "value": "2026. 12. 28.(월) 14:00",
+                "knowledge": "known",
+                "evidence_ids": [
+                  "att1-item3"
+                ],
+                "reason": null,
+                "purpose": "시상식"
+              },
+              "regions": {
+                "value": null,
+                "knowledge": "not_stated",
+                "evidence_ids": [],
+                "reason": "본문과 모든 첨부에 적용 지역이 없습니다."
+              },
+              "locations": {
+                "value": [
+                  "합성문화센터",
+                  "합성문화센터 1층 안내실"
+                ],
+                "knowledge": "known",
+                "evidence_ids": [
+                  "att1-item3",
+                  "att1-item2"
+                ],
+                "reason": null,
+                "place_purposes": [
+                  {
+                    "value": "합성문화센터",
+                    "code": "event_venue",
+                    "evidence_ids": [
+                      "att1-item3"
+                    ]
+                  },
+                  {
+                    "value": "합성문화센터 1층 안내실",
+                    "code": "application_office",
+                    "evidence_ids": [
+                      "att1-item2"
+                    ]
+                  }
+                ]
+              },
+              "residency_requirement": {
+                "value": null,
+                "knowledge": "not_stated",
+                "evidence_ids": [],
+                "reason": "본문과 모든 첨부에 거주 요건이 없습니다."
+              },
+              "target": {
+                "value": null,
+                "knowledge": "not_stated",
+                "evidence_ids": [],
+                "reason": "본문과 모든 첨부에 대상이 없습니다."
+              },
+              "eligibility": {
+                "value": null,
+                "knowledge": "not_stated",
+                "evidence_ids": [],
+                "reason": "본문과 모든 첨부에 신청 자격이 없습니다."
+              },
+              "application_method": {
+                "value": "전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
+                "knowledge": "known",
+                "evidence_ids": [
+                  "att1-item2"
+                ],
+                "reason": null
+              },
+              "preparation": {
+                "value": null,
+                "knowledge": "not_stated",
+                "evidence_ids": [],
+                "reason": "참가 신청서·동의서는 빈 서식이며 제출 서류로 안내한 문장이 없습니다."
+              },
+              "cost": {
+                "value": null,
+                "knowledge": "not_stated",
+                "evidence_ids": [],
+                "reason": "본문과 모든 첨부에 비용이 없습니다."
+              },
+              "recruitment": {
+                "value": null,
+                "knowledge": "not_applicable",
+                "evidence_ids": [],
+                "reason": "작품 공모로 인원을 모집하지 않습니다."
+              },
+              "lifecycle": {
+                "value": null,
+                "knowledge": "not_stated",
+                "evidence_ids": [],
+                "reason": "본문과 모든 첨부에 진행·취소 상태가 없습니다."
+              },
+              "other_periods": [],
+              "attachments": [
+                {
+                  "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+                  "position": 1,
+                  "file_name": "공모안내문.pdf",
+                  "official_url": "https://example.org/synthetic-attachment/files/11",
+                  "file_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                  "document_version_id": "40000000-0000-4000-8000-000000000112",
+                  "role": "notice",
+                  "read_status": "read",
+                  "disclosure": "public",
+                  "status_reason": null
+                },
+                {
+                  "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+                  "position": 2,
+                  "file_name": "참가신청서.hwpx",
+                  "official_url": "https://example.org/synthetic-attachment/files/12",
+                  "file_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+                  "document_version_id": "40000000-0000-4000-8000-000000000122",
+                  "role": "form",
+                  "read_status": "read",
+                  "disclosure": "public",
+                  "status_reason": null
+                },
+                {
+                  "parent_document_version_id": "40000000-0000-4000-8000-000000000102",
+                  "position": 3,
+                  "file_name": "개인정보동의서.hwp",
+                  "official_url": null,
+                  "file_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+                  "document_version_id": "40000000-0000-4000-8000-000000000132",
+                  "role": "form",
+                  "read_status": "read",
+                  "disclosure": "public",
+                  "status_reason": null
+                }
+              ],
+              "source_version_ids": [
+                "40000000-0000-4000-8000-000000000102",
+                "40000000-0000-4000-8000-000000000112",
+                "40000000-0000-4000-8000-000000000122",
+                "40000000-0000-4000-8000-000000000132"
+              ],
+              "document_links": [
+                {
+                  "document_id": "40000000-0000-4000-8000-000000000101",
+                  "role": "original",
+                  "evidence_ids": [
+                    "body"
+                  ]
+                },
+                {
+                  "document_id": "40000000-0000-4000-8000-000000000111",
+                  "role": "original",
+                  "evidence_ids": [
+                    "att1-item1",
+                    "att1-item2",
+                    "att1-item3"
+                  ]
+                },
+                {
+                  "document_id": "40000000-0000-4000-8000-000000000121",
+                  "role": "original",
+                  "evidence_ids": [
+                    "att2-title"
+                  ]
+                },
+                {
+                  "document_id": "40000000-0000-4000-8000-000000000131",
+                  "role": "original",
+                  "evidence_ids": [
+                    "att3-title"
+                  ]
+                }
+              ],
+              "relations": [],
+              "evidence": [
+                {
+                  "evidence_id": "body",
+                  "document_version_id": "40000000-0000-4000-8000-000000000102",
+                  "block_id": "body",
+                  "quote": "붙임 1. 공모 안내문 1부.",
+                  "start_char": 12,
+                  "end_char": 28,
+                  "text_sha256": "1b33da8cc28a543f9d3c0724d8bc664d629c8ebb2758378d3cf7dab344622529"
+                },
+                {
+                  "evidence_id": "att1-item1",
+                  "document_version_id": "40000000-0000-4000-8000-000000000112",
+                  "block_id": "item-1",
+                  "quote": "접수 기간: 2026. 12. 8. ~ 2026. 12. 18. 18:00까지",
+                  "start_char": 3,
+                  "end_char": 46,
+                  "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+                  "locator": {
+                    "kind": "text",
+                    "item": "1",
+                    "page": 1,
+                    "table": null,
+                    "row": null,
+                    "column": null,
+                    "image": null
+                  }
+                },
+                {
+                  "evidence_id": "att1-item2",
+                  "document_version_id": "40000000-0000-4000-8000-000000000112",
+                  "block_id": "item-2",
+                  "quote": "접수 방법: 전자우편 접수 또는 방문 접수(합성문화센터 1층 안내실)",
+                  "start_char": 3,
+                  "end_char": 41,
+                  "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+                  "locator": {
+                    "kind": "text",
+                    "item": "2",
+                    "page": 1,
+                    "table": null,
+                    "row": null,
+                    "column": null,
+                    "image": null
+                  }
+                },
+                {
+                  "evidence_id": "att1-item3",
+                  "document_version_id": "40000000-0000-4000-8000-000000000112",
+                  "block_id": "item-3",
+                  "quote": "시상식: 2026. 12. 28.(월) 14:00, 합성문화센터",
+                  "start_char": 3,
+                  "end_char": 38,
+                  "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+                  "locator": {
+                    "kind": "text",
+                    "item": "3",
+                    "page": 1,
+                    "table": null,
+                    "row": null,
+                    "column": null,
+                    "image": null
+                  }
+                },
+                {
+                  "evidence_id": "att2-title",
+                  "document_version_id": "40000000-0000-4000-8000-000000000122",
+                  "block_id": "form",
+                  "quote": "참가 신청서",
+                  "start_char": 0,
+                  "end_char": 6,
+                  "text_sha256": "a47ddfec6de08a997d5b1f9c191301254aad3ed3649547b39a096caf625fdefb",
+                  "locator": {
+                    "kind": "text",
+                    "item": null,
+                    "page": 1,
+                    "table": null,
+                    "row": null,
+                    "column": null,
+                    "image": null
+                  }
+                },
+                {
+                  "evidence_id": "att3-title",
+                  "document_version_id": "40000000-0000-4000-8000-000000000132",
+                  "block_id": "form",
+                  "quote": "개인정보 수집·이용 동의서",
+                  "start_char": 0,
+                  "end_char": 14,
+                  "text_sha256": "f7dd36da93bd298bd08f732947bb63d7c27d27560a66f56c5e52c16033c7652b",
+                  "locator": {
+                    "kind": "text",
+                    "item": null,
+                    "page": 1,
+                    "table": null,
+                    "row": null,
+                    "column": null,
+                    "image": null
+                  }
+                }
+              ]
+            },
+            "sources": [
+              {
+                "document_id": "40000000-0000-4000-8000-000000000101",
+                "document_version_id": "40000000-0000-4000-8000-000000000102",
+                "publisher": "합성 기관",
+                "official_url": "https://example.org/synthetic-attachment",
+                "title": "합성 사진 공모",
+                "official_number": null,
+                "published_date": "2026-12-02",
+                "collected_at": "2026-12-02T01:00:00Z",
+                "text_sha256": "1b33da8cc28a543f9d3c0724d8bc664d629c8ebb2758378d3cf7dab344622529",
+                "last_verified_at": "2026-12-04T02:00:00Z",
+                "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+                "check_result": "verified",
+                "checks": [
+                  {
+                    "checked_at": "2026-12-04T02:00:00Z",
+                    "result": "verified",
+                    "text_sha256": "1b33da8cc28a543f9d3c0724d8bc664d629c8ebb2758378d3cf7dab344622529"
+                  }
+                ]
+              },
+              {
+                "document_id": "40000000-0000-4000-8000-000000000111",
+                "document_version_id": "40000000-0000-4000-8000-000000000112",
+                "publisher": "합성 기관",
+                "official_url": "https://example.org/synthetic-attachment",
+                "title": "공모안내문.pdf",
+                "official_number": null,
+                "published_date": "2026-12-02",
+                "collected_at": "2026-12-02T01:10:00Z",
+                "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c",
+                "last_verified_at": "2026-12-04T02:00:00Z",
+                "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+                "check_result": "verified",
+                "checks": [
+                  {
+                    "checked_at": "2026-12-04T02:00:00Z",
+                    "result": "verified",
+                    "text_sha256": "39c9313290f02a2108b022dd6a66fd165e328495fe704028473c6b46b0093d1c"
+                  }
+                ]
+              },
+              {
+                "document_id": "40000000-0000-4000-8000-000000000121",
+                "document_version_id": "40000000-0000-4000-8000-000000000122",
+                "publisher": "합성 기관",
+                "official_url": "https://example.org/synthetic-attachment",
+                "title": "참가신청서.hwpx",
+                "official_number": null,
+                "published_date": "2026-12-02",
+                "collected_at": "2026-12-02T01:10:00Z",
+                "text_sha256": "a47ddfec6de08a997d5b1f9c191301254aad3ed3649547b39a096caf625fdefb",
+                "last_verified_at": "2026-12-04T02:00:00Z",
+                "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+                "check_result": "verified",
+                "checks": [
+                  {
+                    "checked_at": "2026-12-04T02:00:00Z",
+                    "result": "verified",
+                    "text_sha256": "a47ddfec6de08a997d5b1f9c191301254aad3ed3649547b39a096caf625fdefb"
+                  }
+                ]
+              },
+              {
+                "document_id": "40000000-0000-4000-8000-000000000131",
+                "document_version_id": "40000000-0000-4000-8000-000000000132",
+                "publisher": "합성 기관",
+                "official_url": "https://example.org/synthetic-attachment",
+                "title": "개인정보동의서.hwp",
+                "official_number": null,
+                "published_date": "2026-12-02",
+                "collected_at": "2026-12-02T01:10:00Z",
+                "text_sha256": "f7dd36da93bd298bd08f732947bb63d7c27d27560a66f56c5e52c16033c7652b",
+                "last_verified_at": "2026-12-04T02:00:00Z",
+                "latest_check_attempt_at": "2026-12-04T02:00:00Z",
+                "check_result": "verified",
+                "checks": [
+                  {
+                    "checked_at": "2026-12-04T02:00:00Z",
+                    "result": "verified",
+                    "text_sha256": "f7dd36da93bd298bd08f732947bb63d7c27d27560a66f56c5e52c16033c7652b"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "error": null
+    }
+  }
+}

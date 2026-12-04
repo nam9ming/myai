@@ -1,5 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yeogi_it/app/app_state.dart';
+import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/data/dates.dart';
+
+import 'support.dart';
 
 DateTime d(int y, int m, int day) => DateTime.utc(y, m, day);
 
@@ -288,6 +294,44 @@ void main() {
     test('기간은 달·해 경계를 넘긴다', () {
       expect(last(['2026. 11. 30. ~ 2일간']), d(2026, 12, 1));
       expect(last(['2026. 12. 31. ~ 2일간']), d(2027, 1, 1));
+    });
+
+    // 계약(contracts/citizen-attachment-evidence.md)의 '지난 소식 숨김' 시험. 기대값은 실제로 돌려 확인했다.
+    test('남풍저수지: 시설 사용 기간은 지난 소식 계산에 넣지 않는다', () {
+      const period = '2026. 11. 28. ~ 2026. 12. 12. (14일간)';
+      expect(last(const [], application: [period]), d(2026, 12, 12));
+      // other_periods 값이 진행 일정에 섞이면 2031년까지 남는다(분리하는 이유).
+      expect(
+        last(['사용개시일로부터 2031년 12월 31일까지'], application: [period]),
+        d(2031, 12, 31),
+      );
+    });
+
+    test('남풍저수지 계약 예시는 2026-12-12까지 보이고 12-13부터 숨는다', () async {
+      final detail = fixture('citizen-attachment-namphung.json');
+      // other_periods(2031-12-31까지)가 실린 목록 응답 그대로 앱의 숨김 판단을 돌린다.
+      final list = listFromDetail(detail);
+      expect(
+        ((list['data'] as Map)['notices'] as List).single['other_periods'],
+        isNotEmpty,
+      );
+      final fallback = FakeBrowser();
+      final browser = FakeBrowser()
+        ..responder = (url, method, body) async =>
+            url.endsWith('/citizen/notices')
+            ? HttpResult(200, jsonEncode(list))
+            : fallback.request(url, method: method, body: body);
+      final clock = appClock;
+      addTearDown(() => appClock = clock);
+      final state = AppState(prototype(), browser, mode: 'api');
+      await state.reload();
+      final notice = state.items.single;
+      expect(notice.lastDate, d(2026, 12, 12));
+      // 한국 시각 12월 12일 23:59까지 보이고, 13일 0시부터 숨는다.
+      appClock = () => DateTime.utc(2026, 12, 12, 14, 59);
+      expect(state.current, [notice]);
+      appClock = () => DateTime.utc(2026, 12, 12, 15);
+      expect(state.current, isEmpty);
     });
 
     test("'12월 12.8.(화)'(실제 12월 8일)는 늦게 읽혀도 일찍 숨기지 않는다", () {

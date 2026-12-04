@@ -259,11 +259,14 @@ class UiButton extends StatelessWidget {
   // 켜고 끄는 단추만 true/false를 준다. 없으면(null) 일반 단추로 읽혀 '선택 안 됨'이 붙지 않는다.
   final bool? selected;
   final String? icon, hint, returnTag;
+  // 보이는 글자만으로 대상을 알 수 없을 때('파일 열기') 화면 읽기에 대신 들려줄 이름.
+  final String? semanticLabel;
   final BorderRadius radius;
   const UiButton(
     this.label, {
     super.key,
     this.onTap,
+    this.semanticLabel,
     this.primary = false,
     this.green = false,
     this.quiet = false,
@@ -336,6 +339,7 @@ class UiButton extends StatelessWidget {
                 children: [
                   Text(
                     label,
+                    semanticsLabel: semanticLabel,
                     style: type(
                       quiet ? 12 : 13,
                       color: color,

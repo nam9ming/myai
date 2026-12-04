@@ -3,6 +3,9 @@
 //   flutter test tool/ux_capture_test.dart
 // UX_NOW=2026-12-05T03:00:00Z 처럼 주면 그 시각을 '지금'으로 본다(마감·지난 소식 판정). 없으면 실제 시각이다.
 // 목록·검색·쇼츠·관심정보까지 한 번에 훑을 때는 --name 통합 을 붙인다(390px·1280px).
+// detail.json만 두면 목록은 그 상세로 만들고 장소·변경은 빈 응답을 쓴다(계약 예시를 바로 찍을 때).
+// UX_FIT=1이면 상세의 '-full' 이미지를 내용 높이에 맞추고, UX_SCALE=2면 상세 글자를 200%로 키운다.
+// UX_TAP=<화면의 글자>면 상세에서 그 글자를 누른 직후(이동·강조 중)를 찍는다.
 // ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:convert';
 import 'dart:io';
@@ -24,7 +27,25 @@ void main() {
   final env = Platform.environment;
   final dir = env['UX_JSON_DIR'], out = env['UX_OUT'];
   final label = env['UX_LABEL'] ?? 'capture';
-  String read(String name) => File('$dir/$name').readAsStringSync();
+  final fit = env['UX_FIT'] == '1';
+  final detailScale = double.tryParse(env['UX_SCALE'] ?? '') ?? 1;
+  final detailTap = env['UX_TAP'];
+  String read(String name) {
+    final file = File('$dir/$name');
+    if (file.existsSync()) return file.readAsStringSync();
+    // 없는 파일은 상세 응답으로 만든다(장소·변경은 빈 응답).
+    final detail = jsonDecode(
+      File('$dir/detail.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    return jsonEncode(
+      name == 'notices.json'
+          ? listFromDetail(detail)
+          : {
+              ...detail,
+              'data': {'notices': [], 'changes': []},
+            },
+    );
+  }
 
   Future<void> capture(
     WidgetTester tester,
@@ -35,6 +56,8 @@ void main() {
     // 본문 전체 길이에 맞춰 화면 높이를 늘린다.
     bool full = false,
     double scale = 1,
+    // 화면의 이 글자를 누른 직후를 찍는다.
+    String? tap,
     // 이 브라우저에 저장된 설정(관심 동네·분야).
     Preferences? settings,
     // 화면이 뜬 뒤 할 일(카드 누르기·저장 등). 끝나면 다시 그린 뒤 찍는다.
@@ -49,16 +72,20 @@ void main() {
         ),
       );
     await sans.load();
-    tester.view.physicalSize = size;
+    // 내용 높이에 맞출 때는 낮은 화면에서 시작해 스크롤 길이만큼 늘린다.
+    final fitted = fit && name.endsWith('-full');
+    tester.view.physicalSize = fitted ? Size(size.width, 900) : size;
     tester.view.devicePixelRatio = 1;
     tester.binding.platformDispatcher.defaultRouteNameTestValue = path;
     final clock = appClock;
     if (env['UX_NOW'] != null) appClock = () => DateTime.parse(env['UX_NOW']!);
+    tester.binding.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(() {
       appClock = clock;
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       tester.binding.platformDispatcher.clearDefaultRouteNameTestValue();
+      tester.binding.platformDispatcher.clearTextScaleFactorTestValue();
     });
     final browser = FakeBrowser()
       ..responder = (url, method, body) async {
@@ -108,7 +135,14 @@ void main() {
       await then(tester, state);
       await settle();
     }
-    if (full) {
+    if (fitted) {
+      final extra = tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .map((s) => s.position.maxScrollExtent)
+          .fold<double>(0, (a, b) => a > b ? a : b);
+      tester.view.physicalSize = Size(size.width, 900 + extra);
+      await settle();
+    } else if (full) {
       final extent = tester
           .state<ScrollableState>(
             find
@@ -126,6 +160,12 @@ void main() {
       // ignore: avoid_print
       print('$label-$name 전체 높이 ${(size.height + extent).round()}px');
     }
+    if (tap != null) {
+      await tester.tap(find.text(tap).first, warnIfMissed: false);
+      // 첫 프레임에서 강조가 시작되고, 다음 프레임에서 끝난 모습이 그려진다.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
     final boundary =
         key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     await tester.runAsync(() async {
@@ -136,6 +176,8 @@ void main() {
           .writeAsBytesSync(bytes!.buffer.asUint8List());
       image.dispose();
     });
+    // 강조를 끄는 타이머(1.6초)를 마저 보낸다.
+    if (tap != null) await tester.pump(const Duration(seconds: 2));
   }
 
   if (dir == null || out == null) {
@@ -151,7 +193,17 @@ void main() {
     ('detail-1280x900', const Size(1280, 900)),
     ('detail-1280-full', const Size(1280, 1900)),
   ]) {
-    testWidgets('상세 캡처 $name', (tester) => capture(tester, route, size, name));
+    testWidgets(
+      '상세 캡처 $name',
+      (tester) => capture(
+        tester,
+        route,
+        size,
+        name,
+        scale: detailScale,
+        tap: detailTap,
+      ),
+    );
   }
   for (final (name, width, full, scale) in [
     ('home-390x844', 390.0, false, 1.0),

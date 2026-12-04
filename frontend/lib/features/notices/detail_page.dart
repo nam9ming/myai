@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -9,6 +10,7 @@ import '../../app/app_context.dart';
 import '../../app/app_state.dart';
 import '../../core/maintenance.dart';
 import '../../core/ui.dart';
+import '../../data/citizen_detail.dart';
 import '../../data/models.dart';
 import '../../core/skeleton.dart';
 
@@ -94,6 +96,7 @@ Future<void> showSource(
   Notice n, {
   Map<String, dynamic>? source,
   bool addressOnly = false,
+  String opened = '원문을 새 탭에서 열었어요. 열리지 않으면 원문 주소 확인·복사를 이용해주세요.',
 }) async {
   final env = AppContext.of(context), refs = sourceRefs(n);
   final chosen = source ?? (refs.isEmpty ? <String, dynamic>{} : refs.first);
@@ -106,7 +109,7 @@ Future<void> showSource(
       uri.host.isNotEmpty;
   if (!fixture && valid && !addressOnly) {
     env.state.browser.open(raw!);
-    env.toast('원문을 새 탭에서 열었어요. 열리지 않으면 원문 주소 확인·복사를 이용해주세요.');
+    env.toast(opened);
     return;
   }
   await showDialog<void>(
@@ -177,6 +180,9 @@ class NoticeDetailPage extends StatefulWidget {
   State<NoticeDetailPage> createState() => _NoticeDetailPageState();
 }
 
+// 이동 대상(근거 문장·첨부 머리) 하나: 스크롤·강조용 키와, 옮겨 간 뒤 키보드·화면 읽기 초점을 받을 자리.
+typedef _Target = ({GlobalKey key, FocusNode focus});
+
 class _NoticeDetailPageState extends State<NoticeDetailPage> {
   // 목록을 기다리다 상세를 기다리는 단계로 넘어가도 같은 스켈레톤을 이어 써서 다시 숨거나 알림이 겹치지 않게 한다.
   final _skeleton = GlobalKey();
@@ -189,19 +195,36 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   // 업데이트 안내의 자동 확인 횟수는 공지·공개본(주소에 없으면 실제로 요청한 현재 공개본)마다 따로 센다.
   String _flow(AppState app) =>
       'detail:${widget.id}:${widget.snapshot ?? app.repository.snapshot ?? ''}';
-  // 사실 행의 '근거 n'을 누르면 해당 원문 문장으로 옮겨 잠깐 강조한다.
-  final _evidenceKeys = <String, GlobalKey>{};
-  String? _highlight;
+  // 사실 행의 '근거 n'을 누르면 해당 원문 문장으로 옮겨 잠깐 강조한다. 첨부 머리도 같은 방식으로 옮겨 간다.
+  // 근거 ID와 첨부 순번은 따로 둔다(근거 ID가 'att:0' 같은 글자여도 키가 겹치지 않는다).
+  final _evidenceTargets = <String, _Target>{};
+  final _attachmentTargets = <int, _Target>{};
+  _Target? _highlight;
   Timer? _highlightTimer;
+  _Target _target<K>(Map<K, _Target> targets, K id) => targets.putIfAbsent(
+    id,
+    // Tab 순서에는 끼지 않고 이동 단추가 옮겨 줄 때만 초점을 받는다.
+    () => (key: GlobalKey(), focus: FocusNode(skipTraversal: true)),
+  );
+  // 접어 둔 첨부(가져온 내용이 없는 첨부)를 펼쳤는지, 긴 파일명을 펼친 첨부의 순번.
+  bool _unfolded = false;
+  final _openNames = <int>{};
 
   @override
   void dispose() {
     _highlightTimer?.cancel();
+    for (final target in [
+      ..._evidenceTargets.values,
+      ..._attachmentTargets.values,
+    ]) {
+      target.focus.dispose();
+    }
     super.dispose();
   }
 
-  void _showEvidence(String id) {
-    final target = _evidenceKeys[id]?.currentContext;
+  /// [to]로 스크롤하고 강조한다. [name]은 화면 읽기에 알릴 대상 이름('첨부 1 안내문.pdf', '근거 4')이다.
+  void _show(_Target to, String name) {
+    final target = to.key.currentContext;
     if (target == null) return;
     unawaited(
       Scrollable.ensureVisible(
@@ -213,11 +236,54 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         curve: Curves.easeOutCubic,
       ),
     );
-    setState(() => _highlight = id);
+    // 화면만 옮기면 키보드·화면 읽기 초점은 누른 단추에 남는다. 초점도 대상으로 옮겨
+    // 다음 Tab이 대상 바로 뒤(첨부의 열기 단추 등)에서 이어지게 하고, 옮겼다고 알린다.
+    to.focus.requestFocus();
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        '$name 위치로 이동했어요',
+        TextDirection.ltr,
+      ),
+    );
+    setState(() => _highlight = to);
     _highlightTimer?.cancel();
+    // 키보드로 옮겨 왔으면 초점이 머무는 동안 강조를 남겨 초점 위치가 보이게 한다(떠나면 _focusTarget이 끈다).
+    if (context
+            .getInheritedWidgetOfExactType<ButtonFocusScope>()
+            ?.notifier
+            ?.value ??
+        true)
+      return;
     _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted) setState(() => _highlight = null);
     });
+  }
+
+  // 이동 대상의 초점 자리. 화면 읽기에는 [child]의 이름(첨부 머리·근거 번호)으로 들린다.
+  Widget _focusTarget(_Target target, Widget child) => Focus(
+    focusNode: target.focus,
+    onFocusChange: (focused) {
+      if (!focused &&
+          _highlight == target &&
+          !(_highlightTimer?.isActive ?? false))
+        setState(() => _highlight = null);
+    },
+    child: child,
+  );
+
+  // 첨부를 부르는 이름: 순번(첨부가 둘 이상일 때만)과 파일명. 파일명이 없으면 다른 값으로 이름을 만들지 않는다.
+  (String, String) _attachmentName(CitizenDetail d, CitizenAttachment a) => (
+    d.attachments!.length > 1 ? '첨부 ${d.attachments!.indexOf(a) + 1}' : '첨부',
+    a.fileName ?? '공개하지 않는 첨부',
+  );
+
+  void _showAttachment(CitizenDetail d, CitizenAttachment a) {
+    final (ordinal, name) = _attachmentName(d, a);
+    _show(
+      _target(_attachmentTargets, d.attachments!.indexOf(a)),
+      '$ordinal $name',
+    );
   }
 
   @override
@@ -226,6 +292,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     if (widget.id != oldWidget.id || widget.snapshot != oldWidget.snapshot) {
       pending = null;
       shown = null;
+      _unfolded = false;
+      _openNames.clear();
     }
   }
 
@@ -322,7 +390,12 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
 
   /// 상세 본문(요약·본문). 목록 갱신으로 다시 부르는 동안에도 같은 모양으로 그린다.
   Widget _content(BuildContext context, Notice n) {
-    final summary = KeyedSubtree(key: summaryKey, child: _summary(context, n));
+    // 시민 공지의 용도·장소 줄·첨부·근거 묶음. 새 키가 없는 공개본은 지금과 같은 줄과 번호가 나온다.
+    final detail = n.citizen ? CitizenDetail(n.api!) : null;
+    final summary = KeyedSubtree(
+      key: summaryKey,
+      child: _summary(context, n, detail),
+    );
     if (mobile(context))
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -330,7 +403,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           _header(context, n),
           const SizedBox(height: 20),
           summary,
-          KeyedSubtree(key: contentKey, child: _body(context, n)),
+          KeyedSubtree(key: contentKey, child: _body(context, n, detail)),
         ],
       );
     // 읽는 순서: 제목 → 요약 → 공지 내용·근거. 오른쪽 카드는 한눈에 보기와 원문 보기.
@@ -338,7 +411,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
       key: contentKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [_header(context, n), _body(context, n)],
+        children: [_header(context, n), _body(context, n, detail)],
       ),
     );
     // 재배치 중 비활성화된 요소를 읽지 않도록 레이아웃 이후 참조한다.
@@ -373,8 +446,10 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                 0.0,
                 math.max(0, left - right),
               );
-              return Transform.translate(
-                offset: Offset(0, offset.toDouble()),
+              // 그림만 옮기면(Transform) 누르기 판정이 옮기기 전 자리에 남아, 스크롤한 만큼 카드 아래쪽이 눌리지 않는다.
+              // 자리 자체를 내린다. 내린 높이는 본문 높이를 넘지 않아 전체 높이는 그대로다.
+              return Padding(
+                padding: EdgeInsets.only(top: offset.toDouble()),
                 child: child,
               );
             },
@@ -385,8 +460,20 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     );
   }
 
-  Widget _summary(BuildContext context, Notice n) {
+  Widget _summary(BuildContext context, Notice n, CitizenDetail? detail) {
     final env = AppContext.of(context), saved = env.state.saved[n.id];
+    // 요약 값은 첨부를 확인한 공개본만 다시 고른다. 목록·저장 카드가 쓰는 Notice의 글자는 바꾸지 않는다.
+    final placeRows = [
+      for (final row in detail?.rows ?? const <CitizenFactRow>[])
+        if (row.place) row,
+    ];
+    final attention = detail?.attention ?? const <CitizenAttachment>[];
+    // 새 줄 이름(제출처·접수처·대상지)은 세 글자 낱말이라 글자를 200%로 키우면 이름 칸(68px)을 꽉 채워 값과 붙어 읽힌다.
+    // 장소 줄을 나눈 카드만 키운 만큼 이름과 값 사이를 띄운다. 칸 폭은 그대로라 이름의 줄바꿈('신청/기간')은 바뀌지 않고,
+    // 글자 100%와 기존 공개본은 지금과 같다.
+    final gap = placeRows.isEmpty
+        ? 0.0
+        : 12 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 1.0);
     final outdated =
         saved != null &&
         n.snapshotId != null &&
@@ -407,16 +494,58 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           const SizedBox(height: 14),
           _fact(
             '신청 기간',
-            n.applicationText ??
+            detail?.summary('application_period') ??
+                n.applicationText ??
                 (n.applyStart == null && n.deadline == null
                     ? '신청 기간 미기재'
                     : dateRange(n.applyStart, n.deadline)),
+            purpose: detail?.purpose('application_period'),
+            noted: detail?.checkNoted('application_period') ?? false,
+            gap: gap,
           ),
-          _fact('진행 기간', n.scheduleText ?? dateRange(n.start, n.end)),
-          if (n.hours != null) _fact('진행 시간', n.hours!),
-          _fact('장소', n.place ?? '장소 확인 필요'),
-          _fact('대상', n.target),
-          _fact('비용', n.costLabel),
+          _fact(
+            '진행 기간',
+            detail?.summary('occurrences') ??
+                n.scheduleText ??
+                dateRange(n.start, n.end),
+            purpose: detail?.purpose('occurrences'),
+            noted: detail?.checkNoted('occurrences') ?? false,
+            gap: gap,
+          ),
+          if (n.hours != null) _fact('진행 시간', n.hours!, gap: gap),
+          // 장소 쌍이 있으면 용도별 줄(장소·사업 대상지·방문 접수처·제출처)로 나눈다.
+          for (final row in placeRows)
+            _fact(
+              row.label,
+              row.lines.join(' · '),
+              purpose: row.purpose,
+              noted: row.checkNote != null,
+              gap: gap,
+            ),
+          if (placeRows.isEmpty)
+            _fact(
+              '장소',
+              detail?.summary('locations') ?? n.place ?? '장소 확인 필요',
+              purpose: detail?.purpose('locations'),
+              noted: detail?.checkNoted('locations') ?? false,
+              gap: gap,
+            ),
+          _fact(
+            '대상',
+            detail?.summary('target') ?? n.target,
+            noted: detail?.checkNoted('target') ?? false,
+            gap: gap,
+          ),
+          _fact(
+            '비용',
+            detail?.summary('cost') ?? n.costLabel,
+            noted: detail?.checkNoted('cost') ?? false,
+            // 아래 '첨부' 줄은 누르는 영역(44px)이 글자 위아래로 넓어 그만큼 줄인다.
+            bottom: attention.isEmpty ? 12 : 12 - _jumpInset(),
+            gap: gap,
+          ),
+          // 다 확인하지 못한 첨부가 있을 때만 생기는 줄. 누르면 원문 근거의 그 첨부로 간다.
+          if (attention.isNotEmpty) _attachmentJump(detail!, attention, gap),
           if (n.classification != null)
             _fact('조건 조회', switch (n.classification) {
               'candidate' => '시간·거리 조건이 맞는 후보',
@@ -536,19 +665,140 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     null => '서버 제공 기준',
     _ => '서버 제공 기준',
   };
-  Widget _fact(String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
+  // 요약 한 줄. 용도는 값 칸 첫 줄에 작게 두고, 화면 읽기에는 '이름 · 용도'로 한 번에 들려준다.
+  Widget _fact(
+    String label,
+    String value, {
+    String? purpose,
+    bool noted = false,
+    double bottom = 12,
+    double gap = 0,
+  }) => Padding(
+    padding: EdgeInsets.only(bottom: bottom),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
           width: 68,
-          child: Text(label, style: type(12, color: Palette.sub, height: 1.75)),
+          child: Text(
+            label,
+            semanticsLabel: purpose == null ? null : '$label · $purpose',
+            style: type(12, color: Palette.sub, height: 1.75),
+          ),
         ),
-        Expanded(child: Text(value, style: type(14, height: 1.6))),
+        if (gap > 0) SizedBox(width: gap),
+        Expanded(
+          child: purpose == null && !noted
+              ? Text(value, style: type(14, height: 1.6))
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (purpose != null)
+                      ExcludeSemantics(
+                        child: Text(
+                          purpose,
+                          style: type(12, color: Palette.sub, height: 1.75),
+                        ),
+                      ),
+                    Text(value, style: type(14, height: 1.6)),
+                    if (noted)
+                      Text('확인 필요', style: type(12, color: Palette.accent)),
+                  ],
+                ),
+        ),
       ],
     ),
   );
+
+  // 요약 '첨부' 줄의 알약 한 줄 높이(12px × 1.5 + 위아래 4px, 최소 28px)와, 누르는 영역 44px을 채우려고
+  // 알약 위아래에 더하는 높이. 글자를 키워 알약이 44px을 넘으면 0이다.
+  double _jumpPill() =>
+      math.max(28, MediaQuery.textScalerOf(context).scale(12) * 1.5 + 8);
+  double _jumpInset() => ((44 - _jumpPill()) / 2).clamp(0.0, 12.0);
+
+  // 요약 카드의 '첨부' 줄: '4개 중 1개 확인 필요 ↓'. 값만 단추이고 높이 44px을 채운다.
+  // 고정 값인 위 줄들과 구분되게 근거 단추와 같은 연노랑 알약으로 그린다(둘 다 원문 근거로 옮겨 간다).
+  Widget _attachmentJump(
+    CitizenDetail d,
+    List<CitizenAttachment> attention,
+    double gap,
+  ) {
+    final total = d.attachments!.length, count = attention.length;
+    final text = total == 1
+        ? '1개 확인 필요'
+        : count == total
+        ? '$total개 모두 확인 필요'
+        : '$total개 중 $count개 확인 필요';
+    final inset = _jumpInset();
+    // 이름 글자(한 줄 12px × 1.75)를 알약 첫 줄의 가운데 높이에 맞춘다.
+    final lead =
+        inset +
+        (_jumpPill() - MediaQuery.textScalerOf(context).scale(12) * 1.75) / 2;
+    return Padding(
+      // 다른 줄과 같은 아래 간격(12px)이 되게 한다.
+      padding: EdgeInsets.only(bottom: 12 - inset),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            // 위 줄들과 값의 왼쪽 선을, 값이 여러 줄이어도 첫 줄의 높이를 맞춘다.
+            width: 68 + gap,
+            child: Padding(
+              padding: EdgeInsets.only(top: math.max(0, lead)),
+              child: ExcludeSemantics(
+                child: Text(
+                  '첨부',
+                  style: type(12, color: Palette.sub, height: 1.75),
+                ),
+              ),
+            ),
+          ),
+          Flexible(
+            child: Pressable(
+              label: '첨부 $text, 확인이 필요한 첨부로 이동',
+              onTap: () => _showAttachment(d, attention.first),
+              borderRadius: BorderRadius.circular(14),
+              child: ExcludeSemantics(
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  padding: EdgeInsets.symmetric(vertical: inset),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 28),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Palette.soft,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            text,
+                            style: type(
+                              12,
+                              weight: FontWeight.w600,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const UiIcon('jump', size: 14),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _heading(String text, {String? note}) => Padding(
     padding: const EdgeInsets.only(top: 40, bottom: 14),
     child: Column(
@@ -568,7 +818,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
       ],
     ),
   );
-  Widget _body(BuildContext context, Notice n) {
+  Widget _body(BuildContext context, Notice n, CitizenDetail? detail) {
     final raw = n.api;
     // 시민 공지의 occurrences·locations는 FieldValue라 기존 목록 화면에 넣지 않는다.
     final occurrences = n.citizen ? [] : (raw?['occurrences'] as List?) ?? [];
@@ -576,7 +826,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final history = (raw?['history'] as List?) ?? [];
     final citizenChanges = citizenDetailChanges(raw?['citizen_history']);
     final fields = (raw?['field_values'] as Map?) ?? {};
-    final refs = sourceRefs(n);
+    // 첨부를 확인한 공개본은 첨부 문서를 원문 근거의 첨부 머리로 옮기고, 출처 카드는 본문 문서만 둔다.
+    final refs = detail?.attachments == null ? sourceRefs(n) : detail!.bodies;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -630,7 +881,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               ],
             ],
           ),
-        if (n.citizen) ..._citizenBody(raw!),
+        if (detail != null) ..._citizenBody(n, detail),
         if (raw == null && n.conditions.isNotEmpty)
           DetailSection(
             '신청 전에 확인해주세요',
@@ -851,56 +1102,33 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
 
   // 시민 공지: 공지에 나온 사실은 원문 그대로 한 줄씩, 근거는 번호를 붙여 한 번만 보여 준다.
   // 공지에 나오지 않은 항목은 하나로 묶어 반복을 줄이고, 모호한 항목은 사유와 함께 원문 확인을 권한다.
-  List<Widget> _citizenBody(Map<String, dynamic> raw) {
-    final quotes = <String, String>{
-      for (final e in (raw['evidence'] as List? ?? []).whereType<Map>())
-        if (e['evidence_id'] is String && e['quote'] is String)
-          e['evidence_id'] as String: e['quote'] as String,
-    };
-    // 근거 번호는 사실에서 처음 쓰인 순서, 그다음 쓰이지 않은 근거 순서다.
-    final order = <String>[], usedBy = <String, List<String>>{};
-    final shownFacts = <MapEntry<String, Map>>[];
-    final missing = <String>[];
-    final notApplicable = <String>[];
-    for (final entry in citizenFactLabels.entries) {
-      final field = raw[entry.key];
-      final knowledge = field is Map ? field['knowledge'] : null;
-      if (field is Map && (knowledge == 'known' || knowledge == 'ambiguous')) {
-        shownFacts.add(MapEntry(entry.value, field));
-        for (final id
-            in (field['evidence_ids'] as List? ?? []).whereType<String>())
-          if (quotes.containsKey(id)) {
-            if (!order.contains(id)) order.add(id);
-            final labels = usedBy.putIfAbsent(id, () => []);
-            if (!labels.contains(entry.value)) labels.add(entry.value);
-          }
-      } else if (knowledge == 'not_applicable') {
-        final reason = (field as Map)['reason'];
-        notApplicable.add(
-          reason is String ? '${entry.value}: $reason' : entry.value,
-        );
-      } else {
-        missing.add(entry.value);
-      }
-    }
-    for (final id in quotes.keys) if (!order.contains(id)) order.add(id);
-    final number = {for (var i = 0; i < order.length; i++) order[i]: i + 1};
-    final history = raw['citizen_history'];
+  // 첨부를 확인한 공개본은 근거를 문서별로 묶고, 첨부 파일 하나가 묶음의 머리가 된다.
+  List<Widget> _citizenBody(Notice n, CitizenDetail d) {
+    final history = n.api!['citizen_history'];
     final entries = history is Map ? history['entries'] as List? ?? [] : [];
+    final attention = d.attention;
+    bool folded(CitizenEvidenceGroup g) => d.folded.contains(g.attachment);
     return [
       DetailSection(
         '공지에서 확인한 내용',
         children: [
-          if (shownFacts.isEmpty)
+          if (d.rows.isEmpty)
             Text(
               '공지에서 확인한 항목이 없어요. 원문을 확인해주세요.',
               style: type(14, color: Palette.sub),
             ),
-          for (final fact in shownFacts)
-            _citizenFact(fact.key, fact.value, number),
+          for (final row in d.rows)
+            _citizenFact(
+              row,
+              d,
+              // 장소 줄이 여럿일 때의 공통 용도는 첫 장소 줄 위에 한 번만 둔다.
+              shared: row == d.rows.where((r) => r.place).firstOrNull
+                  ? d.placesPurpose
+                  : null,
+            ),
         ],
       ),
-      if (missing.isNotEmpty || notApplicable.isNotEmpty)
+      if (d.missing.isNotEmpty || d.notApplicable.isNotEmpty)
         Container(
           width: double.infinity,
           margin: const EdgeInsets.only(top: 20),
@@ -912,37 +1140,64 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (missing.isNotEmpty) ...[
+              // 미기재 세 갈래: 첨부를 확인하지 않은 기존 공개본 / 첨부가 없거나 모두 확인 / 다 확인하지 못한 첨부가 있음.
+              if (d.missing.isNotEmpty) ...[
                 Text(
-                  '확인한 자료에 기재되지 않은 항목',
+                  attention.isEmpty ? '확인한 자료에 기재되지 않은 항목' : '첨부파일 확인이 필요한 항목',
                   style: type(14, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
-                Text(missing.join(' · '), style: type(14, height: 1.7)),
-                const SizedBox(height: 4),
-                Text(
-                  '원문에 첨부파일이 있다면 함께 확인해 주세요.',
-                  style: type(12, color: Palette.sub),
-                ),
+                Text(d.missing.join(' · '), style: type(14, height: 1.7)),
+                if (d.attachments == null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '원문에 첨부파일이 있다면 함께 확인해 주세요.',
+                    style: type(12, color: Palette.sub),
+                  ),
+                ],
+                // 이 상자에서 할 수 있는 일은 이것 하나라 기본 단추로 둔다. 화면이 옮겨 가므로 아래 화살표와 '이동'을 쓰고,
+                // 제자리에서 펼치는 단추(⌄, '보기')와 구분한다.
+                if (attention.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  UiButton(
+                    '확인이 필요한 첨부 ${attention.length}개로 이동',
+                    icon: 'jump',
+                    onTap: () => _showAttachment(d, attention.first),
+                  ),
+                ],
               ],
-              if (missing.isNotEmpty && notApplicable.isNotEmpty)
+              if (d.missing.isNotEmpty && d.notApplicable.isNotEmpty)
                 const SizedBox(height: 14),
-              if (notApplicable.isNotEmpty) ...[
+              if (d.notApplicable.isNotEmpty) ...[
                 Text('해당 없음', style: type(14, weight: FontWeight.w600)),
                 const SizedBox(height: 6),
-                for (final text in notApplicable)
+                for (final text in d.notApplicable)
                   Text(text, style: type(13, color: Palette.sub, height: 1.7)),
               ],
             ],
           ),
         ),
-      if (order.isNotEmpty) ...[
+      if (d.number.isNotEmpty || d.grouped) ...[
         _heading(
           '원문 근거',
-          note: '위 내용을 가져온 공지 원문 문장이에요. 사실 옆 번호를 누르면 해당 문장으로 이동해요.',
+          note: d.grouped
+              ? _evidenceNote(d)
+              : '위 내용을 가져온 공지 원문 문장이에요. 사실 옆 번호를 누르면 해당 문장으로 이동해요.${d.attachments == null ? '' : ' 이 공지에는 첨부파일이 없어요.'}',
         ),
-        for (final id in order)
-          _evidence(id, number[id]!, quotes[id]!, usedBy[id]),
+        ..._evidenceGroups(n, d, d.groups.where((g) => !folded(g))),
+        if (d.folded.isNotEmpty) ...[
+          Semantics(
+            expanded: _unfolded,
+            child: UiButton(
+              _unfolded ? '접기' : '가져온 내용이 없는 첨부 ${d.folded.length}개 보기',
+              quiet: true,
+              leftAligned: true,
+              icon: _unfolded ? 'up' : 'down',
+              onTap: () => setState(() => _unfolded = !_unfolded),
+            ),
+          ),
+          if (_unfolded) ..._evidenceGroups(n, d, d.groups.where(folded)),
+        ],
       ],
       if (history is Map) ...[
         _heading('공개 이력'),
@@ -966,92 +1221,499 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     ];
   }
 
-  // 사실 한 줄: 라벨, 원문 값(목록이면 줄마다), 모호하면 사유, 근거 번호.
-  Widget _citizenFact(String label, Map field, Map<String, int> number) {
-    final value = field['value'];
-    final ambiguous = field['knowledge'] == 'ambiguous';
-    // 모호한 항목에 값이 없으면 아래 '원문 확인 필요' 안내만 둔다(같은 말을 두 번 쓰지 않게).
-    final lines = value is List
-        ? (value.isEmpty
-              ? ['없음 (명시됨)']
-              : value.map((e) => e.toString()).toList())
-        : value == null
-        ? (ambiguous ? <String>[] : ['원문 확인 필요'])
-        : [value.toString()];
-    final ids = [
-      for (final id
-          in (field['evidence_ids'] as List? ?? []).whereType<String>().toSet())
-        if (number.containsKey(id)) id,
-    ]..sort((a, b) => number[a]!.compareTo(number[b]!));
+  // 원문 근거 구역의 안내. 문장이 실린 첨부만 '가져온' 것으로 세고, 머리만 있는 첨부(열지 못함·공개하지 않음·서식)는
+  // 확인 상태만 보인다고 따로 말한다.
+  String _evidenceNote(CitizenDetail d) {
+    final total = d.attachments!.length;
+    final used = d.groups
+        .where((g) => g.attachment != null && g.ids.isNotEmpty)
+        .length;
+    final from = [
+      if (d.groups.any((g) => g.attachment == null && g.ids.isNotEmpty))
+        '공지 본문',
+      if (used > 0) used == total ? '첨부 $total개' : '첨부 $total개 중 $used개',
+    ];
+    return [
+      from.isEmpty ? '가져온 문장이 없어요.' : '${from.join('과 ')}에서 가져온 문장이에요.',
+      if (used == 0)
+        '첨부 $total개는 확인 상태만 보여요.'
+      else if (used < total)
+        '나머지 첨부는 확인 상태만 보여요.',
+      if (from.isNotEmpty) '사실 옆 근거를 누르면 해당 문장으로 이동해요.',
+    ].join(' ');
+  }
+
+  // 근거 단추 줄. 번호 순으로 한 번씩만 둔다.
+  Widget _chips(Iterable<String> ids, CitizenDetail d) => Wrap(
+    spacing: 6,
+    runSpacing: 6,
+    children: [
+      for (final id in ids)
+        _EvidenceChip(
+          d.number[id]!,
+          tail: d.tails[id],
+          onTap: () =>
+              _show(_target(_evidenceTargets, id), '근거 ${d.number[id]}'),
+        ),
+    ],
+  );
+
+  // 사실 한 줄: 라벨(·용도), 원문 값(목록이면 줄마다), 모호하면 사유, 확인 필요 메모, 근거 단추.
+  // [shared]는 이 줄부터 이어지는 장소 줄들에 함께 걸리는 용도다(줄 이름들 위에 한 번).
+  Widget _citizenFact(CitizenFactRow row, CitizenDetail d, {String? shared}) {
+    List<String> numbered(Iterable<String> all) => [
+      for (final id in all.toSet())
+        if (d.number.containsKey(id)) id,
+    ]..sort((a, b) => d.number[a]!.compareTo(d.number[b]!));
+    final ids = numbered(row.evidenceIds);
+    // 충돌: 첨부를 확인한 공개본에서 모호한 사실의 근거 문장이 두 가지 이상이면, 값 대신 문장을 같은 무게로 나란히 둔다.
+    final sides = <String, List<String>>{};
+    if (row.ambiguous && d.attachments != null)
+      for (final id in ids)
+        sides.putIfAbsent(d.evidence[id]!['quote'] as String, () => []).add(id);
     final small = mobile(context);
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final line in lines)
+        // 넓은 화면은 이름 칸(96px)을 그대로 두고 내용 칸 첫 줄에 용도를 둔다.
+        if (!small && row.purpose != null)
+          Text(row.purpose!, style: type(13, height: 1.95)),
+        for (final (index, line) in row.lines.indexed) ...[
           SelectableText(line, style: type(15, height: 1.7)),
-        if (ambiguous)
+          // 근거가 서로 다른 장소는 장소마다 제 근거 단추를 바로 아래에 둔다.
+          if (row.lineEvidence != null)
+            Padding(
+              padding: EdgeInsets.only(
+                top: 6,
+                bottom: index == row.lines.length - 1 ? 0 : 12,
+              ),
+              child: _chips(numbered(row.lineEvidence![index]), d),
+            ),
+        ],
+        if (row.other)
           Padding(
-            padding: EdgeInsets.only(top: lines.isEmpty ? 0 : 4),
+            padding: const EdgeInsets.only(top: 2),
             child: Text(
-              '원문 확인 필요${field['reason'] is String ? ' · ${field['reason']}' : ''}',
+              '신청·진행 일정과는 다른 기간이에요.',
+              style: type(12, color: Palette.sub),
+            ),
+          ),
+        if (row.ambiguous)
+          Padding(
+            padding: EdgeInsets.only(top: row.lines.isEmpty ? 0 : 4),
+            child: Text(
+              '원문 확인 필요${row.reason == null ? '' : ' · ${row.reason}'}',
               style: type(
-                lines.isEmpty ? 14 : 12,
+                row.lines.isEmpty ? 14 : 12,
                 color: Palette.red,
                 height: 1.6,
               ),
             ),
           ),
-        if (ids.isNotEmpty)
+        // 값이 없는 '원문 확인 필요'(빨강)와 달리, 값은 근거대로 맞고 다른 표기가 있다는 뜻이라 강조색으로 둔다.
+        if (row.checkNote != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '확인 필요 · ${row.checkNote}',
+              style: type(12, color: Palette.accent),
+            ),
+          ),
+        if (sides.length > 1)
+          _conflict(sides, d)
+        else if (ids.isNotEmpty && row.lineEvidence == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final id in ids)
-                  _EvidenceChip(number[id]!, onTap: () => _showEvidence(id)),
-              ],
-            ),
+            child: _chips(ids, d),
           ),
       ],
     );
+    final names = [
+      for (final r in d.rows)
+        if (r.place) r.label,
+    ].join('·');
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Palette.line)),
       ),
-      child: small
+      child: shared != null
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: type(12, color: Palette.sub)),
-                const SizedBox(height: 4),
-                content,
+                // 줄 하나일 때의 '이름 · 용도'와 같은 모양으로, 걸리는 줄 이름을 모두 적는다.
+                Text.rich(
+                  TextSpan(
+                    text: names,
+                    children: [
+                      TextSpan(
+                        text: ' · $shared',
+                        style: const TextStyle(color: Palette.ink),
+                      ),
+                    ],
+                  ),
+                  style: type(small ? 12 : 13, color: Palette.sub),
+                ),
+                const SizedBox(height: 10),
+                _citizenFactLine(row, content, small),
               ],
             )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 96,
-                  child: Text(
-                    label,
-                    style: type(13, color: Palette.sub, height: 1.95),
+          : _citizenFactLine(row, content, small),
+    );
+  }
+
+  // 사실 한 줄의 이름과 내용 배치(좁은 화면은 위아래, 넓은 화면은 이름 칸 96px).
+  Widget _citizenFactLine(CitizenFactRow row, Widget content, bool small) =>
+      small
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            row.purpose == null
+                ? Text(row.label, style: type(12, color: Palette.sub))
+                : Text.rich(
+                    TextSpan(
+                      text: row.label,
+                      children: [
+                        TextSpan(
+                          text: ' · ${row.purpose}',
+                          style: const TextStyle(color: Palette.ink),
+                        ),
+                      ],
+                    ),
+                    style: type(12, color: Palette.sub),
                   ),
-                ),
-                Expanded(child: content),
-              ],
+            const SizedBox(height: 4),
+            content,
+          ],
+        )
+      : Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 96,
+              child: Text(
+                row.label,
+                style: type(13, color: Palette.sub, height: 1.95),
+              ),
             ),
+            Expanded(child: content),
+          ],
+        );
+
+  // 서로 다른 원문 문장을 카드로 나란히 둔다. 어느 쪽이 맞는지 정해지지 않았으므로 모양·크기·굵기가 모두 같고 화살표가 없다.
+  Widget _conflict(Map<String, List<String>> sides, CitizenDetail d) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: Semantics(
+      container: true,
+      label: '서로 다른 원문 문장 ${sides.length}가지',
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // '달라진 내용'의 전후 비교와 같은 기준: 좁거나 글자를 키웠으면 위아래로 쌓는다.
+          final narrow =
+              constraints.maxWidth <
+              24 * MediaQuery.textScalerOf(context).scale(16);
+          final cards = [
+            for (final side in sides.entries)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: Palette.background,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      evidenceText(side.key),
+                      style: type(14, height: 1.7),
+                    ),
+                    const SizedBox(height: 8),
+                    _chips(side.value, d),
+                  ],
+                ),
+              ),
+          ];
+          return narrow
+              ? Column(
+                  children: [
+                    for (final (index, card) in cards.indexed) ...[
+                      if (index > 0) const SizedBox(height: 8),
+                      card,
+                    ],
+                  ],
+                )
+              : IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (index, card) in cards.indexed) ...[
+                        if (index > 0) const SizedBox(width: 8),
+                        Expanded(child: card),
+                      ],
+                    ],
+                  ),
+                );
+        },
+      ),
+    ),
+  );
+
+  // 원문 근거의 묶음들: 본문 머리 또는 첨부 머리, 그 아래 그 문서에서 가져온 문장.
+  List<Widget> _evidenceGroups(
+    Notice n,
+    CitizenDetail d,
+    Iterable<CitizenEvidenceGroup> groups,
+  ) {
+    final out = <Widget>[];
+    CitizenEvidenceGroup? previous;
+    for (final group in groups) {
+      // 머리 위 여백. 좁은 화면에서 문장 없이 열기 단추로 끝난 첨부 뒤에는 단추 아래 빈 높이(약 15px)만큼 줄여
+      // 머리끼리 벌어지지 않게 한다.
+      final after = previous?.attachment;
+      final lead = previous == null
+          ? 0.0
+          : mobile(context) &&
+                after != null &&
+                previous.ids.isEmpty &&
+                !after.restricted
+          ? 8.0
+          : 22.0;
+      if (group.heading != null)
+        out.add(
+          Padding(
+            // 첨부 머리는 글자 위에 강조 바탕용 6px이 더 있다. 본문 머리도 같은 높이에서 시작한다.
+            padding: EdgeInsets.only(
+              top: previous == null ? 0 : lead + 6,
+              bottom: 8,
+            ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                group.heading!,
+                style: type(14, weight: FontWeight.w600),
+              ),
+            ),
+          ),
+        );
+      if (group.attachment != null)
+        out.add(_attachmentHead(n, d, group.attachment!, top: lead));
+      for (final id in group.ids) out.add(_evidence(id, d));
+      previous = group;
+    }
+    return out;
+  }
+
+  // 첨부 머리: 이름, 아이콘+상태 글자(·역할), 사유, 열기 단추. 상태는 색만으로 구분하지 않는다.
+  Widget _attachmentHead(
+    Notice n,
+    CitizenDetail d,
+    CitizenAttachment a, {
+    required double top,
+  }) {
+    final index = d.attachments!.indexOf(a);
+    final target = _target(_attachmentTargets, index);
+    final active = _highlight == target, small = mobile(context);
+    final (ordinal, name) = _attachmentName(d, a);
+    final long = name.length > 60, open = _openNames.contains(index);
+    final (icon, color, status) = a.restricted
+        ? ('lock', Palette.sub, '내용을 공개하지 않아요')
+        : switch (a.readStatus) {
+            'read' => ('check', Palette.green, '확인했어요'),
+            'partial' => ('partial', Palette.accent, '일부만 확인했어요'),
+            'failed' => ('close', Palette.red, '열지 못했어요'),
+            _ => ('clock', Palette.sub, '아직 확인하지 못했어요'),
+          };
+    final refs = sourceRefs(n);
+    Map<String, dynamic>? source(String? version) => version == null
+        ? null
+        : refs.where((s) => s['document_version_id'] == version).firstOrNull;
+    // 확인한 날짜는 그 첨부 문서 출처의 확인 시각(한국 시각, 날짜만)이다.
+    final verified = kstText(source(a.documentVersionId)?['last_verified_at']);
+    final when =
+        a.restricted ||
+            verified == '미기재' ||
+            !const {'read', 'partial'}.contains(a.readStatus)
+        ? ''
+        : '${verified.split(' ').first} ';
+    final role = attachmentRoleLabels[a.role];
+    final line = MediaQuery.textScalerOf(context).scale(12) * 1.6;
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _focusTarget(
+          target,
+          Semantics(
+            header: true,
+            label: [ordinal, name, ?role, '$when$status'].join(', '),
+            child: ExcludeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(
+                    TextSpan(
+                      text: '$ordinal  ',
+                      children: [
+                        TextSpan(
+                          text: name,
+                          style: a.fileName == null
+                              ? null
+                              : const TextStyle(
+                                  color: Palette.ink,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                        ),
+                      ],
+                    ),
+                    style: type(14, color: Palette.sub, height: 1.55),
+                    maxLines: long && !open ? 2 : null,
+                    overflow: long && !open ? TextOverflow.ellipsis : null,
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.only(top: (line - 15) / 2),
+                        child: UiIcon(icon, size: 15, color: color),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text.rich(
+                          TextSpan(
+                            text: '$when$status',
+                            children: [
+                              if (role != null)
+                                TextSpan(
+                                  text: ' · $role',
+                                  style: const TextStyle(
+                                    color: Palette.sub,
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          style: type(12, weight: FontWeight.w500),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (a.statusReason != null)
+          Text(a.statusReason!, style: type(12, color: Palette.sub)),
+      ],
+    );
+    // 60자를 넘는 이름만 두 줄로 줄이고, 단추로 모두 볼 수 있게 한다.
+    final toggle = !long
+        ? null
+        : Semantics(
+            expanded: open,
+            child: UiButton(
+              open ? '이름 줄이기' : '이름 전체 보기',
+              quiet: true,
+              leftAligned: true,
+              icon: open ? 'up' : 'down',
+              onTap: () => setState(
+                () => open ? _openNames.remove(index) : _openNames.add(index),
+              ),
+            ),
+          );
+    // 공개하지 않기로 한 자료로 가는 길은 만들지 않는다. 주소가 없으면 부모 공고의 상세로 안내한다.
+    final url = a.officialUrl;
+    final button = a.restricted
+        ? null
+        : UiButton(
+            url == null ? '원문 공고에서 보기' : '파일 열기',
+            semanticLabel: '$name ${url == null ? '원문 공고에서 보기' : '파일 열기'}',
+            quiet: true,
+            leftAligned: true,
+            icon: 'external',
+            onTap: () => unawaited(
+              showSource(
+                context,
+                n,
+                source: url == null
+                    ? source(a.parentVersionId) ?? d.bodies.firstOrNull
+                    : {'url': url},
+                opened: url == null
+                    ? '원문을 새 탭에서 열었어요. 열리지 않으면 원문 주소 확인·복사를 이용해주세요.'
+                    : '첨부를 새 탭에서 열었어요. 열리지 않으면 원문 공고에서 확인해주세요.',
+              ),
+            ),
+          );
+    return Padding(
+      key: target.key,
+      padding: EdgeInsets.only(top: top, bottom: 8),
+      // 글자는 본문 왼쪽 선에 맞추고, 이동했을 때의 강조 바탕만 양옆으로 8px 넓게 그린다.
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: -8,
+            right: -8,
+            top: 0,
+            bottom: 0,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              decoration: BoxDecoration(
+                color: active ? Palette.soft : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: active ? Palette.focus : Colors.transparent,
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            // 좁은 화면은 단추를 상태 아래 한 줄에 나란히, 넓은 화면은 열기 단추를 이름 줄 오른쪽 끝에 둔다.
+            child: small || button == null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      info,
+                      if (button != null || toggle != null)
+                        Wrap(spacing: 14, children: [?button, ?toggle]),
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [info, ?toggle],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      button,
+                    ],
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
   // 원문 근거 한 문장. 맨 앞 목록 기호 하나만 떼고 글자는 원문 그대로 둔다(evidenceText).
-  Widget _evidence(String id, int no, String quote, List<String>? usedBy) {
-    final text = evidenceText(quote);
-    final active = _highlight == id;
+  // 문서별로 묶은 화면에서는 인용 위에 위치('4항', '1쪽 표1 2행 2열')를 한 줄 붙인다.
+  Widget _evidence(String id, CitizenDetail d) {
+    final e = d.evidence[id]!, no = d.number[id]!, usedBy = d.usedBy[id];
+    final text = evidenceText(e['quote'] as String);
+    final attachment = d.attachmentOf[id];
+    final where = d.grouped ? locatorText(e['locator']) : '';
+    final target = _target(_evidenceTargets, id);
+    final active = _highlight == target;
     return AnimatedContainer(
-      key: _evidenceKeys.putIfAbsent(id, GlobalKey.new),
+      key: target.key,
       duration: const Duration(milliseconds: 250),
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 10),
@@ -1088,9 +1750,26 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Semantics(
-                  label: '근거 $no',
-                  child: SelectableText(text, style: type(14, height: 1.85)),
+                // 위치는 아래 화면 읽기 이름에 파일명과 함께 들어가므로 따로 읽지 않는다.
+                if (where.isNotEmpty)
+                  ExcludeSemantics(
+                    child: Text(
+                      where,
+                      style: type(12, weight: FontWeight.w600),
+                    ),
+                  ),
+                _focusTarget(
+                  target,
+                  Semantics(
+                    label: [
+                      '근거 $no',
+                      if (attachment != null)
+                        ['첨부', ?attachment.fileName, where].join(' ').trim()
+                      else if (where.isNotEmpty)
+                        where,
+                    ].join(', '),
+                    child: SelectableText(text, style: type(14, height: 1.85)),
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -1193,14 +1872,19 @@ List<({String before, String after, String label})> citizenDetailChanges(
       history['entries'] is! List)
     return [];
   final changes = <({String before, String after, String label})>[];
-  String? display(Map notice, String key) {
+  // [stated]가 true면 사실값·상태만 본다(변경 여부 판단). false면 그 시점의 첨부 상태로 미기재 문구를 골라
+  // 요약 카드와 같은 글자가 나온다. 판독 상태만 바뀐 발행은 사실이 그대로라 변경 줄이 생기지 않는다.
+  String? display(Map notice, String key, {bool stated = false}) {
     final value = notice[key];
     if (key == 'title') return value is String ? value : null;
     if (key == 'categories')
       return value is List
           ? value.map((v) => categories[citizenCategories[v]] ?? v).join(' · ')
           : null;
-    return citizenFactText(value);
+    return citizenFactText(
+      value,
+      attachments: stated ? null : notice['attachments'],
+    );
   }
 
   for (final entry in (history['entries'] as List).whereType<Map>()) {
@@ -1214,13 +1898,17 @@ List<({String before, String after, String label})> citizenDetailChanges(
       'categories': '분야',
       ...citizenFactLabels,
     }.entries) {
-      final before = display(oldNotice, field.key),
-          after = display(newNotice, field.key);
+      final before = display(oldNotice, field.key, stated: true),
+          after = display(newNotice, field.key, stated: true);
       if (before == null || after == null || before == after) continue;
+      // 장소가 한 가지 용도뿐이면 위 사실 줄과 같은 이름(제출처·방문 접수처 등)으로 부른다.
+      final name = field.key == 'locations'
+          ? placeLabel(newNotice[field.key]) ?? field.value
+          : field.value;
       changes.add((
-        before: before,
-        after: after,
-        label: '${field.value} · ${kstText(entry['published_at'])}',
+        before: display(oldNotice, field.key)!,
+        after: display(newNotice, field.key)!,
+        label: '$name · ${kstText(entry['published_at'])}',
       ));
     }
   }
@@ -1294,33 +1982,51 @@ class DetailActions extends StatelessWidget {
 const _evidenceInk = Color(0xffa8461f);
 
 /// 사실 옆 '근거 n' 단추. 누르면 원문 근거의 해당 문장으로 이동한다(포커스·누름 표시는 Pressable).
+/// 첨부를 확인한 공개본은 뒤에 출처 꼬리표('근거 4 · 첨부 4항')를 붙여 나온 곳을 스스로 말한다.
 class _EvidenceChip extends StatelessWidget {
   final int number;
+  final String? tail;
   final VoidCallback onTap;
-  const _EvidenceChip(this.number, {required this.onTap});
+  const _EvidenceChip(this.number, {required this.onTap, this.tail});
   @override
-  Widget build(BuildContext context) => Pressable(
-    label: '근거 $number 보기',
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(14),
-    child: ExcludeSemantics(
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 28),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: Palette.soft,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Text(
-          '근거 $number',
-          style: type(
-            12,
-            color: _evidenceInk,
-            weight: FontWeight.w600,
-            height: 1.5,
+  Widget build(BuildContext context) {
+    final style = type(
+      12,
+      color: _evidenceInk,
+      weight: FontWeight.w600,
+      height: 1.5,
+    );
+    return Pressable(
+      label: '근거 $number 보기${tail == null ? '' : ', $tail'}',
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: ExcludeSemantics(
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 28),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: Palette.soft,
+            borderRadius: BorderRadius.circular(14),
           ),
+          child: tail == null
+              ? Text('근거 $number', style: style)
+              : Text.rich(
+                  TextSpan(
+                    text: '근거 $number · ',
+                    children: [
+                      TextSpan(
+                        text: tail,
+                        style: const TextStyle(
+                          color: Palette.ink,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                  style: style,
+                ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

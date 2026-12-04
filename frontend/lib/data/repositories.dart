@@ -328,6 +328,9 @@ class CitizenNoticeRepository implements NoticeRepository {
     if (result['snapshot_id'] != selected)
       throw const ApiFailure('SNAPSHOT_MISMATCH', '선택한 공개본과 상세의 버전이 달라요.');
     final data = result['data'] as Map<String, dynamic>;
+    // 공개하지 않는 첨부의 내용이 섞였을 수 있는 응답은 일부만 가려 보이지 않고 통째로 거부한다.
+    if (restrictedAttachmentLinked((data['notice'] as Map)['attachments']))
+      throw const ApiFailure('PROTOCOL_ERROR', '상세 응답을 읽지 못했어요.');
     // 장소는 부가 정보라 상세 본문을 기다리게 하지 않는다. 목록이 받은 같은 공개본의 장소만 쓰고,
     // 없으면 지역 미확인으로 보인다(목록이 반영되면 AppState가 상세를 다시 불러 지역이 맞춰진다).
     final places = _placesSnapshot == selected ? _placesData : null;
