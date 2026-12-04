@@ -216,8 +216,10 @@ class Doc:
             raise Stop("block_limit")
         self.size += size
         marker, style, value = numbering(text, bare)
-        if kind == "ocr_line" and (extra.get("confidence") or 0) < OCR_NUMBER_CONFIDENCE:
+        if marker and kind == "ocr_line" and (extra.get("confidence") or 0) < OCR_NUMBER_CONFIDENCE:
             marker = None  # 잘못 읽었을 수 있는 OCR 줄의 번호는 쓰지 않는다
+            if track:
+                self.outline.clear()  # 새 항인지 확정 못 했으니 이 줄과 뒤 줄이 앞 항을 물려받지 않게 끊는다
         title_cell = kind == "table_cell" and location.get("row") == 1 and location.get("col") == 1
         if (track or title_cell) and boundary(text, marker, layout=bare):
             self.reset()  # 새 문서·서식·별지는 앞 공고의 번호를 물려받지 않는다
@@ -245,6 +247,7 @@ class Doc:
             pass  # 첨부 목록 "2. …"~"8. …"은 본문 항 번호가 아니다
         elif marker and style == "N" and track and self.outline and self.outline[0][0] != "N":
             marker = None  # 다른 번호 항 아래의 점 없는 숫자("1   중앙도서관")는 표 연번이라 본문 번호로 보지 않는다
+            self.outline.clear()  # 표가 어느 항까지 이어지는지 확정 못 하므로 뒤 줄도 앞 항을 물려받지 않는다
         elif marker and style in _STRICT and not _continues(self.outline if track else [], style, value):
             marker = None  # 이어지지 않는 번호(약칭 "(사)", 표의 연번)는 번호로 보지 않는다
             if track:

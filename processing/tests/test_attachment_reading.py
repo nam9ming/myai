@@ -502,22 +502,31 @@ class NumberingTest(unittest.TestCase):
                          [(["1."], False), (["1.", "가."], False)])  # 줄이 바뀐 근거 문장은 인용 머리가 아니다
         long = run("2. 자격", "「국가공무원법」제33조(결격사유)", *["조문 내용 줄"] * 45)
         self.assertEqual((long.blocks[40]["outline"], long.blocks[40].get("quoted")), (["2."], True))
-        self.assertEqual((long.blocks[41]["outline"], long.blocks[41].get("quoted")), ([], None))  # 끝을 확정 못 하면 비운다
+        # 끝을 확정 못 하면 그 뒤 줄들은 비우고, 법령 번호("3.")도 공고 항으로 쌓지 않는다
+        long = run("2. 자격", "「국가공무원법」제33조(결격사유)", *["조문 내용 줄"] * 45, "3. 다른 법령의 규정에 의하여 공무원의 신분을 가진 자", "○ 비고")
+        self.assertEqual([(b["outline"], b.get("quoted")) for b in long.blocks[41:]], [([], None)] * 8)
         boxes = base.Doc(time.monotonic() + 10)
         base.box_heading(boxes, [(1, 1, "1"), (1, 2, "모집 개요")])
         boxes.add("paragraph", "❍ 대상", {"n": 1})
         base.box_heading(boxes, [(1, 1, "3"), (1, 2, "접수 및 선정")])  # 원문에 2가 없다
         boxes.add("paragraph", "❍ 접수기간", {"n": 2})
-        self.assertEqual([b["outline"] for b in boxes.blocks], [["1"], []])
+        boxes.add("paragraph", "❍ 선정 발표", {"n": 3})
+        self.assertEqual([b["outline"] for b in boxes.blocks], [["1"], [], []])  # 기각한 상자 뒤 줄들도 "1"을 물려받지 않는다
         self.assertFalse(base.box_heading(boxes, [(1, 1, "1"), (1, 2, "일반"), (1, 3, "5만 원")]))  # 표 행
-        serials = run("4. 신청 방법", "|1   중앙도서관", "|2   시립도서관")
-        self.assertEqual([b["outline"] for b in serials.blocks], [["4."]] * 3)  # 표 연번은 본문 번호가 아니다
+        serials = run("4. 신청 방법", "|1   중앙도서관", "|2   시립도서관", "○ 접수처")
+        self.assertEqual([b["outline"] for b in serials.blocks], [["4."], [], [], []])  # 표 연번에서 맥락을 끊는다
         annex = run("[붙임 1] 모집 공고문", "1. 사업개요", "가. 대상", "2. 신청자격")
         self.assertEqual([(b["outline"], b.get("attachment_list", False)) for b in annex.blocks],
                          [([], False), (["1."], False), (["1.", "가."], False), (["2."], False)])
         listing = run("4. 제출", "|붙임  1. 일정표 1부.", "|2. 안내문 1부.", "|1. 사업개요")
         self.assertEqual([(b["outline"], b.get("attachment_list", False)) for b in listing.blocks],
                          [(["4."], False), ([], True), ([], True), (["1."], False)])  # 이어지지 않는 번호에서 목록이 닫힌다
+        unlisted = run("3. 제출", "|붙임  1. 일정표 1부.", "※ 일정은 바뀔 수 있음", "문의 031-000-0000")
+        self.assertEqual([b["outline"] for b in unlisted.blocks], [["3."], [], [], []])  # 닫히지 않은 목록 뒤도 "3."이 아니다
+        ocr = base.Doc(time.monotonic() + 10)
+        for text, score in (("1. 개요", 90.0), ("2. 신청", 40.0), ("신청 기간 안내", 90.0), ("접수처 안내", 90.0)):
+            ocr.add("ocr_line", text, {"line": len(ocr.blocks) + 1}, confidence=score)
+        self.assertEqual([b["outline"] for b in ocr.blocks], [["1."], [], [], []])  # 저신뢰 번호 줄에서 끊는다
         form = run("참가신청서")
         form.reset()  # 구역이 바뀌었다
         form.add("paragraph", "1. 접수 기간", {"n": 2})
