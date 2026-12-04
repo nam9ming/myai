@@ -84,28 +84,31 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
-            _section(
-              '연령대 · 선택',
-              '세부 자격을 확정하는 기준이 아닌 추천 참고 정보예요.',
-              _choices(
-                ages,
-                d.age,
-                (v) => setState(
-                  () => draft = d.copyWith(age: v == '선택 안 함' ? '' : v),
+            // 연령·성별은 api 공지의 순서·자격에 쓰이지 않아 숨긴다. 예전에 저장한 값은 읽어 그대로 둔다.
+            if (app.mode != 'api') ...[
+              _section(
+                '연령대 · 선택',
+                '세부 자격을 확정하는 기준이 아닌 추천 참고 정보예요.',
+                _choices(
+                  ages,
+                  d.age,
+                  (v) => setState(
+                    () => draft = d.copyWith(age: v == '선택 안 함' ? '' : v),
+                  ),
                 ),
               ),
-            ),
-            _section(
-              '성별 · 선택',
-              '성별은 현재 추천 순서나 신청 자격 판정에 사용하지 않아요.',
-              _choices(
-                genders,
-                d.gender,
-                (v) => setState(
-                  () => draft = d.copyWith(gender: v == '선택 안 함' ? '' : v),
+              _section(
+                '성별 · 선택',
+                '성별은 현재 추천 순서나 신청 자격 판정에 사용하지 않아요.',
+                _choices(
+                  genders,
+                  d.gender,
+                  (v) => setState(
+                    () => draft = d.copyWith(gender: v == '선택 안 함' ? '' : v),
+                  ),
                 ),
               ),
-            ),
+            ],
             _section(
               '위치 사용',
               '위치 권한은 선택 사항이에요. 지금은 위치로 지역을 자동 판별하거나 거리순으로 계산하지 않아요. 정확한 좌표는 저장하지 않아요.',

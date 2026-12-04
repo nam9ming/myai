@@ -809,7 +809,15 @@ class NoticeCard extends StatefulWidget {
   final String? focus;
   // 홈 미리보기: 좁은 화면에서 대상·일정·비용 글을 2줄로 줄인다(화면 읽기와 상세에는 전체 글이 남는다).
   final bool clamp;
-  const NoticeCard(this.notice, {super.key, this.focus, this.clamp = false});
+  // 이 카드가 목록에 든 이유(검색 일치 위치·내 관심순 이유). 없으면 줄을 만들지 않는다.
+  final String? note;
+  const NoticeCard(
+    this.notice, {
+    super.key,
+    this.focus,
+    this.clamp = false,
+    this.note,
+  });
   @override
   State<NoticeCard> createState() => _NoticeCardState();
 }
@@ -839,6 +847,16 @@ class _NoticeCardState extends State<NoticeCard> {
           '${n.agency} · ${n.districtLabelFor(widget.focus)}',
           style: type(small ? 10 : 11, color: Palette.sub),
         ),
+        if (n.otherCategories.isNotEmpty)
+          Text(
+            '관련 분야: ${n.allCategories.map((c) => categories[c] ?? c).join(', ')}',
+            style: type(small ? 10 : 11, color: Palette.sub),
+          ),
+        if (widget.note != null)
+          Text(
+            widget.note!,
+            style: type(small ? 10 : 11, color: Palette.green),
+          ),
         const SizedBox(height: 6),
         ConstrainedBox(
           constraints: BoxConstraints(
@@ -1004,6 +1022,8 @@ class NoticeGrid extends StatefulWidget {
   final String? focus;
   // 홈 미리보기 카드([NoticeCard.clamp]).
   final bool clamp;
+  // 카드마다 덧붙일 한 줄(NoticeCard.note).
+  final String? Function(Notice)? note;
   const NoticeGrid(
     this.notices, {
     super.key,
@@ -1012,6 +1032,7 @@ class NoticeGrid extends StatefulWidget {
     this.memory,
     this.focus,
     this.clamp = false,
+    this.note,
   });
   @override
   State<NoticeGrid> createState() => _NoticeGridState();
@@ -1067,6 +1088,7 @@ class _NoticeGridState extends State<NoticeGrid> {
                           key: ValueKey(visible[i].id),
                           focus: widget.focus,
                           clamp: widget.clamp,
+                          note: widget.note?.call(visible[i]),
                         ),
                       ),
                     ],

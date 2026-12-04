@@ -5,6 +5,8 @@ import 'app_state.dart';
 class AppContext extends InheritedWidget {
   final AppState state;
   final void Function(String path, Map<String, String> params) navigate;
+  // 지금 화면의 주소만 바꾼다(뒤로 가기 기록을 늘리지 않는다).
+  final void Function(String path, Map<String, String> params) replace;
   final VoidCallback back;
   final void Function(String message) toast;
   final Future<void> Function() region;
@@ -26,6 +28,7 @@ class AppContext extends InheritedWidget {
     this.returnFocus,
     this.markReturn = _ignore,
     this.backTo = _ignoreBack,
+    this.replace = _ignoreBack,
     required super.child,
   });
   void go(String path, [Map<String, String> params = const {}]) =>

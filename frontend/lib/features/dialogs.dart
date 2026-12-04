@@ -188,8 +188,11 @@ class _FilterDialogState extends State<_FilterDialog> {
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
               key: ValueKey(draft.district),
+              // 동네를 비우면(초기화) 목록이 관심 동네를 쓰므로 그 값을 보인다.
               initialValue: widget.state.districts.contains(draft.district)
                   ? draft.district
+                  : widget.state.mode == 'api'
+                  ? widget.state.settings.district
                   : citywide,
               decoration: const InputDecoration(labelText: '동네'),
               isExpanded: true,

@@ -120,6 +120,10 @@ class Notice {
   final String? scope;
   final List<String> districts;
   final List<NoticePlace> places;
+  // 첫 분야(category) 밖의 관련 분야. 여러 분야 공지가 각 분야 탭에 한 번씩 나오게 한다.
+  final List<String> otherCategories;
+  // 공지가 인용한 공개 출처의 게시일 중 가장 늦은 날(최신순 기준). 재확인·수집 시각은 쓰지 않는다.
+  final DateTime? publishedDate;
   const Notice({
     required this.id,
     required this.category,
@@ -158,6 +162,8 @@ class Notice {
     this.scope,
     this.districts = const [],
     this.places = const [],
+    this.otherCategories = const [],
+    this.publishedDate,
   });
   factory Notice.fromPrototype(Map<String, dynamic> j) => Notice(
     id: j['id'],
@@ -241,6 +247,11 @@ class Notice {
 
     // title·categories는 사람 검토에서 확정한 값이다(FieldValue가 아님). 사실 12개만 FieldValue다.
     final categoryValues = (j['categories'] as List? ?? []).whereType<String>();
+    final appCategories = categoryValues
+        .map((c) => citizenCategories[c])
+        .whereType<String>()
+        .toSet()
+        .toList();
     final ids = (j['source_version_ids'] as List? ?? [])
         .whereType<String>()
         .toSet();
@@ -300,12 +311,9 @@ class Notice {
     if (history != null) raw['citizen_history'] = history;
     return Notice(
       id: j['event_id'] as String,
-      category:
-          categoryValues
-              .map((c) => citizenCategories[c])
-              .whereType<String>()
-              .firstOrNull ??
-          'unknown',
+      category: appCategories.firstOrNull ?? 'unknown',
+      otherCategories: appCategories.skip(1).toList(),
+      publishedDate: published,
       title: j['title'] is String ? j['title'] as String : '제목 확인 필요',
       lastDate: lastDate,
       // 시작일을 못 읽으면 비워 둔다('접수 중'으로 보이지 않는다).
@@ -416,6 +424,58 @@ class Notice {
         ? focus
         : districts.first;
     return districts.length == 1 ? first : '$first 외 ${districts.length - 1}곳';
+  }
+
+  /// 첫 분야와 관련 분야 전체.
+  List<String> get allCategories => [category, ...otherCategories];
+
+  /// 공지 지역에 [selected] 읍면동이 확인됐는지. 안성시 전체 적용(전역)·지역 미상은 동네 일치가 아니다.
+  bool confirmedIn(String selected) =>
+      selected != citywide &&
+      (scope != null || citizen
+          ? scope == 'places' && districts.contains(selected)
+          : district == selected);
+
+  /// 검색 대상(이름, 글). 시민 공지는 공개된 사실 가운데 원문에 있는(known) 값만 쓴다.
+  List<(String, String)> get searchFields {
+    if (!citizen)
+      return [
+        ('제목', title),
+        ('기관', agency),
+        ('대상', target),
+        ('지역', [districtLabel, ...districts].join(' ')),
+        for (final tag in tags) ('태그', tag),
+      ];
+    final publishers = (api!['source_refs'] as List? ?? [])
+        .whereType<Map>()
+        .map((s) => s['publisher'])
+        .whereType<String>();
+    return [
+      ('제목', title),
+      ('기관', publishers.join(' ')),
+      ('지역', [if (scope == 'citywide') citywide, ...districts].join(' ')),
+      for (final e in citizenFactLabels.entries)
+        if (api![e.key] case {'knowledge': 'known', 'value': final value})
+          (e.value, value is List ? value.join(' ') : '${value ?? ''}'),
+    ];
+  }
+
+  /// 검색어를 공백으로 나눠 모든 낱말이 어느 필드엔가 들어 있으면 일치한 필드 이름을, 아니면 null을 준다.
+  List<String>? matchedFields(String q) {
+    final terms = q.toLowerCase().split(RegExp(r'\s+')).where((t) => t != '');
+    final fields = [
+      for (final (label, text) in searchFields) (label, text.toLowerCase()),
+    ];
+    final hits = <String>{};
+    for (final term in terms) {
+      final found = fields.where((f) => f.$2.contains(term)).map((f) => f.$1);
+      if (found.isEmpty) return null;
+      hits.addAll(found);
+    }
+    return [
+      for (final (label, _) in fields)
+        if (hits.remove(label)) label,
+    ];
   }
 
   String get costLabel => cost == null
@@ -536,6 +596,9 @@ String factText(dynamic value, {String fallback = '미기재 · 확인 필요'})
 }
 
 class NoticeQuery {
+  // district가 ''이면 주소에 동네가 없는 것이다. 목록은 이 브라우저의 관심 동네를 쓰고,
+  // 주소에 '안성시 전체'가 있으면 그것이 관심 동네보다 앞선다.
+  // sort: latest(최신순, 기본) · relevant(내 관심순) · deadline · start.
   // past: 지난 소식 보기. ''(숨김), '1'(지금 소식 뒤에 함께), 'only'(지난 소식만). 주소 값과 같다.
   // due: 신청 마감 조회. ''(없음), '7d'(오늘부터 7일), 'YYYY-MM-DD'(그날 마감). 홈 일정표가 여는 목록이다.
   final String category, q, period, district, sort, past, due;
@@ -544,8 +607,8 @@ class NoticeQuery {
     this.category = 'all',
     this.q = '',
     this.period = 'all',
-    this.district = citywide,
-    this.sort = 'relevant',
+    this.district = '',
+    this.sort = 'latest',
     this.free = false,
     this.open = false,
     this.past = '',
@@ -553,14 +616,14 @@ class NoticeQuery {
   });
   factory NoticeQuery.fromParams(Map<String, String> p) => NoticeQuery(
     category: categories.containsKey(p['cat']) ? p['cat']! : 'all',
-    q: (p['q'] ?? '').trim(),
+    q: (p['q'] ?? '').trim().replaceAll(RegExp(r'\s+'), ' '),
     period: ['all', 'week', 'deadline'].contains(p['period'])
         ? p['period']!
         : 'all',
-    district: p['district'] ?? citywide,
+    district: p['district'] ?? '',
     sort: ['relevant', 'deadline', 'start'].contains(p['sort'])
         ? p['sort']!
-        : 'relevant',
+        : 'latest',
     free: p['free'] == '1',
     open: p['open'] == '1',
     past: const ['1', 'only'].contains(p['past']) ? p['past']! : '',
@@ -594,8 +657,8 @@ class NoticeQuery {
     if (category != 'all') 'cat': category,
     if (q.isNotEmpty) 'q': q,
     if (period != 'all') 'period': period,
-    if (district != citywide) 'district': district,
-    if (sort != 'relevant') 'sort': sort,
+    if (district.isNotEmpty) 'district': district,
+    if (sort != 'latest') 'sort': sort,
     if (free) 'free': '1',
     if (open) 'open': '1',
     if (past.isNotEmpty) 'past': past,
@@ -619,21 +682,12 @@ List<Notice> filterNotices(
     day.day,
   ).subtract(Duration(days: day.weekday - 1));
   final weekEnd = weekStart.add(const Duration(days: 7));
-  final query = f.q.toLowerCase();
   final result = source.where((n) {
-    if (f.category != 'all' && n.category != f.category) return false;
-    if (query.isNotEmpty &&
-        ![
-          n.title,
-          n.agency,
-          n.target,
-          n.districtLabel,
-          ...n.districts,
-          ...n.tags,
-        ].join(' ').toLowerCase().contains(query))
+    if (f.category != 'all' && !n.allCategories.contains(f.category))
       return false;
+    if (f.q.trim().isNotEmpty && n.matchedFields(f.q) == null) return false;
     if (f.free && n.cost != 0 || f.open && !n.isOpen(day)) return false;
-    if (!n.inDistrict(f.district)) return false;
+    if (f.district.isNotEmpty && !n.inDistrict(f.district)) return false;
     if (f.period == 'deadline') {
       final left = n.daysLeft(day);
       if (left == null || left > 7 || n.closed(day)) return false;
@@ -658,13 +712,24 @@ List<Notice> filterNotices(
     return true;
   }).toList();
   int score(Notice n) =>
-      (settings.interests.contains(n.category) ? 10 : 0) +
+      (n.allCategories.any(settings.interests.contains) ? 10 : 0) +
+      // 관심 동네 가점·게시일 순은 시민 공지만. 시제품은 예전 관련순을 그대로 둔다.
+      (n.citizen && n.confirmedIn(settings.district) ? 5 : 0) +
       (settings.age.isNotEmpty && n.age.contains(settings.age) ? 2 : 0) -
       (n.cancelled
           ? 100
           : n.uncertain
           ? 50
           : 0);
+  final order = {for (final (i, n) in result.indexed) n.id: i};
+  // 게시일 최신 → 게시일 미상 → event_id. 같은 자료를 다시 받아도 순서가 같다. 시제품은 원래 순서.
+  int latest(Notice a, Notice b) {
+    if (!a.citizen) return order[a.id]!.compareTo(order[b.id]!);
+    final x = a.publishedDate, y = b.publishedDate;
+    if (x != y) return x == null ? 1 : (y == null ? -1 : y.compareTo(x));
+    return a.id.compareTo(b.id);
+  }
+
   result.sort((a, b) {
     if (f.due.isNotEmpty) {
       // 아직 신청할 수 있는 공지를 앞에 두고 마감이 가까운 순(같으면 ID순)으로 고정한다.
@@ -673,16 +738,27 @@ List<Notice> filterNotices(
       final until = a.until!.compareTo(b.until!);
       return until != 0 ? until : a.id.compareTo(b.id);
     }
-    if (f.sort == 'deadline') {
-      final cancelled = (a.cancelled ? 1 : 0).compareTo(b.cancelled ? 1 : 0);
-      if (cancelled != 0) return cancelled;
-      return (a.deadline ?? '9999').compareTo(b.deadline ?? '9999');
-    }
-    if (f.sort == 'start')
-      return (a.start ?? '9999').compareTo(b.start ?? '9999');
-    return score(b).compareTo(score(a));
+    final first = switch (f.sort) {
+      'deadline' =>
+        a.cancelled != b.cancelled
+            ? (a.cancelled ? 1 : -1)
+            : (a.deadline ?? '9999').compareTo(b.deadline ?? '9999'),
+      'start' => (a.start ?? '9999').compareTo(b.start ?? '9999'),
+      'relevant' => score(b).compareTo(score(a)),
+      _ => 0,
+    };
+    return first != 0 ? first : latest(a, b);
   });
   return result;
+}
+
+/// 내 관심순에서 실제로 쓴 이유. 동네는 공지 지역에 그 읍면동이 확인된 경우에만 붙인다.
+List<String> interestReasons(Notice n, Preferences settings) {
+  final hit = n.allCategories.where(settings.interests.contains);
+  return [
+    if (hit.isNotEmpty) '관심: ${hit.map((c) => categories[c]).join(', ')}',
+    if (n.confirmedIn(settings.district)) '관심 동네: ${settings.district}',
+  ];
 }
 
 class ApiFailure implements Exception {

@@ -224,6 +224,18 @@ class AppRouter extends RouterDelegate<AppRoute>
     return true;
   }
 
+  /// 지금 화면의 주소만 바꾼다. 기록을 늘리지 않아 뒤로 가기가 바꾸기 전 주소에 멈추지 않는다.
+  void replace(String path, Map<String, String> params) {
+    final next = AppRoute.parse(
+      Uri(path: path, queryParameters: params.isEmpty ? null : params),
+    );
+    if (next.uri == route.uri) return;
+    // 같은 기록 위치(at)의 주소만 바꾼다. 돌아온 초점(returnFocus)과 앞뒤 기록은 그대로 둔다.
+    route = next.withAt(_at);
+    _entries[_at] = route;
+    notifyListeners();
+  }
+
   @override
   Widget build(BuildContext context) => Navigator(
     key: navigatorKey,

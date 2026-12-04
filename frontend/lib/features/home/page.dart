@@ -157,10 +157,11 @@ class _HomePageState extends State<HomePage> {
     HomePage.tallies++;
     final api = app.mode == 'api';
     final today = api ? DateTime.utc(now.year, now.month, now.day) : app.today;
-    final area = NoticeQuery(district: app.settings.district);
+    // 홈은 관심 분야·확인된 관심 동네를 먼저, 같으면 최신 게시일 순으로 모은다.
+    final area = NoticeQuery(district: app.settings.district, sort: 'relevant');
     final local = filterNotices(
       app.currentAt(today),
-      app.isPrototype || api ? area : const NoticeQuery(),
+      app.isPrototype || api ? area : const NoticeQuery(sort: 'relevant'),
       app.settings,
       now,
     );
@@ -421,12 +422,13 @@ class _HomePageState extends State<HomePage> {
       return found;
     }
 
+    // 여러 분야 공지는 관련 분야 어느 쪽 구역에도 들 수 있다(분야 탭과 같은 기준, 위에서 나온 공지는 빼므로 한 번만 나온다).
     final learn = pick(
-      (n) => n.category == 'education' || n.category == 'event',
+      (n) => n.allCategories.any(const ['education', 'event'].contains),
       4,
     );
     final traffic = pick(
-      (n) => n.category == 'traffic',
+      (n) => n.allCategories.contains('traffic'),
       mobile(context) ? 2 : 4,
     );
     final rest = pick((n) => true, 12);
@@ -467,7 +469,8 @@ class _HomePageState extends State<HomePage> {
             _HomeNoticeStrip(
               notices: d.local,
               showDeadlines: false,
-              onOpen: () => list(area),
+              // 띠에 보인 순서(내 관심순) 그대로 이어 본다.
+              onOpen: () => list(area.copyWith(sort: 'relevant')),
             ),
             const SizedBox(height: 8),
             Text(

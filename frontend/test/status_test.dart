@@ -296,7 +296,11 @@ void main() {
       expect(find.text('이 정보는 아직 준비 중이에요.'), findsOneWidget);
       expect(find.textContaining('무료·모집 중·기간·마감순은'), findsOneWidget);
       expect(find.textContaining('이 분야·검색·신청 조건을 지원하지 않아요'), findsNothing);
-      expect(find.text('조건 초기화'), findsOneWidget);
+      // 막힌 조건의 칩을 지우면 풀린다. 초기화는 이 칩 하나를 누른 것과 같아 따로 두지 않는다.
+      expect(find.text('조건 초기화'), findsNothing);
+      await tapText(tester, '무료');
+      expect(find.text('이 정보는 아직 준비 중이에요.'), findsNothing);
+      expect(find.text('합성 시민 공지 😀'), findsOneWidget);
     });
   });
 
