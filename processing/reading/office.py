@@ -2,12 +2,15 @@
 import io
 import re
 import zipfile
+import zlib
+from collections import Counter
 from datetime import date, datetime, timedelta
 
 from . import base
 from .base import Stop, local, parse_xml
 
 _EXECUTABLE = re.compile(r".*\.(exe|dll|com|scr|bat|cmd|ps1|msi|jar|sh|js|vbs)$")
+_ZIP_ERRORS = (zipfile.BadZipFile, OSError, EOFError, NotImplementedError, zlib.error)
 
 
 def open_zip(data, doc):
@@ -27,6 +30,8 @@ def open_zip(data, doc):
         names.add(name)
         if info.flag_bits & 0x1:
             raise Stop("zip_encrypted_entry", "encrypted")
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise Stop("zip_compression")  # bzip2·lzma는 zipfile이 출력 크기를 제한하지 못한다
         lower = name.lower()
         if "vbaproject" in lower or lower in ("vba", "_vba_project_cur") or "macros" in lower:
             doc.flags.add("macro")
@@ -35,7 +40,7 @@ def open_zip(data, doc):
             try:
                 with archive.open(info) as stream:
                     head = stream.read(4)
-            except (zipfile.BadZipFile, OSError, EOFError, NotImplementedError):
+            except _ZIP_ERRORS:
                 raise Stop("zip_malformed") from None
             if _EXECUTABLE.match(lower) or head[:2] == b"MZ" or head == b"\x7fELF":
                 doc.flags.add("embedded_executable")
@@ -53,7 +58,7 @@ def read_entry(archive, name, budget):
                     raise Stop("entry_size_limit")
                 budget.take(len(chunk))
                 chunks.append(chunk)
-    except (zipfile.BadZipFile, OSError, EOFError, NotImplementedError):
+    except _ZIP_ERRORS:
         raise Stop("zip_malformed") from None
     return b"".join(chunks)
 
@@ -64,7 +69,7 @@ def zip_format(archive, names):
             with archive.open("mimetype") as stream:
                 if stream.read(64).strip() == b"application/hwp+zip":
                     return "hwpx"
-        except (zipfile.BadZipFile, OSError, EOFError, NotImplementedError):
+        except _ZIP_ERRORS:
             raise Stop("zip_malformed") from None
     if "word/document.xml" in names:
         return "docx"
@@ -149,7 +154,9 @@ def _hwpx_text(paragraph):
     return "".join(parts)
 
 
-def _hwpx_objects(element, anchor, doc, container=None):
+def _hwpx_objects(element, anchor, doc, container=None, counts=None):
+    """문단(칸) 안의 표·글상자·머리말·각주. 같은 종류 컨테이너는 container_index로 구별한다."""
+    counts = Counter() if counts is None else counts
     for child in element:
         name = local(child.tag)
         if name in ("t", "hiddenComment"):  # 숨은 설명은 화면에 보이지 않는다
@@ -157,12 +164,14 @@ def _hwpx_objects(element, anchor, doc, container=None):
         if name == "tbl":
             _hwpx_table(child, anchor, doc)
         elif name == "subList":
+            kind = container or "other"
+            counts[kind] += 1
             for index, paragraph in enumerate(child.findall(HP + "p"), 1):
-                location = {**anchor, "container": container or "other", "container_paragraph": index}
+                location = {**anchor, "container": kind, "container_index": counts[kind], "container_paragraph": index}
                 doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
                 _hwpx_objects(paragraph, location, doc)
         else:
-            _hwpx_objects(child, anchor, doc, _CONTAINERS.get(name, container))
+            _hwpx_objects(child, anchor, doc, _CONTAINERS.get(name, container), counts)
 
 
 def _number(value):
@@ -175,6 +184,10 @@ def _number(value):
 def _hwpx_table(table, anchor, doc):
     doc.tables += 1
     number = doc.tables
+    for caption in table.findall(HP + "caption"):
+        for index, paragraph in enumerate(caption.iter(HP + "p"), 1):
+            location = {**anchor, "table": number, "container": "caption", "container_paragraph": index}
+            doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
     for row in table.findall(HP + "tr"):
         for cell in row.findall(HP + "tc"):
             address = cell.find(HP + "cellAddr")
@@ -188,8 +201,9 @@ def _hwpx_table(table, anchor, doc):
             sub = cell.find(HP + "subList")
             paragraphs = [] if sub is None else sub.findall(HP + "p")
             _cell(doc, "\n".join(_hwpx_text(p).strip() for p in paragraphs), location)
+            counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
             for paragraph in paragraphs:
-                _hwpx_objects(paragraph, location, doc)
+                _hwpx_objects(paragraph, location, doc, counts=counts)
 
 
 def _cell(doc, text, location):
@@ -343,7 +357,10 @@ def _xlsx_value(cell, shared, dates, epoch):
             serial = float(raw)
         except ValueError:
             return raw, None
-        if 0 < serial < 2958466:
+        if 0 <= serial < 1:  # 시각만 있는 칸에는 기준일을 붙이지 않는다
+            moment = datetime.min + timedelta(days=serial)
+            return moment.strftime("%H:%M"), raw
+        if 1 <= serial < 2958466:
             moment = datetime.combine(epoch, datetime.min.time()) + timedelta(days=serial)
             moment = moment.replace(microsecond=0)
             text = moment.date().isoformat() if serial == int(serial) else moment.isoformat(timespec="minutes")
@@ -352,16 +369,19 @@ def _xlsx_value(cell, shared, dates, epoch):
 
 
 def _date_styles(archive, names, budget):
-    """날짜·시각 서식을 쓰는 cellXfs 번호. 내장 14~22·45~47과 y·m·d·h·s가 든 사용자 서식."""
+    """날짜·시각 서식을 쓰는 cellXfs 번호. 내장 14~22·27~36·45·47·50~58(한국어 로캘 포함)과 y·m·d·h·s가 든 사용자 서식.
+    [h]·[m]·[s] 경과 시간(내장 46 포함)은 날짜가 아니다."""
     if "xl/styles.xml" not in names:
         return set()
     styles = parse_xml(read_entry(archive, "xl/styles.xml", budget))
     custom = {}
     formats = styles.find(S + "numFmts")
     for item in [] if formats is None else formats.findall(S + "numFmt"):
-        code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", item.get("formatCode") or "").lower()
-        custom[_number(item.get("numFmtId"))] = bool(re.search(r"[ymdhs]", code))
-    builtin = set(range(14, 23)) | {45, 46, 47}
+        raw = item.get("formatCode") or ""
+        code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", raw).lower()
+        elapsed = re.search(r"\[(h+|m+|s+)\]", raw, re.I)
+        custom[_number(item.get("numFmtId"))] = bool(re.search(r"[ymdhs]", code)) and not elapsed
+    builtin = set(range(14, 23)) | set(range(27, 37)) | {45, 47} | set(range(50, 59))
     xfs = styles.find(S + "cellXfs")
     result = set()
     for index, xf in enumerate([] if xfs is None else xfs.findall(S + "xf")):

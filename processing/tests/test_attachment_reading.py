@@ -20,8 +20,26 @@ from processing.reading.base import boundary, form_signals, numbering
 from processing.reading.office import ALIASES
 
 ROOT = Path(__file__).resolve().parents[2]
-REFERENCE = Path(os.environ.get("MYAI_ATTACHMENT_REFERENCE_DIR")
-                 or ROOT / "data/private/attachments-reference-20261204")
+
+
+def _private():
+    """비공개 자료 폴더. worktree에는 data/private가 없으므로 git 공용 디렉터리로 메인 체크아웃을 찾는다."""
+    local = ROOT / "data/private"
+    if local.is_dir():
+        return local
+    try:
+        common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"],
+                                capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return local
+    return (ROOT / common).resolve().parent / "data/private" if common else local
+
+
+PRIVATE = _private()
+REFERENCE = Path(os.environ.get("MYAI_ATTACHMENT_REFERENCE_DIR") or PRIVATE / "attachments-reference-20261204")
+COLLECTED = PRIVATE / "attachments-20261205/files"
+if not REFERENCE.is_dir():
+    print(f"대조 원본 시험을 건너뜁니다: {REFERENCE} 없음(MYAI_ATTACHMENT_REFERENCE_DIR로 지정)", file=sys.stderr)
 TOOLS = all(shutil.which(tool) for tool in ("pdfinfo", "pdftotext", "pdftoppm"))
 
 HS = ('xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '
@@ -147,12 +165,15 @@ def _deflate(data):
     return packer.compress(data) + packer.flush()
 
 
-def _hwp(flags=1, version=5, scripts=None):
+def _hwp(flags=1, version=5, scripts=None, caption=None):
     header = b"HWP Document File".ljust(32, b"\0") + bytes([0, 0, 1, version]) + struct.pack("<I", flags)
-    section = (_para(0, "4. 열람 기간: 2026. 11. 28.") + _para(0, "자동 번호", shape=1)
-               + _para(0, "", table=True) + _record(71, 1, b" lbt" + b"\0" * 40) + _record(77, 2, b"\0" * 4 + struct.pack("<HH", 1, 2))
+    control = _record(71, 1, b" lbt" + b"\0" * 40)
+    if caption:  # 캡션 리스트는 TABLE 레코드 앞에 온다
+        control += _record(72, 2, struct.pack("<hHI", 1, 0, 0) + b"\0" * 8) + _para(2, caption)
+    section = (_para(0, "4. 열람 기간: 2026. 11. 28.")
+               + _para(0, "", table=True) + control + _record(77, 2, b"\0" * 4 + struct.pack("<HH", 1, 2))
                + _cell(0, 0, "구분") + _cell(1, 0, "· 응시원서 1부")
-               + _para(0, "가. 세부\t사항"))
+               + _para(0, "가. 세부\t사항") + _para(0, "자동 번호", shape=1))
     doc_info = _record(25, 1, struct.pack("<I", 0) + b"\0" * 40) + _record(25, 1, struct.pack("<I", 2 << 23) + b"\0" * 40)
     streams = {"FileHeader": header.ljust(256, b"\0"), "DocInfo": _deflate(doc_info),
                "BodyText/Section0": _deflate(section)}
@@ -173,7 +194,7 @@ def _hostile_ole():
     cycle = bytearray(data) + struct.pack("<128I", *([_FREE] * 127), count)  # 덧붙인 DIFAT 섹터가 자신을 가리킴
     struct.pack_into("<I", cycle, 0x2C, 2)  # FAT 위치가 더 필요해 DIFAT 사슬을 끝까지 따라가게 한다
     struct.pack_into("<2I", cycle, 0x44, count, 2)
-    return [bytes(duplicate), bytes(excess), bytes(cycle)]
+    return [bytes(duplicate), bytes(excess), bytes(cycle), _outside("directory"), _outside("mini")]
 
 
 def _long_directory(extra):
@@ -196,6 +217,23 @@ def _root_size(size):
     data = bytearray(_hwp())
     first_dir = struct.unpack_from("<I", data, 0x30)[0]
     struct.pack_into("<Q", data, (first_dir + 1) * 512 + 120, size)
+    return bytes(data)
+
+
+def _outside(kind):
+    """디렉터리(directory) 또는 루트 미니 스트림(mini) 사슬 끝을 파일 밖 섹터로 이은 OLE."""
+    data = bytearray(_hwp())
+    count = (len(data) - 512) // 512
+    fat = list(struct.unpack_from("<128I", data, 512))
+    first_dir = struct.unpack_from("<I", data, 0x30)[0]
+    root = (first_dir + 1) * 512
+    last = first_dir if kind == "directory" else struct.unpack_from("<I", data, root + 116)[0]
+    while fat[last] != _END:
+        last = fat[last]
+    fat[last], fat[count + 20] = count + 20, _END  # FAT 표 안에는 있지만 파일 밖인 번호
+    struct.pack_into("<128I", data, 512, *fat)
+    if kind == "mini":  # 선언 크기를 한 섹터 늘려 파일 밖 섹터까지 따라가게 한다
+        struct.pack_into("<Q", data, root + 120, struct.unpack_from("<Q", data, root + 120)[0] + 512)
     return bytes(data)
 
 
@@ -222,6 +260,21 @@ def _pdf(pages):
     out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
     out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
     return out + f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+def _two_column_pdf():
+    """가로 A4에 왼쪽·오른쪽 단을 같은 높이로 나란히 둔 PDF(줄마다 두 단이 섞이기 쉬운 배치)."""
+    left = ["1. Left section heading", "first left body line here", "second left body line here",
+            "third left body line here", "a. left subitem words"]
+    right = ["2. Right section heading", "first right body line here", "second right body line here",
+             "third right body line here", "a. right subitem words"]
+    def column(x, lines):
+        return f"BT /F1 12 Tf {x} 540 Td 18 TL " + " ".join(f"({line}) Tj T*" for line in lines) + " ET"
+    data = _pdf([[]]).replace(b"/MediaBox [0 0 612 792]", b"/MediaBox [0 0 842 595]")
+    stream = column(40, left) + " " + column(470, right)
+    old = b"BT /F1 24 Tf 72 700 Td 30 TL  ET"
+    data = data.replace(b"<< /Length %d >>" % len(old), b"<< /Length %d >>" % len(stream)).replace(old, stream.encode())
+    return data  # xref 위치는 어긋나지만 poppler가 다시 찾는다
 
 
 class ReadingCase(unittest.TestCase):
@@ -266,11 +319,28 @@ class NumberingTest(unittest.TestCase):
         self.assertFalse(boundary("별지   1. 지원서 1부.        2. 자격증 사본", None, layout=True))
         self.assertTrue(boundary("서       약           서", None, layout=True))
 
+    def test_dates_abbreviations_and_table_numbers(self):
+        for text in ("12. 17.(목) 19:00 안성맞춤아트홀", "9. 15. (화)", "25. 08. 11 (월)"):
+            self.assertIsNone(numbering(text)[0], text)
+        self.assertEqual(numbering("4. 1.5배 이내")[0], "4.")
+        self.assertIsNone(numbering("22      17       5      밤, 잣", bare=True)[0])  # 표 행
+        self.assertIsNone(numbering("1          2", bare=True)[0])  # 사진 번호
+        doc = base.Doc(time.monotonic() + 10)
+        doc.add("line", "1   채용 개요", {}, bare=True)
+        doc.add("line", "9   축제에 임하는 각오", {}, bare=True)  # 표의 연번은 이어지지 않는다
+        doc.add("paragraph", "(사) 한국예총 안성지부 회장 귀하", {})
+        self.assertEqual([(b["numbering"], b["outline"]) for b in doc.blocks],
+                         [("1", ["1"]), (None, ["1"]), (None, ["1"])])
+
     def test_form_signals(self):
         form = [{"text": "응  시  원  서\n인사위원장 귀하"}, {"text": "년   월   일 (서명)"}]
         self.assertTrue(form_signals(form, {"table_cells": 10, "empty_table_cells": 1})["likely_blank"])
         notice = [{"text": "참가자 모집 공고"}, {"text": "· 참가신청서 1부"}]
         self.assertFalse(form_signals(notice, {"table_cells": 4, "empty_table_cells": 2})["likely_blank"])
+        second_line = [{"text": "- 2027년 장애인 평생교육 프로그램 -\n지방보조금 사업신청서\n사업명"}]
+        self.assertEqual(form_signals(second_line, {"table_cells": 9, "empty_table_cells": 5})["title"], "지방보조금사업신청서")
+        listed = [{"text": "2. 제출서류"}, {"text": "가. 참가신청서"}, {"text": "서명 서명"}]
+        self.assertFalse(form_signals(listed, {"table_cells": 5, "empty_table_cells": 1})["likely_blank"])
 
 
 class HwpxTest(ReadingCase):
@@ -327,6 +397,54 @@ class HwpxTest(ReadingCase):
             self.assertEqual(outlines[text], [], text)
         self.assertEqual(outlines["2. 다음"], ["2."])
 
+    def test_dates_abbreviations_and_auto_numbers(self):
+        section = (f"<hs:sec {HS}>" + _p("3. 행사 개요") + _p("가. 일시 및 장소") + _p("12. 17.(목) 19:00 안성맞춤아트홀")
+                   + _p("○ 참가비 무료") + _p("(사) 한국예총 안성지부 회장 귀하")
+                   + _p("1. 사업 개요") + _p("제출서류", pr="7") + _p("○ 신청서 1부") + "</hs:sec>")
+        blocks = {b["text"]: b for b in self.read(_hwpx(section=section))["blocks"]}
+        for text in ("12. 17.(목) 19:00 안성맞춤아트홀", "○ 참가비 무료", "(사) 한국예총 안성지부 회장 귀하"):
+            self.assertEqual((blocks[text]["numbering"], blocks[text]["outline"]), (None, ["3.", "가."]), text)
+        # 자동 번호 제목(화면상 "2.")과 그 아래는 앞 "1."을 물려받지 않는다.
+        self.assertEqual((blocks["제출서류"]["auto_number"], blocks["제출서류"]["outline"]), (True, []))
+        self.assertEqual(blocks["○ 신청서 1부"]["outline"], [])
+
+    def test_captions_and_container_index(self):
+        table = _table([["구분", "금액"]]).replace(
+            "<hp:tbl>", f"<hp:tbl><hp:caption><hp:subList>{_p('(단위: 천원)')}</hp:subList></hp:caption>", 1)
+        notes = ("<hp:ctrl><hp:footNote><hp:subList>" + _p("각주 하나") + "</hp:subList></hp:footNote></hp:ctrl>"
+                 "<hp:ctrl><hp:footNote><hp:subList>" + _p("각주 둘") + "</hp:subList></hp:footNote></hp:ctrl>")
+        note = lambda text: ("<hp:ctrl><hp:footNote><hp:subList>" + _p(text)
+                             + "</hp:subList></hp:footNote></hp:ctrl>")
+        cell = ('<hp:tbl><hp:tr><hp:tc><hp:subList>' + _p("관련사업", inner=note("칸 각주 하나"))
+                + _p("관련학과", inner=note("칸 각주 둘")) + '</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/>'
+                '<hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc></hp:tr></hp:tbl>')
+        section = (f"<hs:sec {HS}>" + _p("", inner=table) + _p("본문", inner=notes) + _p("", inner=cell)
+                   + "</hs:sec>")
+        result = self.read(_hwpx(section=section))
+        caption = self.block(result, "단위: 천원")
+        self.assertEqual((caption["kind"], caption["location"]),
+                         ("paragraph", {"section": 1, "paragraph": 1, "table": 1, "container": "caption",
+                                        "container_paragraph": 1}))
+        first, second = self.block(result, "각주 하나")["location"], self.block(result, "각주 둘")["location"]
+        self.assertEqual((first["container_index"], second["container_index"]), (1, 2))
+        # 한 칸의 서로 다른 문단에 든 각주도 칸 단위로 센다(수집 첨부 1d47192e 사례)
+        self.assertEqual([self.block(result, f"칸 각주 {n}")["location"]["container_index"] for n in ("하나", "둘")], [1, 2])
+        locations = [json.dumps(b["location"], sort_keys=True) for b in result["blocks"]]
+        self.assertEqual(len(locations), len(set(locations)))  # 위치만으로 블록 하나를 짚을 수 있다
+
+    def test_compression_methods_and_counts_are_capped(self):
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("mimetype", "application/hwp+zip")
+                archive.writestr("Contents/section0.xml", SECTION)
+                archive.writestr(zipfile.ZipInfo("BinData/pad.bin"), b"\0" * 100_000, compress_type=method)
+            self.assertEqual(self.read(buffer.getvalue())["reason"], "zip_compression", method)
+        with mock.patch.object(base, "MAX_BLOCKS", 3):
+            self.assertEqual(self.read(_hwpx())[("status")], "partial")
+        with mock.patch.object(base, "XML_ELEMENTS", 10):
+            self.assertEqual(self.read(_hwpx())["reason"], "xml_element_limit")
+
     def test_scripts_and_executables_are_flagged_not_run(self):
         inert = {"Scripts/headerScripts": ALIASES.replace("var", "var ").encode("utf-16-le"),
                  "Scripts/sourceScripts": "function OnDocument_New()\r\n{\r\n //todo : \r\n}".encode("utf-16-le")}
@@ -374,7 +492,17 @@ class HwpxTest(ReadingCase):
         result = self.read(_hwpx(), "붙임.pdf")
         self.assertEqual((result["format"], result["flags"]), ("hwpx", ["extension_mismatch"]))
         self.assertEqual(self.read(b"plain text")["status"], "unsupported")
-        self.assertEqual(self.read(b"HWP Document File V3.00" + b"\0" * 100)["reason"], "hwp3_unsupported")
+        old = self.read(b"HWP Document File V3.00" + b"\0" * 100, "옛 서식.hwp")
+        self.assertEqual((old["reason"], old["flags"]), ("hwp3_unsupported", []))  # HWP 3.x는 .hwp와 맞다
+        broken = self.read(hwp.OLE_MAGIC + b"\0" * 600, "깨진.hwp")
+        self.assertEqual((broken["reason"], broken["flags"]), ("ole_malformed", []))  # 형식 미확정이면 대조 안 함
+        empty = self.read(_hwpx(section=f"<hs:sec {HS}>" + _p("") + "</hs:sec>"))
+        self.assertEqual((empty["status"], empty["reason"]), ("unsupported", "no_text"))
+        data = bytearray(_hwpx())
+        info = zipfile.ZipFile(io.BytesIO(bytes(data))).getinfo("Contents/section0.xml")
+        start = info.header_offset + 30 + len(info.filename) + len(info.extra)
+        data[start + 10:start + 30] = b"\xff" * 20  # deflate 바이트를 깨뜨린다
+        self.assertEqual(self.read(bytes(data))["reason"], "zip_malformed")
 
 
 class OfficeTest(ReadingCase):
@@ -398,7 +526,8 @@ class OfficeTest(ReadingCase):
         cell = self.block(result, "셋째 열")
         self.assertEqual(cell["location"], {"after_paragraph": 2, "table": 1, "row": 1, "col": 3, "col_span": 1})
         last = self.block(result, "가. 일시")
-        self.assertEqual((last["text"], last["outline"]), ("가. 일시\t12. 17. 보임", ["1.", "가."]))
+        # 자동 번호 문단이 outline을 비우므로 뒤 항목은 앞 "1."을 물려받지 않는다.
+        self.assertEqual((last["text"], last["outline"]), ("가. 일시\t12. 17. 보임", ["가."]))
 
     def test_xlsx_cells_and_dates(self):
         s = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
@@ -411,17 +540,21 @@ class OfficeTest(ReadingCase):
             "xl/sharedStrings.xml": f"<sst {s}><si><t>접수 기간</t></si><si><r><t>안성</t></r><r><t>시청</t></r>"
                                     "<rPh><t>あ</t></rPh></si></sst>",
             "xl/styles.xml": f'<styleSheet {s}><numFmts><numFmt numFmtId="164" formatCode="yyyy&quot;년&quot; m&quot;월&quot;"/>'
-                             '</numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/></cellXfs></styleSheet>',
+                             '<numFmt numFmtId="165" formatCode="[h]:mm"/></numFmts><cellXfs><xf numFmtId="0"/>'
+                             '<xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="20"/><xf numFmtId="31"/>'
+                             '<xf numFmtId="165"/></cellXfs></styleSheet>',
             "xl/worksheets/sheet1.xml": f'<worksheet {s}><sheetData><row r="2"><c r="A2" t="s"><v>0</v></c>'
-                                        '<c r="B2" s="1"><v>46373</v></c><c t="inlineStr"><is><t>인라인</t></is></c></row>'
+                                        '<c r="B2" s="1"><v>46373</v></c><c t="inlineStr"><is><t>인라인</t></is></c>'
+                                        '<c r="D2" s="3"><v>0.7916666666666666</v></c><c r="E2" s="4"><v>46373</v></c>'
+                                        '<c r="F2" s="5"><v>1.5</v></c></row>'
                                         '<row><c t="s"><v>1</v></c><c s="2"><v>46373.5</v></c><c><v>30</v></c></row>'
                                         "</sheetData></worksheet>"})
         result = self.read(data, "a.xlsx")
         self.assertEqual((result["format"], result["status"]), ("xlsx", "ok"))
         cells = {b["location"]["cell"]: b for b in result["blocks"]}
         self.assertEqual({k: v["text"] for k, v in cells.items()},
-                         {"A2": "접수 기간", "B2": "2026-12-17", "C2": "인라인", "A3": "안성시청",
-                          "B3": "2026-12-17T12:00", "C3": "30"})
+                         {"A2": "접수 기간", "B2": "2026-12-17", "C2": "인라인", "D2": "19:00", "E2": "2026-12-17",
+                          "F2": "1.5", "A3": "안성시청", "B3": "2026-12-17T12:00", "C3": "30"})
         self.assertEqual((cells["B2"]["raw"], cells["B2"]["location"]), ("46373", {"sheet": "일정", "cell": "B2"}))
 
 
@@ -431,10 +564,11 @@ class HwpTest(ReadingCase):
         self.assertEqual((result["format"], result["status"], result["flags"]), ("hwp", "ok", []))
         first = self.block(result, "열람 기간")
         self.assertEqual((first["location"], first["numbering"]), ({"section": 1, "paragraph": 1}, "4."))
-        self.assertTrue(self.block(result, "자동 번호")["auto_number"])
+        automatic = self.block(result, "자동 번호")
+        self.assertEqual((automatic["auto_number"], automatic["outline"]), (True, []))  # 값 모르는 번호 뒤는 비운다
         cell = self.block(result, "응시원서 1부")
         self.assertEqual((cell["kind"], cell["outline"]), ("table_cell", ["4."]))
-        self.assertEqual(cell["location"], {"section": 1, "paragraph": 3, "table": 1, "row": 1, "col": 2,
+        self.assertEqual(cell["location"], {"section": 1, "paragraph": 2, "table": 1, "row": 1, "col": 2,
                                             "row_span": 1, "col_span": 1})
         last = self.block(result, "가. 세부")
         self.assertEqual((last["text"], last["outline"]), ("가. 세부\t사항", ["4.", "가."]))
@@ -453,6 +587,18 @@ class HwpTest(ReadingCase):
         struct.pack_into("<I", broken, 512 + 4 * first_dir, first_dir)  # 디렉터리 사슬이 자기 자신을 가리킴
         self.assertEqual(self.read(bytes(broken))["reason"], "ole_malformed")
 
+
+    def test_caption_records_and_renamed_file(self):
+        result = self.read(_hwp(caption="(단위: 천원)"), "원서.hwp")
+        caption = self.block(result, "단위: 천원")
+        self.assertEqual((caption["kind"], caption["location"]["container"], caption["location"]["table"]),
+                         ("paragraph", "caption", 1))
+        self.assertEqual(self.block(result, "구분")["location"]["row"], 1)  # 캡션이 칸 자리를 차지하지 않는다
+        with mock.patch.object(base, "MAX_RECORDS", 5):
+            self.assertEqual(self.read(_hwp())["reason"], "record_limit")
+        # 게시판 표기 "[붙임2] 주민의견 제출서.hwpx"가 실제로는 HWP5인 사례: 머리로 형식을 정하고 표시한다.
+        renamed = self.read(_hwp(), "[붙임2] 주민의견 제출서.hwpx")
+        self.assertEqual((renamed["format"], renamed["status"], renamed["flags"]), ("hwp", "ok", ["extension_mismatch"]))
 
     def test_ole_budget_is_taken_before_gathering(self):
         """긴 디렉터리 사슬·과대한 미니 스트림 선언 크기는 섹터를 모으기 전에 멈춘다."""
@@ -508,6 +654,27 @@ class PdfTest(ReadingCase):
         self.assertEqual(rendered[0], (2550, 3300))  # 612×792pt를 300dpi로
         self.assertLessEqual(rendered[1][0] * rendered[1][1], 1_000_000)
 
+    def test_two_column_page_reads_left_then_right(self):
+        result = self.read(_two_column_pdf(), "2단.pdf")
+        self.assertIn("multi_column", result["flags"])
+        columns = [b["location"].get("column") for b in result["blocks"]]
+        self.assertEqual(columns, sorted(columns))  # 왼쪽 단 전체 → 오른쪽 단
+        left, right = self.block(result, "a. left subitem"), self.block(result, "a. right subitem")
+        self.assertEqual((left["location"]["column"], left["outline"]), (1, ["1.", "a."] if left["numbering"] else ["1."]))
+        self.assertEqual((right["location"]["column"], right["outline"][0]), (2, "2."))
+        self.assertEqual(self.block(result, "third left body")["outline"], ["1."])
+
+    def test_missing_ocr_tool_keeps_other_pages(self):
+        tools = self.folder / "bin"
+        tools.mkdir()
+        for tool in ("pdfinfo", "pdftotext", "pdftoppm"):
+            (tools / tool).symlink_to(shutil.which(tool))
+        with mock.patch.dict(os.environ, {"PATH": str(tools)}), \
+                mock.patch.object(pdf, "tessdata", return_value=self.folder):
+            result = self.read(_pdf([["page one text"], [], ["page three text"]]), "a.pdf")
+        self.assertEqual((result["status"], result["reason"]), ("partial", "ocr_failed"))
+        self.assertEqual(self.block(result, "page three")["location"], {"page": 3, "line": 1})
+
     def test_malformed_pdf_fails(self):
         self.assertEqual(self.read(b"%PDF-1.4\n%%EOF\n")["status"], "failed")
 
@@ -540,6 +707,37 @@ class IsolationTest(ReadingCase):
             result = read_isolated(path, seconds=1)
         self.assertEqual((result["status"], result["reason"], result["blocks"]), ("partial", "timeout", [block]))
 
+    def test_output_limit_and_control_characters(self):
+        path = self.folder / "a.hwpx"
+        path.write_bytes(_hwpx())
+        self.assertEqual(read_isolated(path, name="공고\0.hwpx")["file"]["name"], "공고.hwpx")
+        with mock.patch.object(reading, "OUTPUT_LIMIT", 300):
+            self.assertEqual(read_isolated(path)["reason"], "output_limit")
+
+    @unittest.skipUnless(sys.platform != "win32", "프로세스 묶음 시험")
+    def test_tools_die_with_worker(self):
+        """부모가 작업자를 끄면 작업자가 띄운 외부 도구도 같이 끝난다(고아 프로세스 없음)."""
+        tools = self.folder / "bin"
+        tools.mkdir()
+        pidfile = self.folder / "pid"
+        fake = tools / "pdfinfo"
+        fake.write_text(f"#!/bin/sh\necho $$ > '{pidfile}'\nexec sleep 30\n")
+        fake.chmod(0o755)
+        path = self.folder / "a.pdf"
+        path.write_bytes(b"%PDF-1.4\n%%EOF\n")
+        with mock.patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}"}), \
+                mock.patch.object(reading, "GRACE_SECONDS", 0):
+            self.assertIn(read_isolated(path, seconds=2)["status"], ("timeout", "failed"))
+        pid = int(pidfile.read_text())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail(f"외부 도구 {pid}가 남아 있습니다")
+
     def test_cli_exit_codes(self):
         path = self.folder / "a.hwpx"
         path.write_bytes(_hwpx())
@@ -547,6 +745,85 @@ class IsolationTest(ReadingCase):
         done = subprocess.run(command + [str(path)], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual((done.returncode, json.loads(done.stdout)["status"]), (0, "ok"))
         self.assertEqual(subprocess.run(command + [str(self.folder / "없음")], cwd=ROOT, capture_output=True).returncode, 1)
+
+
+class BundleTest(ReadingCase):
+    """문서만 든 ZIP 1단계: 안의 문서를 하나씩 읽고 위치에 항목 이름을 붙인다."""
+
+    def test_documents_inside_zip(self):
+        data = _zip({"서식-신청서.hwp": _hwp(), "안내.hwpx": _hwpx(), "붙임.hwpx": _hwp(), "메모.txt": "메모"})
+        result = self.read(data, "서식 묶음.zip")
+        self.assertEqual((result["format"], result["status"], result["reason"]), ("zip", "partial", "entry_incomplete"))
+        entries = {entry["name"]: entry for entry in result["entries"]}
+        self.assertEqual({name: entry["status"] for name, entry in entries.items()},
+                         {"서식-신청서.hwp": "ok", "안내.hwpx": "ok", "붙임.hwpx": "ok", "메모.txt": "unsupported"})
+        self.assertEqual(entries["붙임.hwpx"]["flags"], ["extension_mismatch"])
+        first = self.block(result, "열람 기간")
+        self.assertEqual((first["location"], first["outline"]),
+                         ({"entry": "서식-신청서.hwp", "section": 1, "paragraph": 1}, ["4."]))
+        self.assertEqual(self.block(result, "1. 목적")["location"]["entry"], "안내.hwpx")
+        if TOOLS:
+            inner = self.read(_zip({"공고.pdf": _pdf([["1. First item"]])}), "b.zip")
+            self.assertEqual(self.block(inner, "First item")["location"], {"entry": "공고.pdf", "page": 1, "line": 1})
+
+    def test_cp949_entry_names(self):
+        korean = "서식-신청서.hwp".encode("cp949").decode("cp437")  # UTF-8 표시 없이 저장된 이름을 zipfile이 읽은 모양
+        self.assertEqual(reading.entry_name(zipfile.ZipInfo(korean)), "서식-신청서.hwp")
+        self.assertEqual(reading.entry_name(zipfile.ZipInfo("plain.hwp")), "plain.hwp")
+
+    def test_nested_executable_and_budget(self):
+        nested = self.read(_zip({"a.hwp": _hwp(), "b.zip": _zip({"x.hwp": _hwp()})}), "a.zip")
+        self.assertEqual((nested["status"], nested["reason"]), ("partial", "zip_nested"))
+        nothing = self.read(_zip({"run.json": "{}", "notes.txt": "x"}), "artifact.zip")
+        self.assertEqual((nothing["status"], nothing["reason"], len(nothing["entries"])),
+                         ("unsupported", "zip_no_documents", 2))
+        program = self.read(_zip({"a.hwp": _hwp(), "run.exe": b"MZ\x90\x00"}), "a.zip")
+        self.assertEqual((program["status"], program["reason"]), ("failed", "zip_executable"))
+        with mock.patch.object(base, "EXPANDED_LIMIT", 3000):  # 묶음 전체가 해제 총량을 함께 쓴다
+            self.assertEqual(self.read(_zip({"a.hwp": _hwp(), "b.hwp": _hwp()}))["reason"], "expansion_limit")
+
+
+_COLLECTED = {
+    "two_column": "09c832fb97d5cc76522d097015ceef55bfbf5146eb561f4764b5036a3bf41bee.pdf",
+    "bundle": "eacb6d41a0fcf18db29584a93fefc217c66ff70e3ed3446763d38a133d49d706.zip",
+    "renamed": "55e20d4401e8932a7f5f925d6e490fdabad03dcda52ea6f6817da89fae9644cf.hwp",
+}
+
+
+class CollectedAttachmentTest(unittest.TestCase):
+    """수집 첨부(data/private/attachments-20261205, 파일 이름이 SHA-256) 실례. 없으면 건너뛴다."""
+
+    def path(self, key):
+        path = COLLECTED / _COLLECTED[key]
+        if not path.is_file():
+            self.skipTest(f"수집 첨부 없음: {path}")
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), path.stem)
+        return path
+
+    @unittest.skipUnless(TOOLS, "poppler가 없습니다")
+    def test_two_column_notice_keeps_item_numbers(self):
+        """2027 과천 바로마켓 모집공고(가로 모아찍기) 2쪽: 제3항 제출서류가 다른 항 번호를 받지 않는다."""
+        result = read_attachment(self.path("two_column"), "2027년 과천 바로마켓 참여자 모집공고.pdf")
+        self.assertIn("multi_column", result["flags"])
+        page = [b for b in result["blocks"] if b["location"]["page"] == 2]
+        find = lambda text: next(b for b in page if text in b["text"])
+        for text in ("○ 공통 : 참여신청서 1부", "개인정보수집이용동의서 1부", "○ 기타(해당자에 한함)"):
+            self.assertEqual(find(text)["outline"], ["3."], text)
+        self.assertEqual((find("○ 공통")["location"]["column"], find("○ 기타")["location"]["column"]), (1, 2))
+        row = find("밤, 잣, 대추")
+        self.assertIsNone(row["numbering"])  # 표 행 첫 칸의 숫자 22는 번호가 아니다
+        self.assertNotEqual(row["outline"][0], "4.")
+        self.assertEqual(find("4. 신청·접수방법")["outline"], ["4."])
+
+    def test_bundle_of_forms(self):
+        result = read_attachment(self.path("bundle"), "보훈수당 신청서식.zip")
+        self.assertEqual((result["format"], result["status"]), ("zip", "ok"))
+        self.assertEqual([(e["format"], e["status"]) for e in result["entries"]], [("hwp", "ok")] * 5)
+        self.assertTrue(all(b["location"]["entry"].endswith(".hwp") for b in result["blocks"]))
+
+    def test_renamed_hwp(self):
+        result = read_attachment(self.path("renamed"), "[붙임2] 주민의견 제출서.hwpx")
+        self.assertEqual((result["format"], result["status"], result["flags"]), ("hwp", "ok", ["extension_mismatch"]))
 
 
 _REFERENCE_FILES = {
@@ -558,7 +835,7 @@ _REFERENCE_FILES = {
 }
 
 
-@unittest.skipUnless(REFERENCE.is_dir(), "대조 원본(data/private/attachments-reference-20261204)이 없습니다")
+@unittest.skipUnless(REFERENCE.is_dir(), f"대조 원본 폴더 없음: {REFERENCE} (MYAI_ATTACHMENT_REFERENCE_DIR로 지정)")
 class ReferenceExcerptTest(unittest.TestCase):
     """팀이 공식 게시글에서 대조한 원본 5개의 발췌가 어느 블록·위치에서 나오는지 확인한다."""
 
@@ -571,6 +848,8 @@ class ReferenceExcerptTest(unittest.TestCase):
             self.skipTest("poppler가 없습니다")
         result = read_attachment(path)
         self.assertEqual(result["status"], "ok")
+        locations = [json.dumps(b["location"], sort_keys=True) for b in result["blocks"]]
+        self.assertEqual(len(locations), len(set(locations)), "위치가 겹치는 블록")
         return result
 
     def find(self, result, *parts):

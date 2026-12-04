@@ -11,6 +11,8 @@ from .base import Stop, run
 ROOT = Path(__file__).resolve().parents[2]
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _CROP = re.compile(rf"^Page\s+(\d+) CropBox:\s+({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})\s*$", re.M)
+_PAGE = re.compile(r'<page width="([\d.]+)" height="([\d.]+)">')
+_WORD = re.compile(r'<word xMin="([\d.]+)" yMin="[\d.]+" xMax="([\d.]+)"')
 
 
 def tessdata():
@@ -44,14 +46,67 @@ def read_pdf(path, doc):
         if code != 0:
             raise Stop("pdf_malformed")
         texts = _bounded(output).split("\f")
+        words = folder / "words.html"
+        code, _, _ = run(["pdftotext", "-bbox", "-f", "1", "-l", last, path, words], doc.left())
+        gaps = gutters(_bounded(words, 32 * 1024 * 1024)) if code == 0 else []
         for page in range(1, last + 1):
             doc.check_time()
-            lines = [line.strip() for line in (texts[page - 1] if page <= len(texts) else "").splitlines()]
-            lines = [line for line in lines if line]
-            for number, line in enumerate(lines, 1):
-                doc.add("line", line, {"page": page, "line": number}, bare=True)
-            if not lines:
+            text = texts[page - 1] if page <= len(texts) else ""
+            gap = gaps[page - 1] if page <= len(gaps) else None
+            columns = (gap and text.strip() and _columns(path, page, gap, folder, doc)) or [text]
+            if len(columns) > 1:
+                doc.flags.add("multi_column")  # 단을 나눠 왼쪽 단 전체 → 오른쪽 단 순서로 읽었다
+                doc.stats["multi_column_pages"] += 1
+            found = False
+            for column, column_text in enumerate(columns, 1):
+                lines = [line.strip() for line in column_text.splitlines() if line.strip()]
+                for number, line in enumerate(lines, 1):
+                    location = {"page": page, "line": number, **({"column": column} if len(columns) > 1 else {})}
+                    doc.add("line", line, location, bare=True)
+                found = found or bool(lines)
+            if not found:
                 _ocr_pdf_page(path, page, sizes.get(page), folder, doc)
+
+
+def gutters(text):
+    """쪽마다 2단 경계(너비, 높이, x)를 찾는다. 없으면 None.
+
+    가로 쪽 가운데(35~65%)에 어떤 단어 상자도 걸치지 않는 8pt 이상 세로띠가 있고 양쪽에 단어가 각각
+    25% 이상이면 2단(모아찍기 포함)으로 본다. 세로 쪽은 2열 표(항목|값)를 잘못 나눌 수 있어 보지 않는다.
+    """
+    result = []
+    for chunk in text.split("<page ")[1:]:
+        match = _PAGE.match("<page " + chunk)
+        width, height = (float(match[1]), float(match[2])) if match else (0.0, 0.0)
+        words = [(float(left), float(right)) for left, right in _WORD.findall(chunk)]
+        gap = None
+        if width > height * 1.1 and len(words) >= 20:
+            edge = 0.0
+            for left, right in sorted(words):
+                middle = (edge + left) / 2
+                if left - edge >= 8 and width * 0.35 <= middle <= width * 0.65:
+                    before = sum(r <= edge for _, r in words)
+                    after = sum(l >= left for l, _ in words)
+                    if min(before, after) >= 0.25 * len(words):
+                        gap = (width, height, middle)
+                        break
+                edge = max(edge, right)
+        result.append(gap)
+    return result
+
+
+def _columns(path, page, gap, folder, doc):
+    """2단 쪽을 세로띠에서 잘라 왼쪽 단·오른쪽 단 글자층을 따로 뽑는다. 실패하면 None."""
+    width, height, x = gap
+    parts = []
+    for left, span in ((0, math.ceil(x)), (math.floor(x), math.ceil(width - math.floor(x)))):
+        output = folder / f"column-{page}-{left}.txt"
+        code, _, _ = run(["pdftotext", "-layout", "-enc", "UTF-8", "-f", page, "-l", page, "-x", left, "-y", 0,
+                          "-W", span, "-H", math.ceil(height), path, output], doc.left())
+        if code != 0:
+            return None
+        parts.append(_bounded(output).replace("\f", ""))
+    return parts
 
 
 def crop_sizes(info):
@@ -84,8 +139,13 @@ def _ocr_pdf_page(path, page, size, folder, doc):
     if columns < 1 or rows < 1 or columns * rows > base.OCR_MAX_PIXELS:
         return _skip(doc, "page_size_unknown")
     image = folder / f"page-{page}"
-    code, _, _ = run(["pdftoppm", "-cropbox", "-scale-to-x", columns, "-scale-to-y", rows, "-f", page, "-l", page,
-                      "-singlefile", "-png", path, image], doc.left())
+    try:
+        code, _, _ = run(["pdftoppm", "-cropbox", "-scale-to-x", columns, "-scale-to-y", rows, "-f", page, "-l", page,
+                          "-singlefile", "-png", path, image], doc.left())
+    except Stop as error:
+        if error.reason == "timeout":
+            raise
+        code = None  # 도구가 없으면 이 쪽만 건너뛰고 다음 쪽을 읽는다
     if code != 0 or not image.with_suffix(".png").is_file():
         doc.reason = "ocr_failed"
         return
@@ -110,9 +170,14 @@ def ocr(image, page, folder, doc, models, dpi=None):
     output = folder / f"ocr-{page}"
     env = {**os.environ, "TESSDATA_PREFIX": str(models), "OMP_THREAD_LIMIT": "1"}
     # 별도 모델 폴더에는 configs/가 없으므로 txt·tsv 출력은 설정 변수로 켠다.
-    code, _, _ = run(["tesseract", image, output, "-l", "kor+eng", "--psm", "6", "-c", "preserve_interword_spaces=1",
-                      "-c", "tessedit_create_txt=1", "-c", "tessedit_create_tsv=1",
-                      *(["--dpi", dpi] if dpi else [])], doc.left(), env=env)
+    try:
+        code, _, _ = run(["tesseract", image, output, "-l", "kor+eng", "--psm", "6", "-c", "preserve_interword_spaces=1",
+                          "-c", "tessedit_create_txt=1", "-c", "tessedit_create_tsv=1",
+                          *(["--dpi", dpi] if dpi else [])], doc.left(), env=env)
+    except Stop as error:
+        if error.reason == "timeout":
+            raise
+        code = None
     text, table = output.with_suffix(".txt"), output.with_suffix(".tsv")
     if code != 0 or not text.is_file() or not table.is_file():
         doc.reason = "ocr_failed"
@@ -134,10 +199,10 @@ def ocr(image, page, folder, doc, models, dpi=None):
                 confidence=None if score is None else round(score, 1))
 
 
-def _bounded(path):
+def _bounded(path, limit=None):
     """하위 도구 출력은 상한까지만 읽는다."""
     with path.open("rb") as stream:
-        return stream.read(base.TEXT_LIMIT * 4).decode("utf-8", "replace")
+        return stream.read(base.TEXT_LIMIT * 4 if limit is None else limit).decode("utf-8", "replace")
 
 
 def image_size(data):

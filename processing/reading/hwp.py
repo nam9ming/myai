@@ -6,6 +6,7 @@
 import re
 import struct
 import zlib
+from collections import Counter
 
 from . import base
 from .base import Stop
@@ -136,7 +137,7 @@ def ole_format(cfb):
 
 # --- HWP 5.x ----------------------------------------------------------------
 
-PARA_SHAPE, PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER = 25, 66, 67, 71, 72
+PARA_SHAPE, PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER, TABLE = 25, 66, 67, 71, 72, 77
 _PROTECTED = 0x516  # FileHeader 비트 1·2·4·8·10: 암호·배포용·DRM·공인인증서 보호
 _EXTENDED = {1, 2, 3, 11, 12, 14, 15, 16, 17, 18, 21, 22, 23}
 _INLINE = {4, 5, 6, 7, 8, 9, 19, 20}
@@ -170,12 +171,15 @@ def read_hwp(cfb, doc, budget):
     sections = sorted((int(m[1]), m[0]) for p in cfb.streams if (m := re.fullmatch(r"BodyText/Section(\d{1,4})", p)))
     if not sections:
         raise Stop("hwp_no_section")
+    left = base.MAX_RECORDS
     for number, (_, path) in enumerate(sections, 1):
         doc.check_time()
         doc.stats["sections"] += 1
         doc.outline.clear()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
         ordinal = 0
-        for node in _tree(_records(_inflate(cfb.read(path, budget), compressed, budget))):
+        records = _records(_inflate(cfb.read(path, budget), compressed, budget), left)
+        left -= len(records)
+        for node in _tree(records):
             if node[0] != PARA_HEADER:
                 continue
             ordinal += 1
@@ -205,9 +209,13 @@ def _inflate(raw, compressed, budget):
     return bytes(out + tail)
 
 
-def _records(data):
+def _records(data, limit=None):
+    """레코드 목록. 문서 전체 레코드 수 상한(limit)을 넘으면 멈춘다(크기 0 레코드 반복 방어)."""
+    limit = base.MAX_RECORDS if limit is None else limit
     records, i = [], 0
     while i + 4 <= len(data):
+        if len(records) >= limit:
+            raise Stop("record_limit")
         head = int.from_bytes(data[i:i + 4], "little")
         i += 4
         tag, level, size = head & 0x3FF, (head >> 10) & 0x3FF, head >> 20
@@ -254,7 +262,8 @@ def _text(paragraph):
     return out.decode("utf-16-le", "replace")
 
 
-def _controls(paragraph, anchor, doc):
+def _controls(paragraph, anchor, doc, counts=None):
+    counts = Counter() if counts is None else counts  # 한 문단(칸) 안 같은 종류 컨테이너 순번
     for child in paragraph[3]:
         if child[0] != CTRL_HEADER or len(child[2]) < 4:
             continue
@@ -262,40 +271,52 @@ def _controls(paragraph, anchor, doc):
         if control == b"tbl ":
             _table(child, anchor, doc)
         elif control != b"tcmt":  # 숨은 설명은 화면에 보이지 않는다
-            _lists(child, anchor, _CONTAINERS.get(control, control.decode("latin-1").strip()), doc)
+            container = _CONTAINERS.get(control, control.decode("latin-1").strip())
+            counts[container] += 1
+            _lists(child, {**anchor, "container": container, "container_index": counts[container]}, doc)
 
 
-def _lists(node, anchor, container, doc):
+def _lists(node, anchor, doc):
     count = 0
     for child in node[3]:
         if child[0] == PARA_HEADER:
             count += 1
-            location = {**anchor, "container": container, "container_paragraph": count}
+            location = {**anchor, "container_paragraph": count}
             doc.add("paragraph", _text(child), location, track=False)
             _controls(child, location, doc)
         elif child[0] != LIST_HEADER:
-            _lists(child, anchor, container, doc)  # 그리기 개체는 한 단계 아래에 글상자를 둔다
+            _lists(child, anchor, doc)  # 그리기 개체는 한 단계 아래에 글상자를 둔다
 
 
 def _table(control, anchor, doc):
     doc.tables += 1
     number = doc.tables
-    cells = []
+    cells, caption, seen_table = [], [], False
     for child in control[3]:
-        if child[0] == LIST_HEADER:
+        if child[0] == TABLE:
+            seen_table = True
+        elif child[0] == LIST_HEADER and not seen_table:
+            cells.append((None, caption))  # TABLE 레코드 앞의 리스트는 표 캡션이다
+        elif child[0] == LIST_HEADER:
             col, row, col_span, row_span = struct.unpack_from("<4H", child[2], 8) if len(child[2]) >= 16 else (None,) * 4
             cells.append(({**anchor, "table": number, "row": None if row is None else row + 1,
                            "col": None if col is None else col + 1, "row_span": row_span, "col_span": col_span}, []))
         elif child[0] == PARA_HEADER and cells:
             cells[-1][1].append(child)
+    for index, paragraph in enumerate(caption, 1):
+        location = {**anchor, "table": number, "container": "caption", "container_paragraph": index}
+        doc.add("paragraph", _text(paragraph), location, track=False)
     for location, paragraphs in cells:
+        if location is None:
+            continue
         text = "\n".join(line for line in (_text(p).strip() for p in paragraphs) if line)
         doc.stats["table_cells"] += 1
         if not text:
             doc.stats["empty_table_cells"] += 1
         doc.add("table_cell", text, location, track=False)
+        counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
         for paragraph in paragraphs:
-            _controls(paragraph, location, doc)
+            _controls(paragraph, location, doc, counts)
 
 
 def _script_active(cfb, compressed, budget):

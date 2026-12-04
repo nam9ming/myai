@@ -1,7 +1,5 @@
 """첨부 판독 공통 부분: 상한값, 블록 모음, 원문 번호 체계, 안전한 XML 파싱, 하위 프로세스 실행."""
-import os
 import re
-import signal
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -13,7 +11,10 @@ MAX_FILE_BYTES = 50_000_000
 EXPANDED_LIMIT = 200 * 1024 * 1024  # ZIP·HWP 압축 해제로 실제 읽은 바이트 총량
 ENTRY_LIMIT = 64 * 1024 * 1024  # 압축 안 항목·OLE 스트림 하나
 TEXT_LIMIT = 2 * 1024 * 1024  # 블록 텍스트 UTF-8 총량
+MAX_BLOCKS = 200_000
 XML_DEPTH = 256
+XML_ELEMENTS = 500_000  # XML 부분 하나의 요소 수(실제 문서 최대 약 3만)
+MAX_RECORDS = 500_000  # HWP 본문 레코드 수(실제 문서 최대 약 1만)
 MAX_PDF_PAGES = 100
 OCR_MAX_PIXELS = 40_000_000
 
@@ -39,7 +40,7 @@ class Budget:
             raise Stop("expansion_limit")
 
 
-# 원문 번호 체계. 날짜 "2026. 11." 같은 네 자리 숫자는 번호로 보지 않는다.
+# 원문 번호 체계. 날짜("2026. 11.", "12. 17.(목)")는 번호로 보지 않는다.
 _HANGUL = "가나다라마바사아자차카타파하"
 _NUMBERING = [(style, re.compile(pattern)) for style, pattern in (
     ("(N)", r"\(\d{1,2}\)"),
@@ -51,56 +52,93 @@ _NUMBERING = [(style, re.compile(pattern)) for style, pattern in (
     ("①", r"[①-⑳]"),
     ("Ⅰ.", r"[Ⅰ-Ⅹ]\.?"),
 )]
-# PDF 머리글 상자 번호처럼 점 없이 숫자 뒤에 넓은 공백이 오는 경우(PDF 글자층에서만 쓴다)
-_BARE = re.compile(r"\d{1,2}(?=\s{2,}\S)")
+_DATE = re.compile(r"\d{1,2}\.\s*\d{1,2}\.(?!\d)")  # 연도 없는 날짜 "9. 15. (화)", "25. 08. 11"
 
 
 def numbering(text, bare=False):
-    """문단 앞머리의 원문 번호와 그 형식을 돌려준다. 없으면 (None, None)."""
+    """문단 앞머리의 원문 번호, 형식, 순서값을 돌려준다. 없으면 (None, None, None)."""
     text = text.lstrip()
     for style, pattern in _NUMBERING:
         match = pattern.match(text)
         if match:
-            return match.group(), style
-    if bare and (match := _BARE.match(text)):
-        return match.group(), "N"
-    return None, None
+            if style == "N." and _DATE.match(text):
+                return None, None, None
+            return match.group(), style, _ordinal(match.group())
+    if bare:
+        # PDF 머리글 상자 번호 "5   채용일정": 넓은 공백으로 나눈 조각이 숫자와 제목 둘뿐일 때만
+        parts = re.split(r"\s{2,}", text.strip())
+        if len(parts) == 2 and re.fullmatch(r"\d{1,2}", parts[0]) and not parts[1][:1].isdigit():
+            return parts[0], "N", int(parts[0])
+    return None, None, None
+
+
+def _ordinal(marker):
+    core = marker.strip("().")
+    if "①" <= core <= "⑳":
+        return ord(core) - ord("①") + 1
+    if "Ⅰ" <= core <= "Ⅹ":
+        return ord(core) - ord("Ⅰ") + 1
+    return _HANGUL.index(core) + 1 if core in _HANGUL else int(core)
+
+
+# 오탐이 실제로 나온 형식만 이어짐을 본다: "(사)" 같은 약칭, PDF 표 행 첫 칸의 숫자.
+# 다른 형식까지 보면 앞 항이 표 상자·자동 번호에 있는 공고에서 뒤 항 번호가 줄줄이 빠진다.
+_STRICT = {"(가)", "N"}
+
+
+def _continues(outline, style, value):
+    """번호가 이어지는지: 1(다시 시작)이거나, 같은 형식 직전 값의 1~3 뒤이거나, 처음 나온 형식의 3 이하."""
+    previous = next((seen_value for seen, _, seen_value in outline if seen == style), None)
+    if value == 1:
+        return True
+    return 0 < value - previous <= 3 if previous is not None else value <= 3
 
 
 class Doc:
-    """판독 중인 파일 하나의 블록·표시·통계를 모은다."""
+    """판독 중인 파일(또는 ZIP 안 항목) 하나의 블록·표시·통계를 모은다."""
 
-    def __init__(self, deadline, emit=None):
+    def __init__(self, deadline, emit=None, prefix=None, prior=0):
         self.blocks = []
         self.size = 0
-        self.outline = []  # (형식, 번호) 쌓기. 같은 형식이 다시 나오면 그 아래를 닫는다.
+        self.outline = []  # (형식, 번호, 순서값) 쌓기. 같은 형식이 다시 나오면 그 아래를 닫는다.
         self.flags = set()
         self.stats = Counter()
         self.reason = None  # 멈추지 않고 일부만 읽은 사유
         self.deadline = deadline
         self.emit = emit
         self.tables = 0
+        self.format = None  # 형식이 확정되면 채운다
+        self.prefix = prefix or {}  # ZIP 묶음 안 항목이면 {"entry": 이름}
+        self.prior = prior  # 같은 결과에 앞서 들어간 블록 수(블록 수 상한용)
+        self.entries = None  # ZIP 묶음이면 안의 항목별 결과
 
     def add(self, kind, text, location, *, track=True, bare=False, auto=False, **extra):
+        self.check_time()
         text = text.strip()
         if not text:
             return
         size = len(text.encode("utf-8"))
         if self.size + size > TEXT_LIMIT:
             raise Stop("text_limit")
+        if self.prior + len(self.blocks) >= MAX_BLOCKS:
+            raise Stop("block_limit")
         self.size += size
-        marker, style = numbering(text, bare)
+        marker, style, value = numbering(text, bare)
         title_cell = kind == "table_cell" and location.get("row") == 1 and location.get("col") == 1
         if (track or title_cell) and boundary(text, marker, layout=bare):
-            self.outline.clear()  # 새 서식·별지는 앞 공고의 번호를 물려받지 않는다
+            self.outline.clear()  # 새 문서·서식·별지는 앞 공고의 번호를 물려받지 않는다
+        if auto and track:
+            self.outline.clear()  # 자동 번호는 값을 모르므로 앞 번호를 물려주지 않는다
+        if marker and style in _STRICT and not _continues(self.outline if track else [], style, value):
+            marker = None  # 이어지지 않는 번호(약칭 "(사)", 표의 숫자)는 번호로 보지 않는다
         if marker and track:
-            for index, (seen, _) in enumerate(self.outline):
+            for index, (seen, _, _) in enumerate(self.outline):
                 if seen == style:
                     del self.outline[index:]
                     break
-            self.outline.append((style, marker))
-        block = {"kind": kind, "text": text, "location": location, "numbering": marker,
-                 "outline": [value for _, value in self.outline], **extra}
+            self.outline.append((style, marker, value))
+        block = {"kind": kind, "text": text, "location": {**self.prefix, **location}, "numbering": marker,
+                 "outline": [shown for _, shown, _ in self.outline], **extra}
         if auto:
             block["auto_number"] = True  # 번호가 자동 매김이라 본문 글자에 없다
         self.blocks.append(block)
@@ -121,7 +159,7 @@ def local(tag):
 
 
 def parse_xml(data):
-    """UTF-8 XML만 받는다. expat 단계에서 DOCTYPE·엔터티 선언을 거부하고 깊이를 제한한 뒤 나무를 만든다."""
+    """UTF-8 XML만 받는다. expat 단계에서 DOCTYPE·엔터티 선언을 거부하고 깊이·요소 수를 제한한 뒤 나무를 만든다."""
     body = data.removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n")
     # BOM 없는 UTF-16·UTF-7 등은 바이트 검사를 피해 갈 수 있으므로 시작·널 바이트·선언 인코딩을 먼저 본다.
     if not body.startswith(b"<") or b"\0" in data:
@@ -130,13 +168,16 @@ def parse_xml(data):
     if declared and declared[1].lower() not in (b"utf-8", b"utf8"):
         raise Stop("xml_encoding")
     checker = expat.ParserCreate()
-    depth = 0
+    depth = elements = 0
 
     def start(name, attributes):
-        nonlocal depth
+        nonlocal depth, elements
         depth += 1
+        elements += 1
         if depth > XML_DEPTH:
             raise Stop("xml_depth")
+        if elements > XML_ELEMENTS:
+            raise Stop("xml_element_limit")
 
     def end(name):
         nonlocal depth
@@ -156,15 +197,18 @@ def parse_xml(data):
 
 
 def run(command, seconds, env=None):
-    """새 세션으로 실행하고, 시간이 지나면 손자 프로세스까지 끈다."""
+    """외부 도구를 판독 프로세스와 같은 프로세스 묶음에서 실행한다(부모가 묶음째 끌 수 있게)."""
     if seconds <= 0:
         raise Stop("timeout")
-    process = subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, start_new_session=True, env=env)
+    try:
+        process = subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, env=env)
+    except OSError:
+        raise Stop("tool_unavailable") from None
     try:
         out, err = process.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        process.kill()  # 도구는 자식 프로세스를 만들지 않는다
         process.communicate()
         raise Stop("timeout") from None
     return process.returncode, out, err
@@ -177,6 +221,14 @@ _NOTICE_HEAD = re.compile(r"공고제?\d{2,4}-\d+호[\]】>)]?$")  # 새 공고�
 _BULLETS = "·∙ㆍ•-○●◎□■◇◆※▶❍◦▪*"
 
 
+def _title(line):
+    """번호·글머리 없이 서식 이름으로 끝나는 짧은 줄이면 공백을 뺀 제목을 돌려준다."""
+    compact = re.sub(r"\s+", "", line)
+    if not compact or compact[0] in _BULLETS or numbering(line)[0]:
+        return None
+    return compact if len(compact) <= 40 and _FORM_TITLE.search(compact) else None
+
+
 def boundary(text, marker, layout=False):
     """새 문서·서식·별지가 시작하는 블록인지. 번호나 글머리가 붙은 목록 항목("가. 참가신청서")은 아니다."""
     line = text.split("\n", 1)[0].strip()
@@ -187,17 +239,13 @@ def boundary(text, marker, layout=False):
         return False  # PDF 한 줄에 여러 칸이 섞인 표 행. "서   약   서"처럼 글자를 띄운 제목은 통과한다.
     if _ANNEX.match(first):
         return True
-    return len(first) <= 40 and bool(_FORM_TITLE.search(first) or _NOTICE_HEAD.search(first))
+    return bool(_title(line)) or (len(first) <= 40 and bool(_NOTICE_HEAD.search(first)))
 
 
 def form_signals(blocks, stats):
-    """빈 서식 추정 근거. 제목이 서식 이름이고 빈 칸 비율이나 기입 표시가 있으면 likely_blank."""
-    title = None
-    for block in blocks[:15]:
-        first = re.sub(r"\s+", "", block["text"].split("\n", 1)[0])
-        if len(first) <= 40 and _FORM_TITLE.search(first):
-            title = first
-            break
+    """빈 서식 추정 근거. 앞쪽 블록의 앞 3줄에 서식 제목이 있고 빈 칸 비율이나 기입 표시가 있으면 likely_blank."""
+    title = next((found for block in blocks[:15] for line in block["text"].split("\n")[:3]
+                  if (found := _title(line))), None)
     cells = stats.get("table_cells", 0)
     ratio = round(stats.get("empty_table_cells", 0) / cells, 2) if cells else None
     markers = sum(len(_BLANK.findall(block["text"])) for block in blocks)
