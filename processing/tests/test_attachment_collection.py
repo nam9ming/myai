@@ -402,6 +402,18 @@ class PageMediaTest(unittest.TestCase):
             ("attachment", "https://reservation.anseong.go.kr/data/upload/after.hwp", "붙임.hwp")])
 
 
+    def test_hidden_subtrees_give_no_candidates_or_label_text(self):
+        page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"
+        html = ("<div class='board'><a href='/data/upload/a.pdf'>공개<span hidden>숨긴표기</span>.pdf</a>"
+                "<template><a href='/data/upload/inner.pdf'>서식 내부</a></template>"
+                "<div style='display: none'><img src='/data/upload/hidden.jpg' alt='숨김'></div>"
+                "<p aria-hidden='true'><a href='/data/upload/aria.hwp'>보조</a></p><img hidden src='/data/upload/h.png'>"
+                "<a href='/data/upload/b.hwp'>붙임<script>var 비밀 = 1;</script></a></div>").encode()
+        _, items, _ = page_media(page, html)
+        self.assertEqual([(item["source_url"], item["label"]) for item in items], [
+            ("https://reservation.anseong.go.kr/data/upload/a.pdf", "공개.pdf"),
+            ("https://reservation.anseong.go.kr/data/upload/b.hwp", "붙임")])
+
 def document(*sources) -> bytes:
     return json.dumps({"data": {
         "notices": [{"event_id": f"e{n}", "title": f"공지{n}", "source_version_ids": [version]}
@@ -419,10 +431,14 @@ class CollectTest(unittest.TestCase):
         (self.archive / "page-1.json").write_bytes(event_page(
             {"IDX": 7, "TITLE": "합성 행사", "ATTACH_ID": "FILE_1", "THUMBNAIL": THUMBNAIL}))
 
-    def run_collect(self, web, *sources, extra=(), sleep=lambda _: None, reuse=False):
-        collect(self.out, document(*sources), event_archive=self.archive, extra_urls=list(extra), fetch=web,
-                sleep=sleep, reuse_pages=reuse)
-        return read_manifest(self.out)
+    def run_collect(self, web, *sources, extra=(), sleep=lambda _: None, out=None):
+        out = out or self.out
+        collect(out, lambda: document(*sources), event_archive=self.archive, extra_urls=list(extra), fetch=web,
+                sleep=sleep)
+        return read_manifest(out)
+
+    def new_out(self, name: str) -> OutputDir:
+        return self.enterContext(OutputDir(self.root / name, self.root))
 
     def test_collects_each_page_and_file_once_with_manifest(self):
         gosi = gosi_detail()
@@ -473,71 +489,103 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(report["saved_items_by_stage"], {"http": 1})  # 고시 첨부(의심)는 건수로만 따로 센다.
         self.assertEqual(report["personal_file_rows_by_kind_status"], {"attachment:saved": 1, "attachment:too_large": 1})
         self.assertEqual(report["expected"], {hashlib.sha256(same_bytes).hexdigest(): 3, "0" * 64: 0})
+        # 판독 도구(tools/read_all.py)가 쓰는 필드는 그대로 남는다.
+        for key in ("status", "file", "sha256", "bytes", "format_by_header", "format_by_extension", "server_filename",
+                    "label", "kind", "event_id", "document_version_id", "personal_data_suspected"):
+            self.assertIn(key, saved[0])
 
-    def test_rerun_keeps_saved_rows_when_the_page_or_file_fails_and_marks_them_absent(self):
-        web = FakeWeb({CITY_URL: city_notice(), CITY_FILE: hwpx(b"application/hwp+zip"),
-                       GOSI_URL: gosi_detail().encode()})
-        first = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-        first_pages = set((self.root / "out" / "pages").iterdir())
-        web.responses[CITY_FILE] = SourceHTTPError(503)  # 첨부만 일시 오류
-        second = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-        self.assertEqual([row["status"] for row in second], [row["status"] for row in first])
-        for page in (SourceHTTPError(503), b"<html><body>maintenance</body></html>"):  # 원문 실패·점검 화면
-            web.responses[CITY_URL] = page
-            rows = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-            city = [row for row in rows if row["event_id"] == "e0"]
-            self.assertIn(city[0]["status"], ("page_failed", "parse_failed", "no_candidates"))
-            # 실패한 이미지 줄(robots.txt 없음 → HTTP 404)도 저장 줄도 지우지 않고 absent_since를 붙여 남긴다.
-            self.assertEqual([(row["status"], bool(row.get("absent_since"))) for row in city[1:]],
-                             [("failed", True), ("saved", True)])
-        # 부모 원문은 내용 해시 이름이라 점검 화면이 이전 원문을 덮어쓰지 않는다.
-        self.assertTrue(first_pages < set((self.root / "out" / "pages").iterdir()))
-        self.assertTrue((self.root / "out" / "manifest.prev.jsonl").exists())
-        # 원문이 돌아왔는데 첨부만 일시 오류면 전에 저장한 줄을 현재 줄로 되살린다(absent_since·stale 없음).
-        web.responses.update({CITY_URL: city_notice(), CITY_FILE: SourceHTTPError(503)})
-        rows = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-        city = [row for row in rows if row["event_id"] == "e0"]
-        self.assertEqual([(row["status"], row.get("absent_since"), row.get("stale")) for row in city],
-                         [("failed", None, None), ("saved", None, None)])  # robots.txt 없음: 이미지는 HTTP 404
-
-    def test_finished_run_marks_notices_missing_from_the_new_list_as_stale(self):
-        web = FakeWeb({CITY_URL: city_notice(), CITY_FILE: JPEG, GOSI_URL: gosi_detail().encode()})
-        self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-        rows = self.run_collect(web, (CITY_URL, "v1"))
-        gosi = [row for row in rows if row["official_url"] == GOSI_URL]
-        self.assertTrue(gosi and all(row.get("stale") for row in gosi))
-        self.assertTrue(all(_plan(row) is None for row in gosi))
-        report = summarize(rows)
-        self.assertEqual((report["notices"], report["stale_rows"]), (1, len(gosi)))
-        # stale 줄은 받을 계획이 있는 상태(skipped_robots)여도 보완하지 않는다.
-        waiting = {**gosi[0], "status": "skipped_robots", "file": None}
-        self.assertEqual((_plan(waiting), _plan({**waiting, "stale": False})), (None, ("http", SMALL)))
-        rows = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))  # 다시 공개되면 현재 줄로 돌아온다.
-        self.assertFalse(any(row.get("stale") for row in rows))
-
-    def test_saved_row_of_a_returning_notice_whose_page_fails_is_absent_not_stale(self):
-        web = FakeWeb({CITY_URL: city_notice(), CITY_FILE: JPEG, GOSI_URL: gosi_detail().encode()})
-        self.run_collect(web, (GOSI_URL, "v2"), (CITY_URL, "v1"))
-        self.run_collect(web, (GOSI_URL, "v2"))  # 공지 e1(시청)이 목록에서 빠져 stale
-        web.responses[CITY_URL] = SourceHTTPError(503)
-        rows = self.run_collect(web, (GOSI_URL, "v2"), (CITY_URL, "v1"))  # 다시 공개됐지만 원문 실패
-        saved = [row for row in rows if row["official_url"] == CITY_URL and row["status"] == "saved"]
-        self.assertEqual([(bool(row.get("absent_since")), row.get("stale")) for row in saved], [(True, None)])
-        report = summarize(rows)
-        self.assertEqual((report["stale_rows"], report["absent_rows"]), (0, 2))  # 실패한 이미지 줄도 absent
-
-    def test_one_bad_item_does_not_stop_collection_and_rows_survive_interruption(self):
-        web = FakeWeb({CITY_URL: city_notice(), CITY_FILE: JPEG, GOSI_URL: gosi_detail().encode()})
-        self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
+    def test_interrupted_run_resumes_only_unfinished_groups_with_the_fixed_list_and_pages(self):
         city2 = board_detail_url("city", "203044")
-        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(),
-                       CITY_FILE: RuntimeError("저장 중 오류"), city2: KeyboardInterrupt()})
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG,
+                       city2: city_notice("203044"), GOSI_URL: KeyboardInterrupt()})
+        sources = ((CITY_URL, "v1"), (city2, "v2"), (GOSI_URL, "v3"))
+        # 둘째 묶음까지 확정하고 셋째 묶음을 받다 강제로 멈춘다.
         with self.assertRaises(KeyboardInterrupt):
+            self.run_collect(web, *sources)
+        first = read_manifest(self.out)
+        self.assertEqual({row["official_url"] for row in first}, {CITY_URL, city2})
+        manifest = (self.root / "out" / "manifest.jsonl").read_bytes()
+        pages = (self.root / "out" / "pages.jsonl").read_bytes()
+        # 이어 받기: 목록은 고정본을 쓰고(새 목록 요청 없음), 확정된 묶음과 원문은 다시 요청하지 않는다.
+        web.responses.update({CITY_URL: SourceHTTPError(503), city2: SourceHTTPError(503),
+                              GOSI_URL: gosi_detail().encode()})
+        web.calls.clear()
+        collect(self.out, lambda: self.fail("고정한 목록을 다시 요청했습니다."), event_archive=self.archive, fetch=web,
+                sleep=lambda _: None)
+        rows = read_manifest(self.out)
+        self.assertEqual([call for call in web.calls if call in (CITY_URL, city2, CITY_FILE)], [])
+        self.assertEqual(rows[:len(first)], first)  # 확정된 줄은 그대로다.
+        self.assertTrue((self.root / "out" / "manifest.jsonl").read_bytes().startswith(manifest))
+        self.assertTrue((self.root / "out" / "pages.jsonl").read_bytes().startswith(pages))  # 원문 기록은 덧붙이기만
+        self.assertEqual({row["official_url"] for row in rows[len(first):]}, {GOSI_URL})
+
+    def test_half_finished_group_is_redone_with_the_first_page_bytes(self):
+        city2 = board_detail_url("city", "203044")
+        file2 = CITY_FILE.replace(ATTACH_ID, "f" * 64)
+        page2 = city_notice("203044").replace(ATTACH_ID.encode(), b"f" * 64)
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG,
+                       city2: page2, file2: KeyboardInterrupt()})
+        with self.assertRaises(KeyboardInterrupt):  # 둘째 묶음의 원문은 받았고 첨부를 받다 멈춘다.
             self.run_collect(web, (CITY_URL, "v1"), (city2, "v2"))
-        rows = read_manifest(self.out)  # 멈추기 전에 끝낸 공지의 줄은 남고, 다루지 못한 공지는 stale이 아니다.
-        city = [row for row in rows if row["event_id"] == "e0"]
-        self.assertEqual([row["status"] for row in city], ["skipped_robots", "saved"])  # 전에 저장한 줄을 남긴다.
-        self.assertFalse(any(row.get("stale") for row in rows))
+        self.assertEqual({row["official_url"] for row in read_manifest(self.out)}, {CITY_URL})  # 반쪽 묶음은 없다.
+        # 이어 받을 때 원문은 처음 받은 바이트를 쓰고(지금 주소가 다른 내용을 줘도), 그 묶음은 처음부터 다시 받는다.
+        web.responses.update({city2: city_notice("203044"), file2: PNG})
+        web.calls.clear()
+        rows = self.run_collect(web, (CITY_URL, "v1"), (city2, "v2"))
+        self.assertEqual(web.calls, [file2])
+        self.assertEqual([(row["official_url"], row["status"], row.get("sha256")) for row in rows
+                          if row["attachment_index"] == 2],
+                         [(CITY_URL, "saved", hashlib.sha256(JPEG).hexdigest()),
+                          (city2, "saved", hashlib.sha256(PNG).hexdigest())])
+
+    def test_finished_old_or_differently_started_folders_are_refused_before_writing(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
+        self.run_collect(web, (CITY_URL, "v1"), extra=["https://www.anseong.go.kr/x.do"])
+        folder = self.root / "out"
+
+        def state(path):
+            return {item.relative_to(path): item.read_bytes() for item in sorted(path.rglob("*")) if item.is_file()}
+
+        before = state(folder)
+        for extra, message in ((["https://www.anseong.go.kr/x.do"], "이미 끝난"), ([], "다른 --extra-url")):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                self.run_collect(web, (CITY_URL, "v1"), extra=extra)
+        with self.assertRaisesRegex(ValueError, "새 폴더"):
+            complete(self.new_out("empty"), browser_factory=lambda root: FakeBrowser({}), fetch=web)
+        # 옛 형식(snapshot.json 없이 manifest가 있는) 폴더는 collect·complete 모두 쓰지 않고 멈춘다.
+        old = self.new_out("old")
+        write_manifest(old, [{"event_id": "e0", "document_version_id": "v1", "official_url": CITY_URL,
+                              "attachment_index": 1, "status": "skipped_robots", "source_url": CITY_IMAGE,
+                              "stale": True}])
+        old_before = state(self.root / "old")
+        with self.assertRaisesRegex(ValueError, "옛 형식"):
+            self.run_collect(web, (CITY_URL, "v1"), out=old)
+        with self.assertRaisesRegex(ValueError, "새 폴더"):
+            complete(old, browser_factory=lambda root: FakeBrowser({}), fetch=web)
+        self.assertEqual((state(folder), state(self.root / "old")), (before, old_before))
+
+    def test_a_new_folder_does_not_inherit_an_earlier_success(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
+        first = self.run_collect(web, (CITY_URL, "v1"))
+        web.responses[CITY_FILE] = SourceHTTPError(503)
+        second = self.run_collect(web, (CITY_URL, "v1"), out=self.new_out("again"))
+        self.assertEqual([(row["status"], row["sha256"]) for row in second if row["attachment_index"] == 2],
+                         [("failed", None)])
+        self.assertEqual(read_manifest(self.out), first)  # 이전 폴더는 그대로다.
+
+    def test_exhausted_failure_is_not_requested_again_and_keeps_its_reason(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(),
+                       CITY_FILE: SourceHTTPError(503)})
+        rows = self.run_collect(web, (CITY_URL, "v1"))
+        rows[1]["attempts"] = attachments.MAX_ATTEMPTS
+        write_manifest(self.out, rows)
+        browser = FakeBrowser({CITY_IMAGE: {"raw": PNG, "final_url": CITY_IMAGE}})
+        web.calls.clear()
+        complete(self.out, browser_factory=lambda root: browser, fetch=web, sleep=lambda _: None)
+        row = read_manifest(self.out)[1]
+        self.assertEqual((web.calls, [call[1] for call in browser.calls]), ([], [CITY_IMAGE]))
+        self.assertEqual((row["status"], row["reason"], row["retryable"], row["attempts"]),
+                         ("failed", "HTTP 503", True, attachments.MAX_ATTEMPTS))
 
     def test_broad_item_error_keeps_a_method_so_complete_retries_it(self):
         web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(),
@@ -569,7 +617,7 @@ class CollectTest(unittest.TestCase):
         rows = self.run_collect(web, (CITY_URL, "v1"))
         self.assertEqual((rows[1]["status"], rows[1]["format_by_header"]), ("failed", "html"))
         web.responses[CITY_FILE] = b"plain text file"
-        rows = self.run_collect(web, (CITY_URL, "v1"))
+        rows = self.run_collect(web, (CITY_URL, "v1"), out=self.new_out("text"))
         self.assertEqual((rows[1]["status"], rows[1]["format_by_header"]), ("saved_unverified", "text"))
 
     def test_other_event_deleted_gosi_and_generic_pages_are_not_zero_attachments(self):
@@ -587,116 +635,29 @@ class CollectTest(unittest.TestCase):
             "<basfrmList><wlfareInfoDtlCd>040</wlfareInfoDtlCd><wlfareInfoReldNm>a.hwp</wlfareInfoReldNm>"
             "<wlfareInfoReldCn>https://[www.bokjiro.go.kr/x</wlfareInfoReldCn></basfrmList>")))
         web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
-        collect(self.out, document((welfare, "v1"), (CITY_URL, "v2")), event_archive=self.archive,
+        collect(self.out, lambda: document((welfare, "v1"), (CITY_URL, "v2")), event_archive=self.archive,
                 welfare_archive=archive, fetch=web, sleep=lambda _: None)
         rows = read_manifest(self.out)
         self.assertEqual([row["status"] for row in rows], ["failed", "skipped_robots", "saved"])
 
-    def test_a_file_replaced_at_the_same_address_stays_linked_in_the_history(self):
-        gosi = gosi_detail()
-        gosi_item = parse_gosi_attachments(gosi, notice_id="75365")[0]
-        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG,
-                       GOSI_URL: gosi.encode(), gosi_item["source_url"]: hwpx(b"application/hwp+zip")})
-        self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-        old_gosi = hashlib.sha256(hwpx(b"application/hwp+zip")).hexdigest()
-        web.responses.update({CITY_FILE: PNG, gosi_item["source_url"]: ole("FileHeader")})  # 같은 주소, 바뀐 내용
-        rows = self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-        self.assertNotIn(hashlib.sha256(JPEG).hexdigest(), {row.get("sha256") for row in rows})
-        history = attachments._read_jsonl(self.out, "manifest.history.jsonl")
-        self.assertEqual([(row["event_id"], row["document_version_id"], row["source_url"], row["sha256"],
-                           row["status"], bool(row["replaced_at"])) for row in history], [
-            ("e0", "v1", CITY_FILE, hashlib.sha256(JPEG).hexdigest(), "saved", True),
-            ("e1", "v2", gosi_item["source_url"], old_gosi, "saved", True)])
-        self.assertTrue((self.root / "out" / history[0]["file"]).exists())  # 옛 파일은 files/에 그대로 있다.
-        self.assertTrue(history[1]["personal_data_suspected"])
-        # 같은 결과로 다시 수집하면 이력은 늘지 않고, 이미 적은 줄은 그대로다.
-        self.run_collect(web, (CITY_URL, "v1"), (GOSI_URL, "v2"))
-        self.assertEqual(attachments._read_jsonl(self.out, "manifest.history.jsonl"), history)
-        report = summarize(read_manifest(self.out), history=history)
-        self.assertEqual((report["history_rows"], report["history_personal_rows"]), (1, 1))
-        self.assertNotIn(gosi_item["label"], json.dumps(report, ensure_ascii=False))
-
-    def test_exhausted_failure_keeps_its_status_and_reason_through_every_rerun(self):
-        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(),
-                       CITY_FILE: SourceHTTPError(503)})
-        rows = self.run_collect(web, (CITY_URL, "v1"))
-        write_manifest(self.out, [rows[0], {**rows[1], "attempts": attachments.MAX_ATTEMPTS}])
-
-        def failure():
-            [row] = [row for row in read_manifest(self.out) if row.get("source_url") == CITY_FILE]
-            return row["attachment_index"], row["source_url"], row["status"], row["reason"], row["retryable"]
-
-        expected = (2, CITY_FILE, "failed", "HTTP 503", True)
-        browser = FakeBrowser({CITY_IMAGE: {"raw": PNG, "final_url": CITY_IMAGE}})
-        web.calls.clear()
-        complete(self.out, browser_factory=lambda root: browser, fetch=web, sleep=lambda _: None)
-        # 상한에 닿은 첨부는 다시 요청하지 않는다(robots가 막은 이미지만 브라우저로 보완).
-        self.assertEqual((web.calls, [call[1] for call in browser.calls], failure()), ([], [CITY_IMAGE], expected))
-        self.run_collect(web, (CITY_URL, "v1"), reuse=True)
-        self.assertEqual((failure(), read_manifest(self.out)[1]["attempts"]), (expected, attachments.MAX_ATTEMPTS))
-        self.assertEqual(read_manifest(self.out)[1]["source_url"], CITY_FILE)
-        self.run_collect(web, (CITY_URL, "v1"))  # 일반 수집은 다시 받고, 여전히 실패면 실패로 남는다.
-        self.assertEqual(failure(), expected)
-        web.responses[CITY_URL] = SourceHTTPError(503)  # 원문까지 실패해도 그 첨부의 실패가 '없음'으로 사라지지 않는다.
-        rows = self.run_collect(web, (CITY_URL, "v1"))
-        self.assertEqual([(row["attachment_index"], row["status"]) for row in rows],
-                         [(None, "page_failed"), (1, "saved"), (2, "failed")])
-        self.assertEqual((failure(), bool(rows[2]["absent_since"])), (expected, True))
-        self.assertNotIn("no_attachments", {row["status"] for row in rows})
-
-    def test_reuse_pages_requests_only_new_candidates_and_keeps_attempts(self):
-        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
-        self.run_collect(web, (CITY_URL, "v1"))
-        web.calls.clear()
-        rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)
-        self.assertEqual(web.calls, [])  # 원문·robots·이미 받은 첨부를 다시 요청하지 않는다.
-        self.assertEqual([row["status"] for row in rows], ["skipped_robots", "saved"])
-        # 일시 실패로 시도 횟수를 다 쓴 첨부는 재사용 수집 뒤에도 횟수가 남아 다시 계획되지 않는다.
-        exhausted = {**rows[1], "status": "failed", "retryable": True, "file": None, "attempts": attachments.MAX_ATTEMPTS}
-        write_manifest(self.out, [rows[0], exhausted])
-        rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)
-        self.assertEqual((web.calls, rows[1]["attempts"], _plan(rows[1])), ([], attachments.MAX_ATTEMPTS, None))
-        # 전에 붙은 개인정보 의심 표시는 다시 만든 줄에서도 남는다(지금 낱말 규칙에 걸리지 않아도).
-        write_manifest(self.out, [rows[0], {**rows[1], "personal_data_suspected": True}])
-        rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)
-        self.assertEqual([row["personal_data_suspected"] for row in rows], [False, True])
-
-    def test_robots_verdict_follows_the_last_lookup_even_when_it_failed(self):
-        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS + b"Crawl-delay: 7\n",
-                       CITY_URL: city_notice(), CITY_FILE: JPEG})
-        rows = self.run_collect(web, (CITY_URL, "v1"))
-        self.assertEqual(rows[0]["robots"], "disallowed")
-        web.responses["https://www.anseong.go.kr/robots.txt"] = SourceHTTPError(404)  # 이번 조회는 받지 못함
-        self.run_collect(web, (CITY_URL, "v1"))
-        rows = self.run_collect(web, (CITY_URL, "v1"), reuse=True)  # 보관 규칙을 읽는 단계도 마지막 조회를 따른다.
-        self.assertEqual([row["robots"] for row in rows], ["unavailable", "unavailable"])
-        self.assertIsNone(attachments._saved_robots(self.out, "www.anseong.go.kr"))  # complete도 같은 기록을 읽는다.
-
-
-    def test_reuse_pages_rejudges_local_decisions_and_reservation_images_are_collected(self):
-        page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"
-        image = "https://reservation.anseong.go.kr/data/upload/board/notice/20261103/poster.jpg"
-        web = FakeWeb({page: b"<img src='/data/upload/board/notice/20261103/poster.jpg'>", image: JPEG})
-        self.run_collect(web, (page, "v1"))
-        rows = read_manifest(self.out)
-        self.assertEqual([(row["source_url"], row["status"]) for row in rows], [(image, "saved")])
-        write_manifest(self.out, [{**rows[0], "status": "skipped_host", "file": None}])  # 예전 허용 목록의 판단
-        web.calls.clear()
-        rows = self.run_collect(web, (page, "v1"), reuse=True)
-        self.assertEqual((web.calls, rows[0]["status"]), ([image], "saved"))  # 요청 없이 정한 결과는 다시 판단한다.
-
-    def test_reuse_pages_recognizes_files_received_by_an_old_link_click(self):
-        page = gosi_detail(files=(("모집 공고.hwpx", "모집 공고_qU@ADe_1.hwpx", "/up"),))
-        url = go_download_url(("모집 공고.hwpx", "모집 공고_qU@ADe_1.hwpx", "/up"))
-        web = FakeWeb({GOSI_URL: page.encode(), url: hwpx(b"application/hwp+zip")})
+    def test_gosi_without_preview_links_is_parse_failed_and_nothing_is_requested(self):
+        files = (("다른공고.pdf", "other_1.pdf", "/up"),)
+        links = "".join(f"<p><a href=\"javascript:goDownload('{user}', '{system}', '{path}')\">{user}</a></p>"
+                        for user, system, path in files)
+        web = FakeWeb({GOSI_URL: gosi_detail(title="다른 고시", files=files, links=links).encode()})
         rows = self.run_collect(web, (GOSI_URL, "v1"))
-        # 예전 방식(링크 누르기)으로 받은 줄은 주소가 final_url에만 있었다.
-        write_manifest(self.out, [{**rows[0], "source_url": None, "fetch_method": "browser_click"}])
-        web.calls.clear()
-        rows = self.run_collect(web, (GOSI_URL, "v1"), reuse=True)
-        self.assertEqual(web.calls, [])
-        self.assertEqual([(row["source_url"], row["status"], row.get("absent_since")) for row in rows],
-                         [(url, "saved", None)])
+        self.assertEqual([(row["status"], row["attachment_index"]) for row in rows], [("parse_failed", None)])
+        self.assertEqual([call for call in web.calls if "FileDown" in call], [])
+        self.assertIn("바로 보기", rows[0]["reason"])
+
+    def test_failed_robots_lookup_is_recorded_for_the_later_steps(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": SourceHTTPError(404), CITY_URL: city_notice(),
+                       CITY_FILE: JPEG})
+        rows = self.run_collect(web, (CITY_URL, "v1"))
+        self.assertEqual([row["robots"] for row in rows], ["unavailable", "unavailable"])
+        # 빈 기록이 남아, 같은 폴더를 다시 여는 단계(이어 받기·complete)도 받지 못한 조회로 본다.
+        self.assertEqual((self.root / "out" / "robots" / "www.anseong.go.kr.txt").read_bytes(), b"")
+        self.assertIsNone(attachments._saved_robots(self.out, "www.anseong.go.kr"))
 
 
 class OutputDirTest(unittest.TestCase):
@@ -753,6 +714,47 @@ class OutputDirTest(unittest.TestCase):
         self.assertEqual(os.stat(files / name).st_ino, before)
         self.assertEqual(oct(os.stat(files / name).st_mode & 0o777), "0o600")
 
+    def test_a_second_run_on_the_same_folder_is_refused_without_a_lock_file(self):
+        root, first = output(self)
+        with self.assertRaisesRegex(ValueError, "다른 실행"):
+            OutputDir(root / "out", root)
+        self.assertEqual(sorted(path.name for path in (root / "out").iterdir()), ["files", "pages", "robots"])
+        first.close()  # 잠금은 fd와 함께 풀린다(프로세스가 끝나도 마찬가지).
+        OutputDir(root / "out", root).close()
+
+    def test_report_opens_read_only_and_creates_nothing(self):
+        with TemporaryDirectory() as temporary:
+            root = private_root(temporary)
+            with self.assertRaises(ValueError):  # 없는 폴더를 만들지 않는다.
+                OutputDir(root / "missing", root, write=False)
+            self.assertFalse((root / "missing").exists())
+            (root / "old").mkdir(mode=0o700)
+            (root / "old" / "manifest.jsonl").write_text("", encoding="utf-8")
+            with OutputDir(root / "old", root, write=False) as out:
+                self.assertEqual(read_manifest(out), [])
+                with OutputDir(root / "old", root):  # 읽기 전용은 잠그지 않는다.
+                    pass
+            self.assertEqual(sorted(path.name for path in (root / "old").iterdir()),
+                             ["files", "manifest.jsonl", "pages", "robots"])  # 쓰기용으로 연 것만 만든다.
+
+    def test_same_hash_name_with_other_bytes_keeps_the_existing_file_and_fails_the_row(self):
+        root, out = output(self)
+        files = root / "out" / "files"
+        name = hashlib.sha256(PNG).hexdigest() + ".png"
+        (files / name).write_bytes(JPEG)
+        # 내용 해시가 이름과 맞는 정상 파일인데 바이트가 다르면(해시 충돌) 덮어쓰지 않는다.
+        with patch.object(attachments, "_file_digest", return_value=hashlib.sha256(PNG).hexdigest()):
+            self.assertFalse(out.store(name, PNG))
+            result = attachments._store(out, PNG, attachments._result("http", SMALL))
+        self.assertEqual((files / name).read_bytes(), JPEG)
+        self.assertEqual((result["status"], result["file"]), ("failed", None))
+        self.assertIn("기존 파일 보존", result["reason"])
+        # 대조할 수 없는 대상(일반 파일이 아님)도 그대로 둔다.
+        other = hashlib.sha256(JPEG).hexdigest() + ".jpeg"
+        (files / other).mkdir()
+        self.assertFalse(out.store(other, JPEG))
+        self.assertTrue((files / other).is_dir())
+
     def test_manifest_with_unicode_line_separator_round_trips(self):
         _, out = output(self)
         rows = [{"official_url": "u", "status": "saved", "title": "줄 구분 문단"}]
@@ -763,6 +765,7 @@ class OutputDirTest(unittest.TestCase):
 class CompleteTest(unittest.TestCase):
     def setUp(self):
         self.root, self.out = output(self)
+        self.out.write(None, "snapshot.json", b"{}")  # collect가 만든 스냅숏 폴더
         self.out.write("robots", "www.anseong.go.kr.txt", ROBOTS)
         self.base = {"event_id": "e", "official_url": CITY_URL, "board": "city", "source_title": "합성 공지",
                      "notice_title": "합성 공지", "document_version_id": "v", "page_status": "fetched"}
@@ -806,7 +809,8 @@ class CompleteTest(unittest.TestCase):
         web = FakeWeb({allowed_image: JPEG, big_http: b"%PDF-1.7 scanned"})
         updated, result = self.run_complete(rows, browser, web)
 
-        self.assertEqual([(row["status"], row["fetch_method"], row["robots"], row.get("size_limit")) for row in updated], [
+        self.assertEqual([(row["status"], row.get("fetch_method"), row.get("robots"), row.get("size_limit"))
+                          for row in updated], [
             ("saved", "browser", "disallowed", SMALL), ("saved", "browser", "allowed", SMALL),
             ("saved", "browser", "allowed", LARGE), ("saved", "http", "allowed", SMALL),
             ("failed", "http", "allowed", None), ("no_url", None, None, None),
@@ -868,8 +872,8 @@ class CompleteTest(unittest.TestCase):
         updated, _ = self.run_complete(rows, browser)
         self.assertEqual([row["personal_data_suspected"] for row in updated], [True, True])
         report = summarize(updated)
-        self.assertEqual((report["mismatches"], report["mismatches_personal"]), ([], 1))
-        self.assertEqual((report["failures"], report["failures_personal"]), ([], 1))
+        self.assertEqual((report["mismatches"], report["mismatches_personal"]), ({}, 1))
+        self.assertEqual((report["unresolved_by_class"], report["failures_personal"]), ({}, 1))
         self.assertNotIn("체납", json.dumps(report, ensure_ascii=False))
 
     def test_report_alone_rejudges_old_rows_and_hides_free_text(self):
@@ -882,7 +886,7 @@ class CompleteTest(unittest.TestCase):
         self.assertNotIn("홍길동", text)
         self.assertNotIn("files/", text)
         self.assertEqual(report["personal_data_suspected_rows"], 1)
-        self.assertEqual((report["unresolved_by_reason"], report["personal_rows_by_status"]), ({}, {"failed": 1}))
+        self.assertEqual((report["unresolved_by_class"], report["personal_rows_by_status"]), ({}, {"failed": 1}))
 
     def test_stored_personal_flag_survives_complete_and_flagged_rows_leave_no_names_hosts_or_sizes(self):
         rows = [{**self.base, "attachment_index": 1, "kind": "attachment", "label": "안내.pdf", "source_url": CITY_FILE,
@@ -937,11 +941,11 @@ class CompleteTest(unittest.TestCase):
                "format_by_header": "png"}
         rows = [{**old, "attachment_index": 1, "source_url": CITY_IMAGE, "final_url": CITY_IMAGE},
                 {**old, "attachment_index": 2, "source_url": second, "final_url": second}]
+        rows[0].update(robots=None, personal_data_suspected=False, label="명단.png")  # 지금 판정과 다른 옛 값
         browser = FakeBrowser({})
         updated, result = self.run_complete(rows, browser)
         self.assertEqual((result["requested"], browser.calls, self.roots), (0, [], []))
-        self.assertEqual([(row["status"], row["file"], row["sha256"]) for row in updated],
-                         [(row["status"], row["file"], row["sha256"]) for row in rows])
+        self.assertEqual(updated, rows)  # 저장 줄은 어떤 필드도 바꾸지 않는다.
 
     def test_only_session_errors_count_and_the_third_is_recorded_before_stopping(self):
         urls = [CITY_IMAGE.replace(ATTACH_ID, letter * 64) for letter in "abcd"]
@@ -962,9 +966,21 @@ class CompleteTest(unittest.TestCase):
         write_manifest(self.out, rows)
         with self.assertRaisesRegex(BrowserError, "거듭"):
             complete(self.out, browser_factory=lambda root: next(started), fetch=FakeWeb({}), sleep=lambda _: None)
-        self.assertEqual([(row["status"], row["fetch_method"], row.get("attempts")) for row in read_manifest(self.out)], [
+        self.assertEqual([(row["status"], row.get("fetch_method"), row.get("attempts")) for row in read_manifest(self.out)], [
             ("failed", "browser", 2), ("failed", "browser", 2), ("failed", "browser", 2), ("skipped_robots", None, None)])
         self.assertEqual([session.closed for session in sessions], [1, 1, 1])
+
+    def test_three_redirects_are_per_item_refusals_and_the_fourth_is_fetched(self):
+        urls = [CITY_IMAGE.replace(ATTACH_ID, letter * 64) for letter in "abcd"]
+        rows = [{**self.base, "attachment_index": number, "kind": "image", "label": None, "source_url": url,
+                 "status": "skipped_robots"} for number, url in enumerate(urls, 1)]
+        redirect = RejectedHost("리디렉션 응답은 따르지 않습니다.")
+        browser = FakeBrowser({urls[0]: redirect, urls[1]: redirect, urls[2]: redirect,
+                               urls[3]: {"raw": PNG, "final_url": urls[3]}})
+        updated, _ = self.run_complete(rows, browser)
+        self.assertEqual([(row["status"], row["retryable"]) for row in updated],
+                         [("rejected_host", False)] * 3 + [("saved", False)])
+        self.assertEqual((browser.closed, [_plan(row) for row in updated[:3]]), (1, [None] * 3))  # 세션 유지, 재시도 없음
 
     def test_browser_that_cannot_start_stops_without_touching_rows(self):
         rows = [{**self.base, "attachment_index": 1, "kind": "image", "label": None, "source_url": CITY_IMAGE,
@@ -978,6 +994,47 @@ class CompleteTest(unittest.TestCase):
             complete(self.out, browser_factory=cannot_start, fetch=FakeWeb({}), sleep=lambda _: None)
         row = read_manifest(self.out)[0]
         self.assertEqual((row["status"], row.get("attempts"), row.get("reason")), ("skipped_robots", None, None))
+
+
+class ReportTest(unittest.TestCase):
+    def test_old_manifest_is_reported_in_full_without_writing_or_leaking(self):
+        root = private_root(self.enterContext(TemporaryDirectory()))
+        old = root / "old"
+        old.mkdir(mode=0o700)
+        base = {"event_id": "e0", "document_version_id": "v1", "official_url": CITY_URL, "board": "city",
+                "source_title": "합성 공지"}
+        rows = [  # 옛 형식 필드(absent_since·stale)와 자유 형식 사유·표기 이름이 섞인 줄
+            {**base, "attachment_index": 1, "kind": "attachment", "label": "공개숨긴표기.pdf", "source_url": CITY_FILE,
+             "status": "failed", "reason": "서식 내부 오류 문구", "fetch_method": "http", "absent_since": "2026-12-01",
+             "format_match": False, "format_by_extension": "pdf", "format_by_header": "html"},
+            {**base, "attachment_index": 2, "kind": "image", "label": None, "source_url": CITY_IMAGE,
+             "status": "saved", "sha256": "a" * 64, "file": "files/a.png", "bytes": 10, "format_by_header": "png",
+             "stale": True, "personal_data_suspected": False},
+            {**base, "event_id": "e1", "official_url": "https://secret-host.example/x", "board": "secret-host.example",
+             "source_title": "명단", "attachment_index": None, "status": "page_failed", "reason": "비공개 사유"}]
+        (old / "manifest.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                                            encoding="utf-8")
+        before = sorted(path.name for path in old.iterdir())
+        stdout = BytesIO()
+        with patch.object(attachments, "main_private_root", return_value=root), \
+                patch("sys.argv", ["attachments", "report", "--out", str(old)]), \
+                patch("sys.stdout", new=__import__("io").TextIOWrapper(stdout, encoding="utf-8")) as text:
+            self.assertEqual(attachments.main(), 0)
+            text.flush()
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(sorted(path.name for path in old.iterdir()), before)  # 아무것도 만들거나 쓰지 않는다.
+        output_text = json.dumps(report, ensure_ascii=False)
+        for secret in ("공개숨긴표기", "서식 내부", "비공개 사유", "secret-host", "files/", CITY_FILE):
+            self.assertNotIn(secret, output_text)
+        self.assertEqual(report["unresolved_by_class"], {"attachment:failed:http:기타:www.anseong.go.kr": 1})
+        self.assertEqual(report["mismatches"], {"attachment:pdf->html:www.anseong.go.kr": 1})
+        self.assertEqual((report["saved_files"], report["personal_rows_by_status"]), (1, {"page_failed": 1}))
+        # manifest가 없으면 빈 결과가 아니라 실패다.
+        (root / "empty").mkdir(mode=0o700)
+        with patch.object(attachments, "main_private_root", return_value=root), \
+                patch("sys.argv", ["attachments", "report", "--out", str(root / "empty")]):
+            self.assertEqual(attachments.main(), 1)
+        self.assertEqual(list((root / "empty").iterdir()), [])
 
 
 class ChromeDownloaderTest(unittest.TestCase):
@@ -1020,9 +1077,17 @@ class ChromeDownloaderTest(unittest.TestCase):
         self.assertTrue(attachments._transient(caught.exception))  # 5xx는 다음 실행에서 다시 시도한다.
         with self.assertRaisesRegex(ValueError, "HTTP 404"):
             browser.download(CITY_IMAGE, SMALL)
-        for _ in range(3):
+        for _ in range(2):  # 드라이버·연결 예외만 세션 오류다.
             with self.assertRaises(BrowserError):
                 browser.download(CITY_IMAGE, SMALL)
+        # fetch 전송 실패는 그 항목의 일시 실패(세션 오류 아님), 리디렉션은 그 첨부의 거부다.
+        with self.assertRaises(ValueError) as caught:
+            browser.download(CITY_IMAGE, SMALL)
+        self.assertNotIsInstance(caught.exception, BrowserError)
+        self.assertTrue(attachments._transient(caught.exception))
+        browser.driver.scripts.append({"redirect": True})
+        with self.assertRaisesRegex(RejectedHost, "리디렉션"):
+            browser.download(CITY_IMAGE, SMALL)
 
     def test_context_must_be_plain_text_and_its_timeouts_are_transient(self):
         with self.assertRaisesRegex(ValueError, "빈 문서를 확인할 수 없습니다"):
@@ -1126,7 +1191,7 @@ class BrowserFetchScriptTest(unittest.TestCase):
                          [{"url": "https://www.anseong.go.kr/x?a=1", "redirect": "manual", "signal": True}])
         self.assertEqual((got["result"]["url"], base64.b64decode(got["result"]["body"])),
                          ("https://www.anseong.go.kr/x?a=1", b"ABC"))
-        self.assertEqual(self.run_script("redirect")["result"], {"error": "리디렉션 응답"})
+        self.assertEqual(self.run_script("redirect")["result"], {"redirect": True})
 
     def test_cancels_when_declared_or_streamed_size_passes_the_limit(self):
         for scenario, size in (("declared", 99), ("stream", 12)):

@@ -308,6 +308,7 @@ class _GosiParser(_NoticeParser):
         self.detail_actions: list[str | None] = []
         self.attachments: list[dict] = []
         self.downloads: list[tuple[str, str, str] | None] = []
+        self.previewed: set[int] = set()  # 바로 보기 링크로 게시물 번호를 확인한 첨부 순번
         self.anchor = None
         self.file_section_seen = False
         self.paths: list[tuple] = []
@@ -361,6 +362,7 @@ class _GosiParser(_NoticeParser):
             raise ValueError(f"{LABEL} HTML의 번호가 요청과 일치하지 않습니다.")
         if not self.downloads or self.downloads[-1] != match.groups()[2:]:
             raise ValueError(f"{LABEL} 첨부 링크와 바로 보기 정보가 일치하지 않습니다.")
+        self.previewed.add(len(self.downloads) - 1)
 
     def handle_data(self, data):
         super().handle_data(data)
@@ -428,8 +430,12 @@ def parse_gosi_attachments(text: str, *, notice_id: str) -> list[dict]:
     """목록 행 대조 없이 상세의 첨부 후보만 읽는다(공개 공지 전체 첨부 수집용). 구조 검사는 상세 파서와 같다.
 
     `arguments`는 그 링크의 goDownload 인자다(주소를 만들지 못한 링크를 수집기가 같은 자리의 인자로 다시 만든다).
+    목록 행과 대조하지 않으므로 게시물 번호는 각 첨부의 바로 보기 링크로만 확인한다. 바로 보기가 없는 첨부가 있으면 다른
+    공고의 첨부일 수 있어 받지 않는다.
     """
     parser = _parsed_detail(text, notice_id)
+    if len(parser.previewed) != len(parser.attachments):
+        raise ValueError(f"{LABEL} 첨부의 바로 보기 링크가 없어 게시물 번호를 확인할 수 없습니다.")
     return [{**item, "arguments": arguments} for item, arguments in zip(parser.attachments, parser.downloads)]
 
 
