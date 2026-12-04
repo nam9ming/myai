@@ -17,7 +17,7 @@ import '../notices/detail_page.dart' show showSource, sourceRefs;
 
 /// 쇼츠 주소(`#/shorts?ids=a,b,c&at=b`)의 조건. [ids] 순서대로 넘겨 보고 [at] 공지부터 연다.
 /// 부르는 화면은 `env.go('/shorts', shortsParams(ids, at: id))`로 연다.
-/// 돌아오면 그 화면의 `env.returnFocus`가 [at]이 된다(스크롤은 주소별로 기억한 값을 셸이 되돌린다).
+/// 돌아오면 초점은 누른 요소(`Pressable.returnTag`)로, 스크롤은 주소별로 기억한 값으로 셸이 되돌린다.
 /// [snapshot]은 묶음을 만든 공개본이다. 공개본이 바뀌면 그 묶음을 새 자료에 맞춰 보이지 않고 홈으로 안내한다.
 Map<String, String> shortsParams(
   Iterable<String> ids, {
@@ -97,7 +97,8 @@ class ShortsShell extends StatelessWidget {
       // 쇼츠에는 지역 선택이 없다.
       region: () async {},
       canGoBack: router.canGoBack,
-      returnFocus: router.openedFrom[route.uri.toString()],
+      returnFocus: router.returnFocus,
+      markReturn: router.markReturn,
       child: Scaffold(
         backgroundColor: Palette.background,
         body: Stack(
@@ -216,16 +217,22 @@ class NoticeShortsPage extends StatelessWidget {
           onTap: () => env.go('/home'),
         ),
       );
+    final returned = _returned(env, notices);
     return _Pager(
       // 다른 묶음 주소로 바뀌면 처음부터 다시 연다.
       key: ValueKey('${ids.join(',')}|$at'),
       notices: notices,
       // 이 화면에서 연 문서형 상세에서 돌아왔으면 그 공지부터, 아니면 주소의 at부터.
-      start: env.returnFocus ?? at,
-      returned: notices.any((n) => n.id == env.returnFocus),
+      start: returned ?? at,
+      returned: returned != null,
     );
   }
 }
+
+// 문서형 상세를 여는 단추의 이름(Pressable.returnTag)과, 그 상세에서 돌아온 화면이면 그 공지 ID.
+String _detailTag(String id) => 'shorts:$id';
+String? _returned(AppContext env, List<Notice> notices) =>
+    notices.where((n) => _detailTag(n.id) == env.returnFocus).firstOrNull?.id;
 
 class _ShortsSkeleton extends StatelessWidget {
   const _ShortsSkeleton();
@@ -501,7 +508,7 @@ class _PagerState extends State<_Pager> {
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context), notices = widget.notices;
-    final returning = notices.any((n) => n.id == env.returnFocus);
+    final returning = _returned(env, notices) != null;
     return _Frame(
       focusNode: keys,
       // 문서형 상세에서 돌아왔으면 그 단추가 초점을 받는다(아래 _Card).
@@ -557,10 +564,7 @@ class _PagerState extends State<_Pager> {
                         // 글자 사이 여백·그림 위에서도 받도록 카드 전체를 덮는다.
                         behavior: HitTestBehavior.opaque,
                         onPointerSignal: _hold,
-                        child: _Card(
-                          notices[i],
-                          returning: notices[i].id == env.returnFocus,
-                        ),
+                        child: _Card(notices[i]),
                       ),
                     ),
                   ),
@@ -601,8 +605,7 @@ class _PagerState extends State<_Pager> {
 class _Card extends StatelessWidget {
   final Notice n;
   // 이 공지의 문서형 상세에서 돌아왔으면 '전체 내용·근거 보기'로 초점을 돌려준다.
-  final bool returning;
-  const _Card(this.n, {this.returning = false});
+  const _Card(this.n);
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context), small = mobile(context);
@@ -784,7 +787,7 @@ class _Card extends StatelessWidget {
                 style: type(11, color: Palette.sub),
               ),
               Pressable(
-                autofocus: returning,
+                returnTag: _detailTag(n.id),
                 onTap: () => env.go('/detail', {
                   'id': n.id,
                   if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,

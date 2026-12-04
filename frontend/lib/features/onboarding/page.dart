@@ -26,10 +26,15 @@ class OnboardingPage extends StatefulWidget {
 }
 
 class _OnboardingPageState extends State<OnboardingPage> {
-  Timer? _advance;
+  // _advance: 고른 지역을 보여 준 뒤 다음 단계 열기. _settle: 단계가 막 바뀐 뒤 지도 누름을 받지 않는 시간.
+  Timer? _advance, _settle;
   // 사용자가 단계를 옮겼으면 새 단계 제목으로 초점을 보낸다(첫 진입은 그대로 둔다).
   bool _moved = false;
   double _swipe = 0;
+  // 위치 요청 번호. 응답을 기다리는 사이 지도에서 직접 고르면 늘려 늦게 온 응답을 버린다.
+  int _located = 0;
+
+  int get _current => widget.step == 2 ? 3 : widget.step.clamp(0, 7);
 
   @override
   void didUpdateWidget(OnboardingPage oldWidget) {
@@ -37,26 +42,37 @@ class _OnboardingPageState extends State<OnboardingPage> {
     if (oldWidget.step != widget.step) {
       _moved = true;
       _advance?.cancel();
+      _settle?.cancel();
+      _settle = Timer(const Duration(milliseconds: 500), () {});
     }
   }
 
   @override
   void dispose() {
     _advance?.cancel();
+    _settle?.cancel();
     super.dispose();
   }
 
   void _step(int value) =>
       AppContext.of(context).go('/start', {'step': '$value'});
-  void _back(int step) => _step(switch (step) {
-    3 => 1,
-    6 => 0,
-    7 => 6,
-    _ => step - 1,
+  // 바로 앞 기록이 그 단계면 브라우저 기록을 되감고, 아니면 지금 기록을 바꿔 써서 브라우저 뒤로가 다음 단계를 열지 않게 한다.
+  void _back(int step) => AppContext.of(context).backTo('/start', {
+    'step':
+        '${switch (step) {
+          3 => 1,
+          6 => 0,
+          7 => 6,
+          _ => step - 1,
+        }}',
   });
 
-  // 지도에서 고르면 '다음' 없이 넘어간다. 고른 지역을 잠깐 보여 주고, 잘못 골랐으면 '이전'·스와이프로 돌아온다.
-  void _choose(String region, VoidCallback next) {
+  // 지도에서 고르면 값은 바로 반영하고, 고른 지역을 잠깐 보여 준 뒤 다음 단계를 연다. 잘못 골랐으면 '이전'·스와이프로 돌아온다.
+  // 단계가 막 바뀐 직후의 누름(느린 두 번 누름)과 사라지는 이전 단계 지도의 누름은 받지 않는다.
+  void _choose(int from, String region, int next, VoidCallback apply) {
+    if (from != _current || (_settle?.isActive ?? false)) return;
+    _located++;
+    setState(apply);
     unawaited(
       SemanticsService.sendAnnouncement(
         View.of(context),
@@ -66,7 +82,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
     _advance?.cancel();
     _advance = Timer(const Duration(milliseconds: 280), () {
-      if (mounted) next();
+      if (mounted) _step(next);
     });
   }
 
@@ -78,10 +94,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Future<void> _confirmLocation() async {
-    final env = AppContext.of(context);
-    final app = env.state;
+    _advance?.cancel();
+    final ticket = ++_located;
+    final app = AppContext.of(context).state;
     final allowed = await app.requestLocation();
-    if (!mounted) return;
+    // 기다리는 사이 지도에서 직접 골랐으면 그 선택을 따른다.
+    if (!mounted || ticket != _located) return;
     app.onboarding = app.onboarding.copyWith(locationEnabled: allowed);
     _step(6);
   }
@@ -91,7 +109,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final env = AppContext.of(context),
         app = env.state,
         draft = app.onboarding,
-        step = widget.step == 2 ? 3 : widget.step.clamp(0, 7),
+        step = _current,
         small = mobile(context);
     final mobileOverview = small && step == 0;
     final group = step < 2 || step == 6
@@ -209,22 +227,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
                         ),
                       ],
                     ),
-                    onSelected: (province) {
-                      setState(
-                        () => app.onboardingProvinceSelection = province,
-                      );
-                      _choose(province, () {
-                        if (province != app.onboarding.province) {
-                          app.onboardingCitySelection = null;
-                          app.onboarding = app.onboarding.copyWith(
-                            province: province,
-                            city: app.prototype.cities[province]!.first,
-                            district: citywide,
-                          );
-                        }
-                        _step(1);
-                      });
-                    },
+                    onSelected: (province) => _choose(0, province, 1, () {
+                      app.onboardingProvinceSelection = province;
+                      if (province != app.onboarding.province) {
+                        app.onboardingCitySelection = null;
+                        app.onboarding = app.onboarding.copyWith(
+                          province: province,
+                          city: app.prototype.cities[province]!.first,
+                          district: citywide,
+                        );
+                      }
+                    }),
                   ),
                 ] else if (step == 1) ...[
                   _title('${draft.province}의\n어디가 궁금하세요?'),
@@ -233,16 +246,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     province: draft.province,
                     regions: app.prototype.cities[draft.province] ?? [],
                     selected: app.onboardingCitySelection,
-                    onSelected: (city) {
-                      setState(() => app.onboardingCitySelection = city);
-                      _choose(city, () {
-                        app.onboarding = app.onboarding.copyWith(
-                          city: city,
-                          district: citywide,
-                        );
-                        _step(3);
-                      });
-                    },
+                    onSelected: (city) => _choose(1, city, 3, () {
+                      app.onboardingCitySelection = city;
+                      app.onboarding = app.onboarding.copyWith(
+                        city: city,
+                        district: citywide,
+                      );
+                    }),
                   ),
                 ] else if (step == 3) ...[
                   _symbol('spark'),
@@ -568,8 +578,10 @@ class _StepTitleState extends State<_StepTitle> {
   }
 
   @override
+  // 초점은 옮겨 받지만 Tab 순서에는 넣지 않는다(초점 표시가 없는 제목에서 Tab이 멈추지 않게).
   Widget build(BuildContext context) => Focus(
     focusNode: node,
+    skipTraversal: true,
     child: Semantics(header: true, child: widget.child),
   );
 }

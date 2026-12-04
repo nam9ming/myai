@@ -678,7 +678,7 @@ void main() {
     expect(find.text('내일 마감 넷째'), findsOneWidget);
 
     // 키보드(Esc)로 홈에 돌아오면 고른 날·스크롤과, 쇼츠를 연 공지 줄의 초점이 그대로다.
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(AppRouter.backTimeout);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(stack, ['/home']);
@@ -695,7 +695,7 @@ void main() {
     await state.reload();
     await tester.pumpAndSettle();
     expect(dayLabel(tester, 1), endsWith('선택됨'));
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(AppRouter.backTimeout);
   });
 
   testWidgets('쇼츠를 보는 동안 공개본이 바뀌면 예전 묶음 대신 새 일정표로 안내한다', (tester) async {
@@ -749,7 +749,7 @@ void main() {
       for (final id in ['0201', '0202', '0203', '0299', '0204']) '$prefix$id',
     ]);
     expect(find.text('1 / 5'), findsOneWidget);
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(AppRouter.backTimeout);
   });
 
   testWidgets('쇼츠는 일정표 공지 줄에서만 열고 아래 구역 카드와 공개 공지 띠는 그대로다', (tester) async {

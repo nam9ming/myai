@@ -94,7 +94,10 @@ class _AppShellState extends State<AppShell> {
         toast: widget.router.toast,
         region: _region,
         canGoBack: widget.router.canGoBack,
-        returnFocus: widget.router.openedFrom[route.uri.toString()],
+        returnFocus: widget.router.returnFocus,
+        markReturn: widget.router.markReturn,
+        backTo: (path, params) =>
+            Router.neglect(context, () => widget.router.backTo(path, params)),
         child: Builder(
           builder: (context) => Scaffold(
             body: Stack(

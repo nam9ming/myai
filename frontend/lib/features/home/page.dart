@@ -476,6 +476,7 @@ class _HomePageState extends State<HomePage> {
   Widget _change(BuildContext context, Notice n) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
     child: Pressable(
+      returnTag: 'change:${n.id}',
       onTap: () => AppContext.of(context).go('/detail', {'id': n.id}),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -895,7 +896,7 @@ class _DueRow extends StatelessWidget {
     ].join(' · ');
     return Pressable(
       // 이 줄로 연 쇼츠에서 돌아오면 줄로 초점을 돌려준다.
-      autofocus: AppContext.of(context).returnFocus == notice.id,
+      returnTag: 'due:${notice.id}',
       label: '${notice.title}, ${date.month}월 ${date.day}일 $meta, 상세 보기',
       hoverColor: Palette.mist,
       borderRadius: BorderRadius.circular(12),
@@ -1126,6 +1127,7 @@ class _StripEntry extends StatelessWidget {
     final category = categories[notice.category];
     return Pressable(
       label: '${notice.title}, 상세 보기',
+      returnTag: 'strip:${notice.id}',
       onTap: () => env.go('/detail', {
         'id': notice.id,
         if (notice.snapshotId != null) 'snapshot_id': notice.snapshotId!,
@@ -1218,6 +1220,7 @@ class SupportRow extends StatelessWidget {
         borderRadius: traffic ? BorderRadius.circular(10) : null,
       ),
       child: Pressable(
+        returnTag: 'support:${notice.id}',
         onTap: () => env.go('/detail', {
           'id': notice.id,
           if (notice.snapshotId != null) 'snapshot_id': notice.snapshotId!,
@@ -1345,6 +1348,7 @@ class _CitizenChanges extends StatelessWidget {
           ),
           for (final c in changes.take(mobile(context) ? 3 : 6))
             Pressable(
+              returnTag: 'citizen-change:${c['event_id']}',
               onTap:
                   c['in_current_snapshot'] == true && c['kind'] != 'withdrawn'
                   ? () => env.go('/detail', {

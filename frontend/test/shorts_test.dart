@@ -429,7 +429,7 @@ void main() {
     );
     expect(find.text('접수 중'), findsNothing);
     expect(find.textContaining('신청 마감 12월 31일'), findsNothing);
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(AppRouter.backTimeout);
   });
 
   testWidgets('분류 그림은 원본이 아님을 그림 위 흰 바탕에 보이고 화면 읽기에도 알린다', (tester) async {
@@ -706,6 +706,8 @@ void main() {
       stack.removeLast();
       unawaited(pushRoute(tester, stack.last));
     };
+    // 카드를 눌러 연 것처럼 누른 요소를 남긴다(Pressable.returnTag가 하는 일).
+    router.markReturn('card:${cards[1].id}');
     router.go('/shorts', shortsParams(cards.map((n) => n.id), at: cards[1].id));
     await tester.pumpAndSettle();
     stack.add(router.route.uri.toString());
@@ -756,7 +758,7 @@ void main() {
     router.go('/shorts', shortsParams(cards.map((n) => n.id), at: cards[0].id));
     await tester.pumpAndSettle();
     expect(find.text('1 / 3'), findsOneWidget);
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(AppRouter.backTimeout);
   });
 
   testWidgets('상세에서 돌아온 긴 카드는 초점을 받은 단추가 보이는 끝에서 시작한다', (tester) async {
@@ -789,7 +791,7 @@ void main() {
     await tapNav(tester, '다음 공지');
     await tapNav(tester, '이전 공지');
     expect(innerOffset(tester), 0);
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(AppRouter.backTimeout);
   });
 
   testWidgets('앱 뒤로를 빠르게 두 번 눌러도 한 번만 돌아간다', (tester) async {
@@ -802,7 +804,7 @@ void main() {
     await tester.tap(navButton('뒤로'), warnIfMissed: false);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     expect(backs, 1);
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(AppRouter.backTimeout);
   });
 
   testWidgets('링크로 바로 들어오면 목록으로 나가고 시제품 공지도 가진 값만 보인다', (tester) async {

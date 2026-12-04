@@ -147,7 +147,8 @@ class Pressable extends StatefulWidget {
   final bool? selected;
   final String? label;
   final Color? hoverColor;
-  final bool autofocus;
+  // 상세를 여는 요소의 이름('card:공지id'처럼 한 화면 안에서 겹치지 않게). 그 상세에서 뒤로 돌아오면 이 요소로 초점을 돌려준다.
+  final String? returnTag;
   const Pressable({
     super.key,
     required this.child,
@@ -156,7 +157,7 @@ class Pressable extends StatefulWidget {
     this.label,
     this.borderRadius = const BorderRadius.all(Radius.circular(9)),
     this.hoverColor,
-    this.autofocus = false,
+    this.returnTag,
   });
   @override
   State<Pressable> createState() => _PressableState();
@@ -182,9 +183,16 @@ class _PressableState extends State<Pressable> {
   @override
   Widget build(BuildContext context) {
     final duration = Duration(milliseconds: reducedMotion(context) ? 0 : 180);
+    final tag = widget.returnTag,
+        env = tag == null ? null : AppContext.maybeOf(context);
+    void tap() {
+      if (tag != null) env?.markReturn(tag);
+      widget.onTap?.call();
+    }
+
     final activate = CallbackAction<Intent>(
       onInvoke: (_) {
-        widget.onTap?.call();
+        tap();
         return null;
       },
     );
@@ -195,7 +203,7 @@ class _PressableState extends State<Pressable> {
       label: widget.label,
       child: FocusableActionDetector(
         focusNode: focusNode,
-        autofocus: widget.autofocus,
+        autofocus: tag != null && env?.returnFocus == tag,
         enabled: widget.onTap != null,
         mouseCursor: widget.onTap == null
             ? SystemMouseCursors.basic
@@ -208,7 +216,7 @@ class _PressableState extends State<Pressable> {
               ? null
               : () {
                   focusNode.requestFocus();
-                  widget.onTap!();
+                  tap();
                 },
           onTapDown: widget.onTap == null
               ? null
@@ -250,7 +258,7 @@ class UiButton extends StatelessWidget {
   final bool primary, green, quiet, leftAligned, iconFirst;
   // 켜고 끄는 단추만 true/false를 준다. 없으면(null) 일반 단추로 읽혀 '선택 안 됨'이 붙지 않는다.
   final bool? selected;
-  final String? icon, hint;
+  final String? icon, hint, returnTag;
   final BorderRadius radius;
   const UiButton(
     this.label, {
@@ -265,6 +273,7 @@ class UiButton extends StatelessWidget {
     this.radius = const BorderRadius.all(Radius.circular(9)),
     this.icon,
     this.iconFirst = false,
+    this.returnTag,
   });
   @override
   Widget build(BuildContext context) {
@@ -282,6 +291,7 @@ class UiButton extends StatelessWidget {
         : Palette.ink;
     return Pressable(
       onTap: onTap,
+      returnTag: returnTag,
       hoverColor: green ? const Color(0xfff4f6ec) : Palette.soft,
       selected: selected,
       borderRadius: radius,
@@ -883,8 +893,7 @@ class _NoticeCardState extends State<NoticeCard> {
       onExit: (_) => setState(() => hover = false),
       child: Pressable(
         onTap: open,
-        // 이 카드로 연 상세에서 돌아오면 카드로 초점을 돌려준다.
-        autofocus: env.returnFocus == n.id,
+        returnTag: 'card:${n.id}',
         label: '${n.title}, 상세 보기',
         hoverColor: Palette.mist,
         child: hasPoster

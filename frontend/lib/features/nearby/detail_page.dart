@@ -106,6 +106,7 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
                 '소식 자세히 보기',
                 primary: true,
                 icon: 'chevron',
+                returnTag: 'nearby:${item.noticeId}',
                 onTap: () => env.go('/detail', {
                   'id': item.noticeId!,
                   if (item.snapshotId != null) 'snapshot_id': item.snapshotId!,

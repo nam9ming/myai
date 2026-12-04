@@ -6,7 +6,6 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:yeogi_it/app/router.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/features/notices/list_page.dart';
 import 'package:yeogi_it/data/models.dart';
@@ -19,14 +18,13 @@ Finder verticalScrollable() => find.byWidgetPredicate(
   (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
 );
 
-PlatformRouteInformationProvider routeProvider(WidgetTester tester) =>
-    tester
-            .widgetList<Router<dynamic>>(
-              find.byWidgetPredicate((w) => w is Router<dynamic>),
-            )
-            .first
-            .routeInformationProvider!
-        as PlatformRouteInformationProvider;
+Finder pressable(String tag) => find.byWidgetPredicate(
+  (w) => w is Pressable && (w.returnTag == tag || w.label == tag),
+);
+
+String? focusedTag() => FocusManager.instance.primaryFocus?.context
+    ?.findAncestorWidgetOfExactType<Pressable>()
+    ?.returnTag;
 
 Finder barButton(String label) => find.descendant(
   of: find.byType(DetailActions),
@@ -261,10 +259,16 @@ void main() {
     expect(paju.center.dx, lessThan(pocheon.center.dx));
     expect(paju.overlaps(yeoncheon), isFalse);
     expect(yeoncheon.overlaps(pocheon), isFalse);
+    // 단계가 바뀐 뒤 0.5초가 지나야 지도 누름을 받는다. 넘어가기 전 다시 고르면 마지막 지역으로 간다.
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('파주시'));
     await tester.pump();
     expect(state.onboardingCitySelection, '파주시');
-    await choose(tester, '안성시');
+    await tester.tap(find.text('안성시'));
+    await tester.pump();
+    expect(state.onboardingCitySelection, '안성시');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
     expect(find.text('거의 다 됐어요!'), findsOneWidget);
     await tapText(tester, '이전');
     expect(state.onboarding.province, '경기도');
@@ -471,23 +475,329 @@ void main() {
     await settle();
     expectHome();
   });
-  testWidgets('브라우저가 이전 주소를 알리지 않아도 앱 뒤로 잠금은 잠시 뒤 풀린다', (tester) async {
-    // 브라우저가 history.back을 받고도 주소 변경을 알리지 않는 경우.
-    var appBacks = 0;
-    final browser = FakeBrowser()..onBack = () => appBacks++;
-    await mount(tester, '/list', 390, browser: browser);
+  for (final direct in [false, true])
+    testWidgets(
+      direct
+          ? '직접 진입 뒤 아래 목록으로를 누르고 같은 자리를 이어 눌러도 목록에 머문다'
+          : '아래 뒤로를 누르고 같은 자리(돌아온 화면의 홈 탭)를 이어 눌러도 목록에 머문다',
+      (tester) async {
+        final browser = FakeBrowser(), history = FakeHistory(tester);
+        await mount(
+          tester,
+          direct ? '/detail?id=edu-pottery' : '/list?free=1',
+          390,
+          browser: browser,
+          history: history,
+        );
+        history.attach(tester, browser);
+        if (!direct) {
+          await tester.tap(find.byType(NoticeCard).hitTestable().first);
+          await tester.pumpAndSettle();
+        }
+        final label = direct ? '목록으로' : '뒤로';
+        final spot = tester.getCenter(barButton(label));
+        await tester.tap(barButton(label));
+        // 돌아온 화면이 실제로 그려지도록 프레임을 여러 번 그린 뒤 같은 자리(이제 '홈' 탭)를 누른다.
+        for (var i = 0; i < 9; i++)
+          await tester.pump(const Duration(milliseconds: 16));
+        expect(find.text('홈'), findsOneWidget);
+        expect(
+          tester.getRect(find.text('홈')).inflate(40).contains(spot),
+          isTrue,
+        );
+        await tester.tapAt(spot);
+        await tester.pumpAndSettle();
+        expect(find.byType(NoticeListPage), findsOneWidget);
+        expect(history.uri, startsWith('/list'));
+        expect(history.backs, direct ? 0 : 1);
+      },
+    );
+  testWidgets('세 화면에서 브라우저 응답이 늦어 다시 눌러도 history.back은 한 번만 보낸다', (
+    tester,
+  ) async {
+    final browser = FakeBrowser(), history = FakeHistory(tester);
+    await mount(tester, '/home', 390, browser: browser, history: history);
+    history.attach(tester, browser, delay: const Duration(milliseconds: 600));
+    await tester.tap(pressable('교육·배움 소식'));
+    await tester.pumpAndSettle();
+    final listIndex = history.index;
     await tester.tap(find.byType(NoticeCard).hitTestable().first);
     await tester.pumpAndSettle();
-    // 빠른 두 번 누름은 여전히 한 번만 보낸다.
     await tester.tap(barButton('뒤로'));
-    await tester.pump(const Duration(milliseconds: 200));
+    // 이동 직후 잠금(0.35초)은 지났지만 브라우저가 아직 알리지 않았다.
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(NoticeDetailPage), findsOneWidget);
     await tester.tap(barButton('뒤로'));
-    expect(appBacks, 1);
-    // 잠금이 풀린 뒤 다시 누르면 정상 동작한다.
-    await tester.pump(AppRouter.backLock);
+    expect(history.backs, 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.category,
+      'education',
+    );
+    expect(history.index, listIndex);
+  });
+  testWidgets('직접 진입에서 목록으로 직후 시스템 뒤로는 한 번 더 움직이지 않는다', (tester) async {
+    final browser = FakeBrowser(), history = FakeHistory(tester);
+    await mount(
+      tester,
+      '/detail?id=edu-pottery',
+      390,
+      browser: browser,
+      history: history,
+    );
+    history.attach(tester, browser);
+    await tester.tap(barButton('목록으로'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(history.backs, 0);
+    expect(history.uri, '/list');
+    // 잠금이 지난 뒤의 시스템 뒤로는 한 번만 되돌아간다.
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+    expect(history.backs, 1);
+    expect(find.byType(NoticeDetailPage), findsOneWidget);
+  });
+  testWidgets('브라우저가 이전 화면을 알리지 않으면 1초 뒤 같은 목표로 옮기고 그 뒤에도 뒤로가 동작한다', (
+    tester,
+  ) async {
+    final browser = FakeBrowser(), history = FakeHistory(tester);
+    await mount(
+      tester,
+      '/list?free=1',
+      390,
+      browser: browser,
+      history: history,
+    );
+    history.attach(tester, browser, respond: false);
+    final card = find.byType(NoticeCard).hitTestable().first;
+    final id = tester.widget<NoticeCard>(card).notice.id;
+    await tester.tap(card);
+    await tester.pumpAndSettle();
     await tester.tap(barButton('뒤로'));
-    expect(appBacks, 2);
-    await tester.pump(AppRouter.backLock);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(barButton('뒤로'));
+    expect(history.backs, 1);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.free,
+      isTrue,
+    );
+    expect(focusedTag(), 'card:$id');
+    await tester.binding.handlePopRoute();
+    expect(history.backs, 2);
+  });
+  testWidgets('브라우저 뒤로 뒤 앞으로 와도 아래 뒤로는 거쳐 온 조건 목록으로 간다', (tester) async {
+    final browser = FakeBrowser(), history = FakeHistory(tester);
+    await mount(
+      tester,
+      '/detail?id=edu-pottery',
+      390,
+      browser: browser,
+      history: history,
+    );
+    history.attach(tester, browser);
+    await tester.tap(barButton('목록으로'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.tap(pressable('교육·배움 소식'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is NoticeCard && w.notice.id == 'edu-pottery',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await history.go(-1);
+    await tester.pumpAndSettle();
+    await history.go(1);
+    await tester.pumpAndSettle();
+    expect(barButton('뒤로'), findsOneWidget);
+    await tester.tap(barButton('뒤로'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NoticeListPage>(find.byType(NoticeListPage)).query.category,
+      'education',
+    );
+  });
+  testWidgets('같은 목록을 두 번 방문해도 기록마다 누른 카드로 초점을 돌려준다', (tester) async {
+    final browser = FakeBrowser(), history = FakeHistory(tester);
+    await mount(tester, '/list', 390, browser: browser, history: history);
+    history.attach(tester, browser);
+    final cards = find.byType(NoticeCard).hitTestable();
+    final a = tester.widget<NoticeCard>(cards.first).notice.id;
+    await tester.tap(cards.first);
+    await tester.pumpAndSettle();
+    await tester.tap(pressable('전체 소식'));
+    await tester.pumpAndSettle();
+    final other = find.byWidgetPredicate(
+      (w) => w is NoticeCard && w.notice.id != a,
+    );
+    final b = tester.widget<NoticeCard>(other.hitTestable().first).notice.id;
+    await tester.tap(other.hitTestable().first);
+    await tester.pumpAndSettle();
+    await history.go(-1);
+    await tester.pumpAndSettle();
+    expect(focusedTag(), 'card:$b');
+    await history.go(-1);
+    await tester.pumpAndSettle();
+    await history.go(-1);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeListPage), findsOneWidget);
+    expect(focusedTag(), 'card:$a');
+    // 앞으로 두 번: 앞뒤 기록이 모두 같은 목록 주소여도 브라우저가 돌려준 위치로 두 번째 방문을 찾는다.
+    await history.go(1);
+    await tester.pumpAndSettle();
+    await history.go(1);
+    await tester.pumpAndSettle();
+    expect(focusedTag(), 'card:$b');
+    // 탭으로 새로 들어온 화면은 예전에 누른 요소로 초점을 옮기지 않는다.
+    await tester.tap(pressable('전체 소식'));
+    await tester.pumpAndSettle();
+    expect(focusedTag(), isNot('card:$a'));
+  });
+  for (final tag in ['strip:edu-pottery', 'support:sup-house'])
+    testWidgets('홈의 $tag 줄에서 연 상세에서 돌아오면 그 줄로 초점을 돌려준다', (tester) async {
+      final browser = FakeBrowser(), history = FakeHistory(tester);
+      await mount(tester, '/home', 390, browser: browser, history: history);
+      history.attach(tester, browser);
+      await tester.ensureVisible(pressable(tag));
+      await tester.pumpAndSettle();
+      await tester.tap(pressable(tag));
+      await tester.pumpAndSettle();
+      await tester.tap(barButton('뒤로'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(focusedTag(), tag);
+    });
+  for (final swipe in [false, true])
+    testWidgets(
+      swipe
+          ? '온보딩 스와이프 뒤 브라우저 뒤로는 그 전 단계로 간다'
+          : '온보딩 이전 단추 뒤 브라우저 뒤로는 그 전 단계로 간다',
+      (tester) async {
+        final browser = FakeBrowser(), history = FakeHistory(tester);
+        await mount(tester, '/start', 390, browser: browser, history: history);
+        history.attach(tester, browser);
+        await choose(tester, '경기도');
+        await choose(tester, '안성시');
+        expect(find.text('거의 다 됐어요!'), findsOneWidget);
+        final at3 = history.index;
+        await tester.pump(const Duration(milliseconds: 500));
+        if (swipe) {
+          await tester.fling(find.text('거의 다 됐어요!'), const Offset(200, 0), 800);
+        } else {
+          await tester.tap(find.widgetWithText(UiButton, '이전'));
+        }
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+        expect(find.text('경기도의\n어디가 궁금하세요?'), findsOneWidget);
+        // 기록을 되감았으므로 브라우저 뒤로는 3단계가 아니라 0단계를 연다.
+        expect(history.index, at3 - 1);
+        await history.go(-1);
+        await tester.pumpAndSettle();
+        expect(find.text('어느 지역 소식을 만나볼까요?'), findsOneWidget);
+      },
+    );
+  testWidgets('온보딩 단계 주소로 바로 들어와 이전을 누르면 지금 기록을 바꿔 쓴다', (tester) async {
+    final browser = FakeBrowser(), history = FakeHistory(tester);
+    await mount(
+      tester,
+      '/start?step=3',
+      390,
+      browser: browser,
+      history: history,
+    );
+    history.attach(tester, browser);
+    final count = history.entries.length;
+    await tester.tap(find.widgetWithText(UiButton, '이전'));
+    await tester.pumpAndSettle();
+    expect(find.text('경기도의\n어디가 궁금하세요?'), findsOneWidget);
+    expect(history.entries, hasLength(count));
+    expect(history.uri, '/start?step=1');
+    expect(history.backs, 0);
+  });
+  testWidgets('온보딩 단계 제목은 초점을 받지만 Tab 순서에는 들어가지 않는다', (tester) async {
+    await mount(tester, '/start', 390);
+    await choose(tester, '경기도');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, '온보딩 단계 제목');
+    for (var i = 0; i < 6; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        isNot('온보딩 단계 제목'),
+      );
+    }
+  });
+  testWidgets('자동 전환 직후 같은 자리를 다시 눌러도 다음 단계 지역이 골라지지 않는다', (tester) async {
+    final state = await mount(tester, '/start', 390);
+    final spot = tester.getCenter(find.text('충청북도'));
+    await tester.tapAt(spot);
+    // 0.28초 뒤 1단계가 열리고, 그 직후(느린 두 번 누름) 같은 자리를 다시 누른다.
+    await tester.pump(const Duration(milliseconds: 300));
+    for (var i = 0; i < 3; i++)
+      await tester.pump(const Duration(milliseconds: 16));
+    await tester.tapAt(spot);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.text('충청북도의\n어디가 궁금하세요?'), findsOneWidget);
+    expect(state.onboardingCitySelection, isNull);
+    expect(state.onboarding.province, '충청북도');
+  });
+  testWidgets('위치 응답을 기다리는 사이 지도에서 고르면 늦게 온 응답이 선택을 덮지 않는다', (tester) async {
+    final browser = FakeBrowser()..locationReply = Completer<bool>();
+    final state = await mount(tester, '/start', 390, browser: browser);
+    await tester.tap(find.byTooltip('현재 위치로 찾기'));
+    await tester.pump();
+    await choose(tester, '서울시');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tapText(tester, '강남구');
+    // 다음 단계가 열리기 전(0.28초 안)에 위치 거부 응답이 온다.
+    browser.locationReply!.complete(false);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('거의 다 됐어요!'), findsOneWidget);
+    expect(state.onboarding.province, '서울특별시');
+    expect(state.onboarding.city, '강남구');
+  });
+  for (final path in ['/list?cat=education', '/search?q=도예'])
+    testWidgets('$path 에서 연 상세를 새로고침해도 목록으로는 그 목록·검색으로 간다', (tester) async {
+      await mount(tester, path, 390);
+      await tester.tap(find.byType(NoticeCard).hitTestable().first);
+      await tester.pumpAndSettle();
+      final uri = routeProvider(tester).value.uri.toString(),
+          origin = Uri.parse(path);
+      void same(Uri value) {
+        expect(value.path, origin.path);
+        expect(value.queryParameters, origin.queryParameters);
+      }
+
+      same(Uri.parse(Uri.parse(uri).queryParameters['from']!));
+      // 새로고침: 앱을 내리고 같은 주소로 다시 연다(앱 안 기록 없음).
+      await tester.pumpWidget(const SizedBox());
+      await mount(tester, uri, 390);
+      await tester.tap(barButton('목록으로'));
+      await tester.pumpAndSettle();
+      same(routeProvider(tester).value.uri);
+      expect(find.byType(NoticeListPage), findsOneWidget);
+    });
+  testWidgets('상세 주소의 목록 경로가 목록·검색이 아니면 전체 목록으로 간다', (tester) async {
+    for (final from in ['/settings', '/detail?id=x', '%%%']) {
+      await tester.pumpWidget(const SizedBox());
+      await mount(
+        tester,
+        '/detail?id=edu-pottery&from=${Uri.encodeQueryComponent(from)}',
+        390,
+      );
+      await tester.tap(barButton('목록으로'));
+      await tester.pumpAndSettle();
+      expect(routeProvider(tester).value.uri.toString(), '/list', reason: from);
+    }
   });
   testWidgets('모바일 상세의 Tab·화면 읽기 순서는 본문→저장→아래 줄이고 저장·해제를 알린다', (tester) async {
     final semantics = tester.ensureSemantics();

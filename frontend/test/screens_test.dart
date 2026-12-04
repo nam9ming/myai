@@ -27,6 +27,7 @@ Future<AppState> mount(
   double scale = 1,
   FakeBrowser? browser,
   String mode = 'prototype',
+  FakeHistory? history,
 }) async {
   tester.view.physicalSize = Size(width, 1000);
   tester.view.devicePixelRatio = 1;
@@ -36,7 +37,10 @@ Future<AppState> mount(
     tester.view.resetDevicePixelRatio();
     tester.binding.platformDispatcher.clearDefaultRouteNameTestValue();
   });
-  final state = AppState(prototype(), browser ?? FakeBrowser(), mode: mode);
+  // 브라우저 기록도 실제처럼 흉내 낸다(앱 뒤로·온보딩 되감기가 기록을 따라 움직인다).
+  final fake = browser ?? FakeBrowser(),
+      record = history ?? FakeHistory(tester);
+  final state = AppState(prototype(), fake, mode: mode);
   await state.reload();
   await tester.pumpWidget(
     MediaQuery.fromView(
@@ -57,6 +61,7 @@ Future<AppState> mount(
     ),
   );
   await tester.pumpAndSettle();
+  if (fake.onBack == null) record.attach(tester, fake);
   return state;
 }
 
@@ -68,7 +73,9 @@ Future<void> tapText(WidgetTester tester, String text) async {
 }
 
 /// 온보딩 지도에서 지역을 고르고 자동 전환(선택 표시 뒤 280ms)까지 기다린다.
+/// 단계가 막 바뀐 뒤 0.5초는 지도 누름을 받지 않으므로 먼저 그만큼 기다린다.
 Future<void> choose(WidgetTester tester, String text) async {
+  await tester.pump(const Duration(milliseconds: 500));
   await tapText(tester, text);
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pumpAndSettle();
@@ -620,7 +627,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NoticeListPage), findsOneWidget);
   });
-  testWidgets('모바일 상세 저장 단추는 요약 안 첫 화면에서 저장·해제하고 머리글 관심정보와 이름이 다르다', (
+  testWidgets('모바일 상세 저장 단추는 요약 안에서 저장·해제하고 선택 상태와 이름이 머리글 관심정보와 다르다', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -645,15 +652,30 @@ void main() {
     expect(find.bySemanticsLabel('관심정보에 저장'), findsOneWidget);
     expect(find.bySemanticsLabel('관심정보'), findsOneWidget);
     expect(find.text('저장'), findsOneWidget);
+    // 접근성 선택 상태: 저장 전 false → 저장 뒤 true → 해제 뒤 false.
+    SemanticsNode node(String label) =>
+        find.semantics.byLabel(label).evaluate().single;
+    expect(
+      node('관심정보에 저장'),
+      isSemantics(hasSelectedState: true, isSelected: false),
+    );
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(state.saved.containsKey('edu-pottery'), isTrue);
     expect(find.bySemanticsLabel('관심정보 저장됨, 해제'), findsOneWidget);
+    expect(
+      node('관심정보 저장됨, 해제'),
+      isSemantics(hasSelectedState: true, isSelected: true),
+    );
     expect(find.bySemanticsLabel('관심정보 1개'), findsOneWidget);
     expect(find.text('저장됨'), findsOneWidget);
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(state.saved.containsKey('edu-pottery'), isFalse);
+    expect(
+      node('관심정보에 저장'),
+      isSemantics(hasSelectedState: true, isSelected: false),
+    );
     semantics.dispose();
   });
   testWidgets('없는 상세 ID는 복구 동작을 제공한다', (tester) async {

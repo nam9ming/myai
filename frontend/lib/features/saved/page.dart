@@ -80,6 +80,7 @@ class SavedPage extends StatelessWidget {
               child: UiButton(
                 '저장한 소식 확인',
                 icon: 'chevron',
+                returnTag: 'saved:$id',
                 onTap: () => env.go('/detail', {
                   'id': id,
                   if (app.saved[id]?['snapshot_id'] is String)
