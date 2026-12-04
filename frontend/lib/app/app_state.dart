@@ -55,9 +55,31 @@ class AppState extends ChangeNotifier {
     final day = today;
     return [
       for (final n in items)
-        if (n.lastDate == null || !n.lastDate!.isBefore(day)) n,
+        if (!ended(n, day)) n,
     ];
   }
+
+  /// 판정된 지난 소식인지. 끝 날짜를 읽지 못한 공지는 지난 소식이 아니다(그대로 보인다).
+  bool ended(Notice n, [DateTime? day]) =>
+      mode == 'api' && (n.lastDate?.isBefore(day ?? today) ?? false);
+
+  /// 목록·검색의 '지난 소식 포함'에 덧붙이는 공지. 같은 공개본([items])에서 고르고 취소된 공지는 뺀다.
+  List<Notice> get past {
+    if (mode != 'api') return const [];
+    final day = today;
+    return [
+      for (final n in items)
+        if (ended(n, day) && !n.cancelled) n,
+    ];
+  }
+
+  /// 지난 소식만 보기(past=only)의 목록: 최근에 끝난 순, 같은 날이면 ID순.
+  /// 홈 '지난 소식 N건 보기'도 이 결과로 세어 목록 첫 화면의 건수와 맞춘다.
+  List<Notice> pastOnly(NoticeQuery f) =>
+      filterNotices(past, f, settings, day)..sort((a, b) {
+        final last = b.lastDate!.compareTo(a.lastDate!);
+        return last != 0 ? last : a.id.compareTo(b.id);
+      });
 
   /// '달라진 소식'도 지난 소식은 뺀다.
   List<Map<String, dynamic>> get currentChanges {

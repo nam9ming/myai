@@ -467,7 +467,8 @@ String factText(dynamic value, {String fallback = '미기재 · 확인 필요'})
 }
 
 class NoticeQuery {
-  final String category, q, period, district, sort;
+  // past: 지난 소식 보기. ''(숨김), '1'(지금 소식 뒤에 함께), 'only'(지난 소식만). 주소 값과 같다.
+  final String category, q, period, district, sort, past;
   final bool free, open;
   const NoticeQuery({
     this.category = 'all',
@@ -477,6 +478,7 @@ class NoticeQuery {
     this.sort = 'relevant',
     this.free = false,
     this.open = false,
+    this.past = '',
   });
   factory NoticeQuery.fromParams(Map<String, String> p) => NoticeQuery(
     category: categories.containsKey(p['cat']) ? p['cat']! : 'all',
@@ -490,6 +492,7 @@ class NoticeQuery {
         : 'relevant',
     free: p['free'] == '1',
     open: p['open'] == '1',
+    past: const ['1', 'only'].contains(p['past']) ? p['past']! : '',
   );
   NoticeQuery copyWith({
     String? category,
@@ -499,6 +502,7 @@ class NoticeQuery {
     String? sort,
     bool? free,
     bool? open,
+    String? past,
   }) => NoticeQuery(
     category: category ?? this.category,
     q: q ?? this.q,
@@ -507,6 +511,7 @@ class NoticeQuery {
     sort: sort ?? this.sort,
     free: free ?? this.free,
     open: open ?? this.open,
+    past: past ?? this.past,
   );
   Map<String, String> get params => {
     if (category != 'all') 'cat': category,
@@ -516,8 +521,11 @@ class NoticeQuery {
     if (sort != 'relevant') 'sort': sort,
     if (free) 'free': '1',
     if (open) 'open': '1',
+    if (past.isNotEmpty) 'past': past,
   };
-  NoticeQuery resetConditions() => NoticeQuery(category: category, q: q);
+  // 지난 소식 포함은 거르는 조건이 아니라 보기 방식이라 초기화해도 그대로 둔다.
+  NoticeQuery resetConditions() =>
+      NoticeQuery(category: category, q: q, past: past);
 }
 
 List<Notice> filterNotices(

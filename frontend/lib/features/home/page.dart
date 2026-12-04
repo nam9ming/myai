@@ -104,6 +104,12 @@ class HomePage extends StatelessWidget {
         .where((n) => n.category == 'traffic')
         .take(2)
         .toList();
+    // 지난 소식만 보기 목록과 같은 계산으로 센다(같은 공개본·지역·한국 날짜).
+    final pastQuery = NoticeQuery(
+      district: app.settings.district,
+      past: 'only',
+    );
+    final pastCount = app.pastOnly(pastQuery).length;
     return FeedGate(
       home: true,
       child: Column(
@@ -129,6 +135,16 @@ class HomePage extends StatelessWidget {
                     : NoticeQuery(district: app.settings.district).params,
               ),
             ),
+            if (pastCount > 0)
+              Align(
+                alignment: Alignment.centerRight,
+                child: UiButton(
+                  '지난 소식 $pastCount건 보기',
+                  quiet: true,
+                  icon: 'chevron',
+                  onTap: () => env.go('/list', pastQuery.params),
+                ),
+              ),
             const SizedBox(height: 32),
           ],
           if (app.isPrototype) ...[
