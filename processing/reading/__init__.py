@@ -3,6 +3,7 @@
 `read_attachment`는 현재 프로세스에서 읽고, `read_isolated`는 시간 상한이 있는 하위 프로세스에서 읽는다.
 원본 바이트는 읽기만 하며 바꾸지 않는다.
 """
+import codecs
 import hashlib
 import json
 import os
@@ -15,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import base, hwp, office, pdf
+from . import base, hwp, hwpml, office, pdf
 from .base import Budget, Doc, Stop
 
 DEFAULT_SECONDS = 300
@@ -25,7 +26,9 @@ WORKER = Path(__file__).with_name("worker.py")
 # 확장자별로 맞는 실제 형식. 암호 걸린 OOXML·HWP 3.x도 확장자와는 맞는 것으로 본다.
 _EXTENSIONS = {"hwpx": {"hwpx"}, "hwp": {"hwp", "hwp3"}, "pdf": {"pdf"}, "docx": {"docx", "ooxml_encrypted"},
                "xlsx": {"xlsx", "ooxml_encrypted"}, "png": {"image"}, "jpg": {"image"}, "jpeg": {"image"},
-               "zip": {"zip"}}
+               "zip": {"zip"}, "hml": {"hwpml"}, "txt": {"text"}}
+# 평문이 이 정도로 짧고 이런 말이 있으면 첨부 대신 받은 오류 화면·안내문으로 본다.
+_ERROR_PAGE = re.compile(r"오류|에러|error|존재하지 않|찾을 수 없|not found|권한이 없|access denied", re.I)
 # ZIP 묶음에서 한 항목이 이 사유로 멈추면 묶음 전체를 멈춘다(공유 상한·중첩).
 _BUNDLE_FATAL = {"timeout", "expansion_limit", "text_limit", "block_limit", "zip_nested"}
 
@@ -42,9 +45,34 @@ def sniff(data):
         return "image"
     if data.startswith(b"HWP Document File"):
         return "hwp3"
-    if b"<HWPML" in data[:2048]:
-        return "hwpml"  # 한글 XML 문서(.hml). 내부 DTD 엔터티를 쓰므로 지금은 읽지 않는다
-    return "unknown"
+    if data.lstrip()[:1] == b"<" and b"<HWPML" in data[:4096]:
+        return "hwpml"  # 한글 XML 문서(.hml)
+    if re.match(rb"(?:\xef\xbb\xbf)?\s*(?:<!doctype\s+html|<html)", data[:1024], re.I):
+        return "html"  # 첨부 대신 받은 웹 화면(오류·로그인 안내 등)
+    return "text" if _is_text(data[:4096]) else "unknown"
+
+
+def _is_text(head):
+    """UTF-8로 읽히고 널·제어 문자가 없는 평문인지. 머리 끝에서 잘린 다바이트 글자는 허용한다."""
+    if b"\0" in head:
+        return False
+    try:
+        text = codecs.getincrementaldecoder("utf-8")().decode(head)
+    except UnicodeDecodeError:
+        return False
+    return bool(text.strip()) and not any(ord(c) < 32 and c not in "\t\r\n\f" for c in text)
+
+
+def _read_text(data, doc):
+    """평문을 빈 줄을 뺀 줄 단위 블록으로 읽는다."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise Stop("text_encoding") from None
+    if len(text.strip()) < 300 and _ERROR_PAGE.search(text):
+        raise Stop("error_page", "unsupported")
+    for number, line in enumerate((line.strip() for line in text.splitlines() if line.strip()), 1):
+        doc.add("line", line, {"line": number})
 
 
 def _clean(name):
@@ -137,6 +165,10 @@ def _read(path, data, doc, budget, nested=False):
             pdf.read_pdf(path, doc)
         elif kind == "image" and not nested:
             pdf.read_image(path, data, doc)
+        elif kind == "hwpml":
+            hwpml.read_hwpml(data, doc)
+        elif kind == "text" and not nested:  # 묶음 안 평문(JSON·로그 등)은 문서 범위 밖이라 읽지 않는다
+            _read_text(data, doc)
         else:
             raise Stop(f"{kind}_unsupported", "unsupported")
 

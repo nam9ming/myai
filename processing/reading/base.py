@@ -43,6 +43,8 @@ class Budget:
 # 원문 번호 체계. 날짜("2026. 11.", "12. 17.(목)")는 번호로 보지 않는다.
 _HANGUL = "가나다라마바사아자차카타파하"
 _NUMBERING = [(style, re.compile(pattern)) for style, pattern in (
+    # 조례·법률 조문 제목 "제3조(지원대상) …". 괄호 뒤에 조사가 붙은 인용 "제33조(…)에 따른"과 "제3조에 따른"은 아님
+    ("제N조", r"제\s?\d{1,3}\s?조(?:의\s?\d{1,2})?(?=\s*\([^()]{1,40}\)(?:\s|$))"),
     ("(N)", r"\(\d{1,2}\)"),
     ("(가)", rf"\([{_HANGUL}]\)"),
     ("N.", r"\d{1,2}\.(?!\d)"),
@@ -63,7 +65,8 @@ def numbering(text, bare=False):
         if match:
             if style == "N." and _DATE.match(text):
                 return None, None, None
-            return match.group(), style, _ordinal(match.group())
+            value = int(re.search(r"\d+", match.group())[0]) if style == "제N조" else _ordinal(match.group())
+            return match.group(), style, value
     if bare:
         # PDF 머리글 상자 번호 "5   채용일정": 넓은 공백으로 나눈 조각이 숫자와 제목 둘뿐일 때만
         parts = re.split(r"\s{2,}", text.strip())

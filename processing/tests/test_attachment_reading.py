@@ -277,6 +277,20 @@ def _two_column_pdf():
     return data  # xref 위치는 어긋나지만 poppler가 다시 찾는다
 
 
+_HWPML_DTD = '<!DOCTYPE HWPML [\n\t<!ENTITY nbsp\t"&#160;">\n]>'
+
+
+def _mp(text, shape="0", inner=""):
+    return f'<P ParaShape="{shape}"><TEXT CharShape="0"><CHAR>{text}</CHAR>{inner}</TEXT></P>'
+
+
+def _hwpml(body, doctype=_HWPML_DTD):
+    """한글 XML(HWPML 2.x) 최소 문서. 실제 법제처 파일처럼 nbsp 내부 엔터티 DOCTYPE을 둔다."""
+    return (f'<?xml version="1.0" encoding="utf-8"?>\n{doctype}\n<HWPML Version="2.1"><HEAD><MAPPINGTABLE>'
+            '<PARASHAPELIST><PARASHAPE Id="0" HeadingType="None"/><PARASHAPE Id="7" HeadingType="Outline"/>'
+            f'</PARASHAPELIST></MAPPINGTABLE></HEAD><BODY><SECTION Id="0">{body}</SECTION></BODY></HWPML>').encode()
+
+
 class ReadingCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -323,6 +337,11 @@ class NumberingTest(unittest.TestCase):
         for text in ("12. 17.(목) 19:00 안성맞춤아트홀", "9. 15. (화)", "25. 08. 11 (월)"):
             self.assertIsNone(numbering(text)[0], text)
         self.assertEqual(numbering("4. 1.5배 이내")[0], "4.")
+        self.assertEqual(numbering("제3조(지원대상) 지원대상은")[0], "제3조")  # 조례·법률 조문 제목
+        self.assertEqual(numbering("제3조의2 (특례)")[0], "제3조의2")
+        self.assertIsNone(numbering("제3조에 따른 지원대상자는")[0])  # 다른 조를 인용하는 문장
+        self.assertIsNone(numbering("제33조(채용비리 피해자 구제)에 따른 피해자 구제 조치 실시")[0])
+        self.assertEqual(numbering("제8조(시행규칙)")[0], "제8조")
         self.assertIsNone(numbering("22      17       5      밤, 잣", bare=True)[0])  # 표 행
         self.assertIsNone(numbering("1          2", bare=True)[0])  # 사진 번호
         doc = base.Doc(time.monotonic() + 10)
@@ -491,7 +510,7 @@ class HwpxTest(ReadingCase):
     def test_format_comes_from_content_not_extension(self):
         result = self.read(_hwpx(), "붙임.pdf")
         self.assertEqual((result["format"], result["flags"]), ("hwpx", ["extension_mismatch"]))
-        self.assertEqual(self.read(b"plain text")["status"], "unsupported")
+        self.assertEqual((self.read(b"plain text")["format"], self.read(b"\x00\x01")["status"]), ("text", "unsupported"))
         old = self.read(b"HWP Document File V3.00" + b"\0" * 100, "옛 서식.hwp")
         self.assertEqual((old["reason"], old["flags"]), ("hwp3_unsupported", []))  # HWP 3.x는 .hwp와 맞다
         broken = self.read(hwp.OLE_MAGIC + b"\0" * 600, "깨진.hwp")
@@ -747,6 +766,53 @@ class IsolationTest(ReadingCase):
         self.assertEqual(subprocess.run(command + [str(self.folder / "없음")], cwd=ROOT, capture_output=True).returncode, 1)
 
 
+class HwpmlAndTextTest(ReadingCase):
+    """확장자는 .hwp인데 실제로는 한글 XML(HWPML)이나 평문인 첨부(복지로 실례)."""
+
+    def test_hwpml_paragraphs_tables_and_containers(self):
+        table = ('<TABLE RowCount="1" ColCount="2"><ROW>'
+                 f'<CELL ColAddr="0" RowAddr="0" ColSpan="1" RowSpan="1"><PARALIST>{_mp("구분")}</PARALIST></CELL>'
+                 f'<CELL ColAddr="1" RowAddr="0" ColSpan="1" RowSpan="1"><PARALIST>{_mp("· 신청서 1부")}</PARALIST></CELL>'
+                 '</ROW></TABLE>')
+        body = (_mp("", inner=f"<HEADER><PARALIST>{_mp('조례 머리말')}</PARALIST></HEADER>")
+                + _mp("제1조(목적) 이 조례는&nbsp;지원한다.") + _mp("제2조(정의) 뜻은 다음과 같다.")
+                + _mp("1. “장애인가정”이란<TAB/>세대를 말한다.") + _mp("", inner=table) + _mp("자동 번호 제목", shape="7"))
+        result = self.read(_hwpml(body), "조례.hwp")
+        self.assertEqual((result["format"], result["status"], result["flags"]), ("hwpml", "ok", ["extension_mismatch"]))
+        first = self.block(result, "제1조(목적)")
+        self.assertEqual((first["text"], first["numbering"], first["location"]),
+                         ("제1조(목적) 이 조례는\xa0지원한다.", "제1조", {"section": 1, "paragraph": 2}))
+        item = self.block(result, "장애인가정")
+        self.assertEqual((item["text"], item["outline"]), ("1. “장애인가정”이란\t세대를 말한다.", ["제2조", "1."]))
+        cell = self.block(result, "신청서 1부")
+        self.assertEqual((cell["kind"], cell["location"], cell["outline"]),
+                         ("table_cell", {"section": 1, "paragraph": 5, "table": 1, "row": 1, "col": 2, "row_span": 1,
+                                         "col_span": 1}, ["제2조", "1."]))
+        self.assertEqual(self.block(result, "머리말")["location"]["container"], "header")
+        self.assertTrue(self.block(result, "자동 번호 제목")["auto_number"])
+
+    def test_hwpml_keeps_xml_safety_rules(self):
+        extra = '<!DOCTYPE HWPML [<!ENTITY nbsp "&#160;"><!ENTITY lol "lol">]>'
+        external = '<!DOCTYPE HWPML [<!ENTITY nbsp SYSTEM "file:///etc/passwd">]>'
+        for doctype in (extra, external):  # 표준 nbsp 하나가 아닌 DOCTYPE은 떼지 않고 거부한다
+            self.assertEqual(self.read(_hwpml(_mp("본문"), doctype))["reason"], "xml_declaration", doctype)
+        self.assertEqual(self.read(_hwpml(_mp("본문"), ""))["status"], "ok")  # DOCTYPE 없는 HWPML
+        utf16 = _hwpml(_mp("본문")).decode().replace("utf-8", "utf-16").encode("utf-16-le")
+        self.assertNotEqual(self.read(utf16)["status"], "ok")
+
+    def test_plain_text_error_pages_and_html(self):
+        text = "\r\n\r\n안성시 저소득가구 지원 조례\n제1조(목적)\n이 조례는 생활을 돕는다.\n1. 지원 대상\n".encode()
+        result = self.read(text, "지원 조례.hwp")
+        self.assertEqual((result["format"], result["status"], result["flags"]), ("text", "ok", ["extension_mismatch"]))
+        item = self.block(result, "지원 대상")
+        self.assertEqual((item["kind"], item["location"], item["outline"]), ("line", {"line": 4}, ["제1조", "1."]))
+        error = self.read("요청하신 파일을 찾을 수 없습니다.".encode(), "a.hwp")
+        self.assertEqual((error["format"], error["status"], error["reason"]), ("text", "unsupported", "error_page"))
+        page = self.read(b"<!DOCTYPE html><html><body>login</body></html>", "a.hwp")
+        self.assertEqual((page["format"], page["status"], page["reason"]), ("html", "unsupported", "html_unsupported"))
+        self.assertEqual(self.read(b"\x01\x02binary", "a.hwp")["format"], "unknown")
+
+
 class BundleTest(ReadingCase):
     """문서만 든 ZIP 1단계: 안의 문서를 하나씩 읽고 위치에 항목 이름을 붙인다."""
 
@@ -774,7 +840,7 @@ class BundleTest(ReadingCase):
     def test_nested_executable_and_budget(self):
         nested = self.read(_zip({"a.hwp": _hwp(), "b.zip": _zip({"x.hwp": _hwp()})}), "a.zip")
         self.assertEqual((nested["status"], nested["reason"]), ("partial", "zip_nested"))
-        nothing = self.read(_zip({"run.json": "{}", "notes.txt": "x"}), "artifact.zip")
+        nothing = self.read(_zip({"run.json": "{}", "notes.txt": "x"}), "artifact.zip")  # 묶음 안 평문은 읽지 않는다
         self.assertEqual((nothing["status"], nothing["reason"], len(nothing["entries"])),
                          ("unsupported", "zip_no_documents", 2))
         program = self.read(_zip({"a.hwp": _hwp(), "run.exe": b"MZ\x90\x00"}), "a.zip")
@@ -787,6 +853,10 @@ _COLLECTED = {
     "two_column": "09c832fb97d5cc76522d097015ceef55bfbf5146eb561f4764b5036a3bf41bee.pdf",
     "bundle": "eacb6d41a0fcf18db29584a93fefc217c66ff70e3ed3446763d38a133d49d706.zip",
     "renamed": "55e20d4401e8932a7f5f925d6e490fdabad03dcda52ea6f6817da89fae9644cf.hwp",
+    "hwpml_birth": "8e305af687f0c698fc38d38bb84f45d2d00a0e5ab05f7431dcaa5bc7889ab03f.hwpml",
+    "hwpml_bath": "02459721dd270f89e2d4835cf7c3100b1485aa2b9ed0c2b60544b052f09fef72.hwpml",
+    "hwpml_funeral": "6e63c2a5d9951be7b45d2897b42671f34eecf83e8053d142d1b456ffef49a59a.hwpml",
+    "text": "a4301d3af918e0adcefbd0f8fd0fca20f6d3ed6a936b314c124ac0811dff04ac.unknown",
 }
 
 
@@ -821,9 +891,18 @@ class CollectedAttachmentTest(unittest.TestCase):
         self.assertEqual([(e["format"], e["status"]) for e in result["entries"]], [("hwp", "ok")] * 5)
         self.assertTrue(all(b["location"]["entry"].endswith(".hwp") for b in result["blocks"]))
 
-    def test_renamed_hwp(self):
-        result = read_attachment(self.path("renamed"), "[붙임2] 주민의견 제출서.hwpx")
-        self.assertEqual((result["format"], result["status"], result["flags"]), ("hwp", "ok", ["extension_mismatch"]))
+    def test_extension_and_header_mismatches(self):
+        """수집 첨부의 확장자·머리 불일치 5건을 모두 머리 기준으로 판독하고 표시한다."""
+        for key, name, kind in (("renamed", "[붙임2] 주민의견 제출서.hwpx", "hwp"),
+                                ("hwpml_birth", "안성시 장애인가정 출산지원금 지원 조례.hwp", "hwpml"),
+                                ("hwpml_bath", "안성시 노인 목욕비 및 이·미용비 지원 조례.hwp", "hwpml"),
+                                ("hwpml_funeral", "장사 등에 관한 법률(17215).hwp", "hwpml"),
+                                ("text", "안성시 저소득가구 국민건강보험료 및 노인장기요양보험료 지원 조례.hwp", "text")):
+            result = read_attachment(self.path(key), name)
+            self.assertEqual((result["format"], result["status"], result["flags"]), (kind, "ok", ["extension_mismatch"]), key)
+            self.assertTrue(result["blocks"], key)
+        law = read_attachment(self.path("hwpml_birth"), "x.hwp")
+        self.assertEqual(next(b for b in law["blocks"] if "장애의 정도가 심한" in b["text"])["outline"], ["제4조", "1."])
 
 
 _REFERENCE_FILES = {
