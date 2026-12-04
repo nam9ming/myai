@@ -462,6 +462,17 @@ bool attachmentsNeedCheck(List attachments) => attachments.any(
   (a) => a is! Map || a['read_status'] != 'read' || a['disclosure'] != 'public',
 );
 
+/// 공개하지 않는 첨부에 판독 문서가 연결돼 있는지. 계약상 공개 제한 첨부의 `document_version_id`는 null이다.
+/// 남아 있으면 그 문서의 인용이 화면에 나갈 수 있어 상세를 그리지 않는다(CitizenAttachment.restricted와 같은 기준).
+bool restrictedAttachmentLinked(dynamic attachments) =>
+    attachments is List &&
+    attachments.any(
+      (a) =>
+          a is Map &&
+          a['disclosure'] != 'public' &&
+          a['document_version_id'] != null,
+    );
+
 /// 시민 FieldValue를 화면 글자로 바꾼다. 값은 원문 그대로이며 knowledge별 문구는 해석하지 않은 상태를 알린다.
 ///
 /// [attachments]는 상세 응답의 `notice.attachments`다(목록 응답에는 없다). 배열이 아니면(키 생략·null)

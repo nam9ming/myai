@@ -11,7 +11,10 @@ import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/citizen_detail.dart';
 import 'package:yeogi_it/data/models.dart';
+import 'package:yeogi_it/data/repositories.dart';
 import 'package:yeogi_it/features/nearby/data.dart';
+import 'package:yeogi_it/features/notices/detail_page.dart'
+    show citizenDetailChanges;
 
 import 'screens_test.dart' show mount;
 import 'support.dart';
@@ -74,6 +77,61 @@ Map<String, dynamic> sevenAttachments() {
   return response;
 }
 
+/// 서식 예시에 확인한 참고 자료 4개를 더하고 공고문을 맨 뒤(7번)로 보낸다.
+/// 계약대로 참고 자료마다 출처·문서 연결·근거 문장 1개가 있다(사실에는 쓰이지 않는다).
+Map<String, dynamic> withReferences() {
+  final response = example('forms');
+  final data = response['data'] as Map, notice = noticeOf(response);
+  final attachments = notice['attachments'] as List;
+  final parent = attachments.first['parent_document_version_id'];
+  final source = (data['sources'] as List)[1] as Map;
+  (attachments.first as Map)['position'] = 7;
+  for (final position in [1, 4, 5, 6]) {
+    final version = '50000000-0000-4000-8000-00000000000$position';
+    final document = '50000000-0000-4000-8000-00000000001$position';
+    attachments.add({
+      'parent_document_version_id': parent,
+      'position': position,
+      'file_name': '참고 자료 $position.pdf',
+      'official_url': null,
+      'file_sha256': null,
+      'document_version_id': version,
+      'role': 'other',
+      'read_status': 'read',
+      'disclosure': 'public',
+      'status_reason': null,
+    });
+    (data['sources'] as List).add({
+      ...source,
+      'document_id': document,
+      'document_version_id': version,
+      'title': '참고 자료 $position.pdf',
+    });
+    (notice['source_version_ids'] as List).add(version);
+    (notice['document_links'] as List).add({
+      'document_id': document,
+      'role': 'original',
+      'evidence_ids': ['ref$position-title'],
+    });
+    (notice['evidence'] as List).add({
+      ...(notice['evidence'] as List).last as Map,
+      'evidence_id': 'ref$position-title',
+      'document_version_id': version,
+      'quote': '참고 자료 $position 제목 문장',
+    });
+  }
+  return response;
+}
+
+/// 응답 안의 글자(ID 등)를 모두 바꾼 사본.
+Map<String, dynamic> renamed(
+  Map<String, dynamic> response,
+  String from,
+  String to,
+) =>
+    jsonDecode(jsonEncode(response).replaceAll(from, to))
+        as Map<String, dynamic>;
+
 final longName =
     '${('2026년 합성 사진 공모 참가 안내 및 유의 사항 ' * 12).substring(0, 251)}.pdf';
 
@@ -82,6 +140,8 @@ Future<({AppState state, FakeBrowser browser})> openDetail(
   Map<String, dynamic> response,
   double width, {
   double scale = 1,
+  // 기본은 화면 전체가 한 번에 보이는 높이다. 스크롤을 확인하는 시험만 실제 화면 높이를 준다.
+  double height = 12000,
 }) async {
   // 같은 시험에서 다시 열 때 앞 화면의 상태(받아 둔 상세)가 남지 않게 비운다.
   await tester.pumpWidget(const SizedBox());
@@ -102,7 +162,7 @@ Future<({AppState state, FakeBrowser browser})> openDetail(
     mode: 'api',
   );
   // 화면 전체가 한 번에 보이게 높여서, 누르기와 화면 읽기 순서 확인에 스크롤이 끼어들지 않게 한다.
-  tester.view.physicalSize = Size(width, 12000);
+  tester.view.physicalSize = Size(width, height);
   await tester.pumpAndSettle();
   return (state: state, browser: browser);
 }
@@ -120,6 +180,22 @@ Finder semantic(String label) => find.byWidgetPredicate(
   (w) => w is Semantics && w.properties.label == label,
 );
 double top(WidgetTester tester, Finder finder) => tester.getTopLeft(finder).dy;
+
+ScrollPosition pageScroll(WidgetTester tester) => tester
+    .state<ScrollableState>(
+      find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    )
+    .position;
+
+/// 대상의 위쪽이 화면(높이 [height]) 안에 보이는지.
+bool onScreen(WidgetTester tester, Finder finder, double height) {
+  final rect = tester.getRect(finder);
+  return rect.top >= 0 && rect.bottom <= height;
+}
 
 /// '한눈에 보기' 요약 카드 안에서만 찾는다(같은 글자가 '달라진 내용'에도 나올 수 있다).
 Finder inSummary(Finder finder) => find.descendant(
@@ -299,8 +375,8 @@ void main() {
       expect(d.attention, hasLength(4));
       expect(d.attachments!.last.fileName, isNull);
       expect(d.attachments!.last.restricted, isTrue);
-      // 근거가 실린 첨부가 하나뿐이면 꼬리표에 첨부 순번을 붙이지 않는다.
-      expect(d.tails['att1-table1'], '첨부 1쪽 표1 2행 2열');
+      // 첨부가 여럿이면 근거가 한 첨부에만 실려도 순번을 붙인다(첨부 머리의 '첨부 1'과 같은 번호).
+      expect(d.tails['att1-table1'], '첨부 1의 1쪽 표1 2행 2열');
       expect(d.tails['body'], '본문');
     });
 
@@ -603,10 +679,10 @@ void main() {
       expect(semantic('첨부 4, 공개하지 않는 첨부, 기타 자료, 내용을 공개하지 않아요'), findsOneWidget);
       expect(find.bySemanticsLabel('참가신청서.hwp 파일 열기'), findsOneWidget);
       // 표 칸 근거.
-      expect(find.text('근거 5 · 첨부 1쪽 표1 2행 2열'), findsOneWidget);
+      expect(find.text('근거 5 · 첨부 1의 1쪽 표1 2행 2열'), findsOneWidget);
       expect(find.text('1쪽 표1 2행 2열'), findsOneWidget);
       // 요약의 첨부 줄과 미기재 상자의 단추는 같은 곳(첫 해당 첨부 머리)으로 가서 강조한다.
-      for (final text in ['4개 모두 확인 필요', '확인이 필요한 첨부 4개 보기']) {
+      for (final text in ['4개 모두 확인 필요', '확인이 필요한 첨부 4개로 이동']) {
         expect(highlighted(), findsNothing);
         await tester.tap(find.text(text));
         await tester.pump(const Duration(milliseconds: 400));
@@ -635,7 +711,7 @@ void main() {
       expect(find.text('장소'), findsNWidgets(2));
       expect(find.text('방문 접수처'), findsNWidgets(2));
       expect(find.text('합성문화센터 1층 안내실'), findsNWidgets(2));
-      expect(find.text('근거 3 · 첨부 1쪽 2항'), findsNWidgets(2));
+      expect(find.text('근거 3 · 첨부 1의 1쪽 2항'), findsNWidgets(2));
       expect(find.text('방문 접수처 · 신청 방법의 근거'), findsOneWidget);
       // 서식의 제목은 근거 문장으로 나오지 않는다.
       expect(find.text('참가 신청서'), findsNothing);
@@ -783,7 +859,7 @@ void main() {
       expect(find.text('1개 확인 필요'), findsOneWidget);
       expect(find.text('첨부파일 확인 필요'), findsOneWidget);
       expect(find.text('첨부파일 확인이 필요한 항목'), findsOneWidget);
-      expect(find.text('확인이 필요한 첨부 1개 보기'), findsOneWidget);
+      expect(find.text('확인이 필요한 첨부 1개로 이동'), findsOneWidget);
       expect(find.text('첨부  공개하지 않는 첨부'), findsOneWidget);
       expect(find.text('내용을 공개하지 않아요 · 기타 자료'), findsOneWidget);
       expect(find.text('파일 열기'), findsNothing);
@@ -907,6 +983,484 @@ void main() {
       // 글자를 키우면 넓은 화면에서도 충돌 문장을 위아래로 쌓는다(24em 기준).
       await openDetail(tester, example('conflict'), 760, scale: 2);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  // 독립 검토에서 재현된 지적의 회귀 시험.
+  group('검토 지적', () {
+    testWidgets('공개하지 않는 첨부에 문서 연결이 남은 응답은 그리지 않는다', (tester) async {
+      // 계약상 공개 제한 첨부는 문서 버전이 없다. 남아 있으면 그 문서의 인용이 화면에 나갈 수 있다.
+      final response = example('partial');
+      ((noticeOf(response)['attachments'] as List).first as Map)['disclosure'] =
+          'restricted';
+      await openDetail(tester, response, 390);
+      expect(find.text('자료를 불러오지 못했어요.'), findsOneWidget);
+      expect(find.textContaining('모집 기간: 2026. 12. 7.'), findsNothing);
+      expect(find.textContaining('근거 2'), findsNothing);
+      expect(find.textContaining('안내문(스캔).pdf'), findsNothing);
+      expect(tester.takeException(), isNull);
+      // 읽기 모델도 그 문서의 인용을 싣지 않는다(저장소를 거치지 않은 자료가 와도 화면에 나가지 않게).
+      expect(model(response).evidence.keys, ['body']);
+      expect(model(response).number.keys, ['body']);
+      // 저장소도 같은 응답을 거부한다(상세를 만드는 모든 길이 여기를 지난다).
+      final browser = FakeBrowser()
+        ..responder = (url, method, body) async =>
+            HttpResult(200, jsonEncode(response));
+      await expectLater(
+        CitizenNoticeRepository(
+          browser,
+          baseUrl: 'http://api.test/api/v1',
+        ).detail(
+          noticeOf(response)['event_id'] as String,
+          snapshot: response['snapshot_id'] as String,
+        ),
+        throwsA(
+          isA<ApiFailure>().having((e) => e.code, 'code', 'PROTOCOL_ERROR'),
+        ),
+      );
+    });
+
+    testWidgets("근거 ID가 'att:0'이어도 첨부 머리와 따로 옮겨 가고 강조한다", (tester) async {
+      await openDetail(
+        tester,
+        renamed(example('partial'), '"att1-table1"', '"att:0"'),
+        390,
+      );
+      expect(tester.takeException(), isNull, reason: '같은 키를 두 번 쓰지 않는다');
+      final head = find
+          .ancestor(
+            of: find.text('첨부 1  안내문(스캔).pdf'),
+            matching: find.byType(Stack),
+          )
+          .first;
+      await tester.tap(find.text('근거 5 · 첨부 1의 1쪽 표1 2행 2열'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(highlighted(), findsOneWidget);
+      expect(
+        find.descendant(of: highlighted(), matching: find.text('1쪽 표1 2행 2열')),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(find.text('4개 모두 확인 필요'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(highlighted(), findsOneWidget);
+      expect(
+        find.descendant(of: head, matching: highlighted()),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.takeException(), isNull);
+    });
+
+    test('달라진 내용의 미기재 문구는 그 시점의 첨부 상태로 고른다', () {
+      const known = {'value': '5천 원', 'knowledge': 'known'};
+      const none = {'value': null, 'knowledge': 'not_stated'};
+      const unread = {'read_status': 'unread', 'disclosure': 'public'};
+      const read = {'read_status': 'read', 'disclosure': 'public'};
+      Map<String, dynamic> state(Map cost, [List? attachments]) => {
+        'notice': {'cost': cost, 'attachments': ?attachments},
+      };
+      List<({String before, String after, String label})> changes(
+        Map before,
+        Map after,
+      ) => citizenDetailChanges({
+        'status': 'available',
+        'entries': [
+          {
+            'kind': 'changed',
+            'published_at': '2026-12-05T00:00:00Z',
+            'before': before,
+            'after': after,
+          },
+        ],
+      });
+      // 변경 후 값은 요약 카드의 비용과 같은 문구다.
+      final changed = changes(
+        state(known, const [read]),
+        state(none, const [unread]),
+      ).single;
+      expect(changed.before, '5천 원');
+      expect(changed.after, '첨부파일 확인 필요');
+      expect(citizenFactText(none, attachments: const [unread]), changed.after);
+      // 사실값·상태가 그대로면 판독 상태만 바뀌어도 변경 줄을 만들지 않는다.
+      expect(
+        changes(state(none, const [unread]), state(none, const [read])),
+        isEmpty,
+      );
+      // 첨부를 확인하지 않은 과거 공개본은 지금 문구 그대로다.
+      expect(
+        changes(state(none), state(known, const [read])).single.before,
+        '확인한 자료에 미기재',
+      );
+    });
+
+    testWidgets('같은 용도의 장소가 여럿이면 장소마다 제 근거 단추를 둔다', (tester) async {
+      final response = example('forms');
+      final pairs =
+          (noticeOf(response)['locations'] as Map)['place_purposes'] as List;
+      (pairs[1] as Map)['code'] = 'event_venue';
+      final row = model(response).rows.singleWhere((r) => r.place);
+      expect(row.lines, ['합성문화센터', '합성문화센터 1층 안내실']);
+      expect(row.lineEvidence, [
+        ['att1-item3'],
+        ['att1-item2'],
+      ]);
+      await openDetail(tester, response, 390);
+      Iterable<double> tops(String text) => find
+          .text(text)
+          .evaluate()
+          .map(
+            (e) => (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
+          );
+      final first = top(tester, find.text('합성문화센터'));
+      final second = top(tester, find.text('합성문화센터 1층 안내실'));
+      // 장소 → 그 근거 → 다음 장소 → 그 근거.
+      expect(
+        tops('근거 4 · 첨부 1의 1쪽 3항').where((y) => y > first && y < second),
+        hasLength(1),
+      );
+      expect(
+        tops('근거 3 · 첨부 1의 1쪽 2항').where((y) => y > second && y < second + 80),
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
+      // 근거가 같은 장소들은 지금처럼 값 아래 한 줄에 모은다.
+      (pairs[1] as Map)['evidence_ids'] = ['att1-item3'];
+      expect(
+        model(response).rows.singleWhere((r) => r.place).lineEvidence,
+        isNull,
+      );
+    });
+
+    testWidgets('장소 줄이 여럿이면 공통 용도를 줄 이름 위에 한 번 보인다', (tester) async {
+      final response = example('forms');
+      (noticeOf(response)['locations'] as Map)['purpose'] = '시상식 장소와 접수처';
+      expect(model(response).placesPurpose, '시상식 장소와 접수처');
+      // 줄이 하나면 지금처럼 이름 뒤에 붙이고 따로 두지 않는다.
+      expect(model(example('namphung')).placesPurpose, isNull);
+      for (final width in [390.0, 1280.0]) {
+        await openDetail(tester, response, width);
+        final caption = find.text('장소·방문 접수처 · 시상식 장소와 접수처');
+        expect(caption, findsOneWidget, reason: '$width');
+        // 요약 카드에도 같은 이름이 있어, 화면에서 가장 아래 것(사실 줄의 이름)과 견준다.
+        double lowest(String text) => find
+            .text(text)
+            .evaluate()
+            .map(
+              (e) =>
+                  (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
+            )
+            .reduce((a, b) => a > b ? a : b);
+        expect(top(tester, caption), lessThan(lowest('장소')), reason: '$width');
+        expect(lowest('장소'), lessThan(lowest('방문 접수처')), reason: '$width');
+        // 줄마다 따로 붙이지 않는다.
+        expect(find.textContaining('장소 · 시상식'), findsNothing);
+        expect(tester.takeException(), isNull, reason: '$width');
+      }
+    });
+
+    testWidgets('문장이 있는 첨부는 접지 않고 근거 번호가 끊기지 않는다', (tester) async {
+      final d = model(withReferences());
+      expect(d.attachments!.map((a) => a.fileName), [
+        '참고 자료 1.pdf',
+        '참가신청서.hwpx',
+        '개인정보동의서.hwp',
+        '참고 자료 4.pdf',
+        '참고 자료 5.pdf',
+        '참고 자료 6.pdf',
+        '공모안내문.pdf',
+      ]);
+      // 접는 것은 문장이 없는 머리(서식)뿐이다.
+      expect(d.folded.map((a) => a.fileName), ['참가신청서.hwpx', '개인정보동의서.hwp']);
+      final shown = [
+        for (final g in d.groups)
+          if (!d.folded.contains(g.attachment)) ...g.ids,
+      ];
+      expect(shown.map((id) => d.number[id]), [1, 2, 3, 4, 5, 6, 7, 8]);
+      await openDetail(tester, withReferences(), 390);
+      expect(find.text('가져온 내용이 없는 첨부 2개 보기'), findsOneWidget);
+      for (final position in [1, 4, 5, 6]) {
+        expect(
+          find.text('참고 자료 $position 제목 문장'),
+          findsOneWidget,
+          reason: '참고 자료 $position',
+        );
+      }
+      expect(find.text('첨부 1  참고 자료 1.pdf'), findsOneWidget);
+      expect(find.text('첨부 7  공모안내문.pdf'), findsOneWidget);
+      expect(find.text('첨부 2  참가신청서.hwpx'), findsNothing);
+      expect(find.text('근거 7 · 첨부 7의 1쪽 2항'), findsWidgets);
+      expect(
+        find.text(
+          '공지 본문과 첨부 7개 중 5개에서 가져온 문장이에요. 나머지 첨부는 확인 상태만 보여요. 사실 옆 근거를 누르면 해당 문장으로 이동해요.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('390×844 화면: 화면 밖 대상으로 실제로 스크롤해 보여 준다', (tester) async {
+      await openDetail(tester, example('partial'), 390, height: 844);
+      final head = find.text('첨부 1  안내문(스캔).pdf');
+      final sentence = find.text('1쪽 표1 2행 2열');
+      final position = pageScroll(tester);
+      // 대상을 화면 아래 밖에 두고(단추는 화면 안), 누른 뒤 대상이 화면 안으로 들어오는지 좌표로 본다.
+      Future<void> jump(Finder button, Finder target, String reason) async {
+        position.jumpTo(0);
+        await tester.pump();
+        position.jumpTo(tester.getRect(button).top - 500);
+        await tester.pump();
+        expect(onScreen(tester, button, 844), isTrue, reason: reason);
+        expect(onScreen(tester, target, 844), isFalse, reason: reason);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(onScreen(tester, target, 844), isTrue, reason: reason);
+        await tester.pump(const Duration(seconds: 2));
+      }
+
+      await jump(find.text('4개 모두 확인 필요'), head, '요약의 첨부 줄');
+      await jump(find.text('확인이 필요한 첨부 4개로 이동'), head, '미기재 상자 단추');
+      await jump(find.text('근거 5 · 첨부 1의 1쪽 표1 2행 2열'), sentence, '근거 단추');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('1280px: 스크롤한 뒤에도 요약 카드의 첨부 줄·저장·원문 보기가 눌린다', (tester) async {
+      final opened = await openDetail(
+        tester,
+        example('partial'),
+        1280,
+        height: 800,
+      );
+      final position = pageScroll(tester);
+      Future<void> scrolled() async {
+        position.jumpTo(300);
+        await tester.pumpAndSettle();
+      }
+
+      await scrolled();
+      // 요약 카드는 스크롤을 따라 내려와 화면에 보인다.
+      expect(onScreen(tester, find.text('4개 모두 확인 필요'), 800), isTrue);
+      await tester.tap(find.text('4개 모두 확인 필요'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(highlighted(), findsOneWidget, reason: '첨부 줄');
+      await tester.pump(const Duration(seconds: 2));
+      await scrolled();
+      expect(opened.state.saved, isEmpty);
+      await tester.tap(find.byType(SaveButton));
+      await tester.pumpAndSettle();
+      expect(opened.state.saved, hasLength(1), reason: '저장');
+      await scrolled();
+      await tester.tap(find.text('원문 보기'));
+      await tester.pumpAndSettle();
+      expect(find.text('예시 소식 안내'), findsOneWidget, reason: '원문 보기');
+      expect(tester.takeException(), isNull);
+    });
+
+    test('꼬리표의 첨부 순번은 첨부 머리와 같은 기준으로 붙인다', () {
+      // 첨부가 여럿이면 근거가 한 첨부에만 있어도 어느 첨부인지 밝힌다.
+      final swapped = example('partial');
+      final attachments = noticeOf(swapped)['attachments'] as List;
+      (attachments[0] as Map)['position'] = 2;
+      (attachments[1] as Map)['position'] = 1;
+      final d = model(swapped);
+      expect(d.attachments!.take(2).map((a) => a.fileName), [
+        '참가신청서.hwp',
+        '안내문(스캔).pdf',
+      ]);
+      expect(d.tails['att1-item1'], '첨부 2의 1쪽 1항');
+      // 쪽이 없는 위치도 같다.
+      final two = example('namphung');
+      final list = noticeOf(two)['attachments'] as List;
+      (list.first as Map)['position'] = 2;
+      list.add(extra(two, 1, '의견서 서식.hwp', 'form', 'read'));
+      expect(model(two).tails['att1-item4'], '첨부 2의 4항');
+      expect(model(two).tails['att1-image1'], '첨부 2의 그림 1');
+      // 첨부가 하나뿐일 때만 순번을 뺀다.
+      expect(model(example('namphung')).tails['att1-item4'], '첨부 4항');
+    });
+
+    test('본문 문서는 ID 순서가 아니라 역할 순서(원 공고 → 정정)로 놓는다', () {
+      // 백엔드는 출처를 문서 버전 ID 순으로 내보낸다. 원 공고의 ID가 정정 공고보다 뒤에 오게 바꾼다.
+      final response = renamed(
+        example('conflict'),
+        '40000000-0000-4000-8000-000000000202',
+        'f0000000-0000-4000-8000-000000000202',
+      );
+      ((response['data'] as Map)['sources'] as List).sort(
+        (a, b) => '${(a as Map)['document_version_id']}'.compareTo(
+          '${(b as Map)['document_version_id']}',
+        ),
+      );
+      final d = model(response);
+      expect(d.groups.map((g) => g.heading ?? g.attachment!.fileName), [
+        '공지 본문',
+        '공고문.hwpx',
+        '정정 공고 본문',
+        '정정공고문.hwpx',
+      ]);
+      expect(d.number['orig-body'], 1);
+      expect(d.tails['orig-att1-item4'], '첨부 1의 1쪽 4항');
+      expect(d.tails['corr-att1-item4'], '첨부 2의 1쪽 4항');
+      // 출처 카드도 같은 순서다.
+      expect(d.bodies.map((b) => b['published_date']), [
+        '2026-11-30',
+        '2026-12-03',
+      ]);
+      // 역할이 같으면 게시일이 이른 문서가 먼저다.
+      for (final link in noticeOf(response)['document_links'] as List) {
+        (link as Map)['role'] = 'original';
+      }
+      expect(model(response).bodies.map((b) => b['published_date']), [
+        '2026-11-30',
+        '2026-12-03',
+      ]);
+    });
+
+    testWidgets('원문 근거 안내는 문장이 실린 첨부만 센다', (tester) async {
+      String note(String from) => '$from 사실 옆 근거를 누르면 해당 문장으로 이동해요.';
+      await openDetail(tester, example('partial'), 390);
+      expect(
+        find.text(note('공지 본문과 첨부 4개 중 1개에서 가져온 문장이에요. 나머지 첨부는 확인 상태만 보여요.')),
+        findsOneWidget,
+      );
+      await openDetail(tester, example('conflict'), 390);
+      expect(find.text(note('공지 본문과 첨부 2개에서 가져온 문장이에요.')), findsOneWidget);
+      // 공개하지 않는 첨부만 있으면 그 첨부에서 가져왔다고 말하지 않는다.
+      final restricted = example('partial');
+      (noticeOf(restricted)['attachments'] as List)
+        ..removeRange(0, 3)
+        ..toList();
+      noticeOf(restricted)['evidence'] = [
+        (noticeOf(restricted)['evidence'] as List).first,
+      ];
+      await openDetail(tester, restricted, 390);
+      expect(
+        find.text(note('공지 본문에서 가져온 문장이에요. 첨부 1개는 확인 상태만 보여요.')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('첨부 1개에서 가져온'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('이동 단추는 아래 화살표와 "이동"으로, 제자리 펼침(⌄)과 구분된다', (tester) async {
+      await openDetail(tester, sevenAttachments(), 390);
+      // 요약의 첨부 줄: 근거 단추와 같은 알약 모양에 아래 화살표.
+      final jump = find.ancestor(
+        of: find.text('7개 중 1개 확인 필요'),
+        matching: find.byType(Pressable),
+      );
+      expect(find.descendant(of: jump, matching: icon('jump')), findsOneWidget);
+      expect(find.descendant(of: jump, matching: icon('down')), findsNothing);
+      expect(
+        find.descendant(
+          of: jump,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Container &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).color == Palette.soft,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.getSize(jump).height, greaterThanOrEqualTo(44));
+      // 미기재 상자의 단추: 상자 안에서 가장 약한 글자 단추가 아니라 기본 단추다.
+      expect(find.text('확인이 필요한 첨부 1개 보기'), findsNothing);
+      final box = tester.widget<UiButton>(
+        find.widgetWithText(UiButton, '확인이 필요한 첨부 1개로 이동'),
+      );
+      expect(box.icon, 'jump');
+      expect(box.quiet, isFalse);
+      // 제자리에서 펼치는 단추만 ⌄를 쓴다.
+      expect(
+        tester
+            .widget<UiButton>(
+              find.widgetWithText(UiButton, '가져온 내용이 없는 첨부 5개 보기'),
+            )
+            .icon,
+        'down',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('이동 단추를 누르면 초점과 화면 읽기 알림이 대상으로 간다', (tester) async {
+      final handle = tester.ensureSemantics();
+      final announced = <String>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockDecodedMessageHandler<dynamic>(SystemChannels.accessibility, (
+            message,
+          ) async {
+            if (message is Map && message['type'] == 'announce') {
+              announced.add('${(message['data'] as Map)['message']}');
+            }
+            return null;
+          });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockDecodedMessageHandler<dynamic>(
+              SystemChannels.accessibility,
+              null,
+            ),
+      );
+      await openDetail(tester, example('partial'), 390, height: 844);
+      // 지금 초점을 가진 자리 안에서 찾는다.
+      Finder focused(Finder inside) => find.descendant(
+        of: find.byElementPredicate(
+          (e) => e == FocusManager.instance.primaryFocus!.context,
+        ),
+        matching: inside,
+      );
+
+      Future<void> press(String text) async {
+        Focus.of(tester.element(find.text(text))).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+
+      await press('4개 모두 확인 필요');
+      expect(announced, ['첨부 1 안내문(스캔).pdf 위치로 이동했어요']);
+      expect(
+        focused(find.text('첨부 1  안내문(스캔).pdf')),
+        findsOneWidget,
+        reason: '첨부 머리로 초점',
+      );
+      // 화면 읽기에는 초점을 받는 머리글로 들린다.
+      expect(
+        tester.getSemantics(find.text('첨부 1  안내문(스캔).pdf')),
+        isSemantics(
+          label: '첨부 1, 안내문(스캔).pdf, 공고문, 2026.12.04 일부만 확인했어요',
+          isHeader: true,
+          isFocusable: true,
+          isFocused: true,
+        ),
+      );
+      expect(onScreen(tester, find.text('첨부 1  안내문(스캔).pdf'), 844), isTrue);
+      // 키보드로 옮겨 온 동안에는 강조가 꺼지지 않아 초점이 어디 있는지 보인다.
+      await tester.pump(const Duration(seconds: 2));
+      expect(highlighted(), findsOneWidget);
+      // 다음 Tab은 그 첨부의 열기 단추다(상단 메뉴나 사실 줄로 돌아가지 않는다).
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus!.context!
+            .findAncestorWidgetOfExactType<UiButton>()
+            ?.semanticLabel,
+        '안내문(스캔).pdf 파일 열기',
+      );
+      expect(highlighted(), findsNothing);
+      // 근거 단추도 같은 방식이다.
+      announced.clear();
+      await press('근거 5 · 첨부 1의 1쪽 표1 2행 2열');
+      expect(announced, ['근거 5 위치로 이동했어요']);
+      expect(
+        focused(semantic('근거 5, 첨부 안내문(스캔).pdf 1쪽 표1 2행 2열')),
+        findsOneWidget,
+        reason: '근거 문장으로 초점',
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.takeException(), isNull);
+      handle.dispose();
     });
   });
 }

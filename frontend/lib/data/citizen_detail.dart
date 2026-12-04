@@ -16,6 +16,8 @@ const _bodyHeadings = {
   'cancellation': '취소 공고 본문',
   'repost': '재공고 본문',
 };
+// 본문 문서를 놓는 순서. 백엔드는 출처를 문서 버전 ID 순으로 내보내므로 응답 순서에 기대지 않는다.
+const _bodyOrder = ['original', 'correction', 'repost', 'cancellation'];
 const _bodyTails = {
   'original': '본문',
   'correction': '정정 공고',
@@ -118,6 +120,9 @@ class CitizenFactRow {
 
   /// place_purposes로 나눈 장소 줄.
   final bool place;
+
+  /// 한 줄에 장소가 여럿이고 근거가 서로 다를 때, [lines]와 같은 순서의 장소별 근거. 같으면 null(줄 아래에 한 번).
+  final List<List<String>>? lineEvidence;
   const CitizenFactRow({
     required this.label,
     required this.field,
@@ -126,6 +131,7 @@ class CitizenFactRow {
     this.purpose,
     this.other = false,
     this.place = false,
+    this.lineEvidence,
   });
   bool get ambiguous => field['knowledge'] == 'ambiguous';
   String? get reason => _text(field['reason']);
@@ -165,7 +171,7 @@ class CitizenDetail {
   /// 본문 문서의 출처(첨부 문서 제외).
   final List<Map<String, dynamic>> bodies;
 
-  /// 접어 두는 첨부: 5개 이상일 때 모두 확인했고 위 사실의 근거로 쓰이지 않은 것만.
+  /// 접어 두는 첨부: 5개 이상일 때 모두 확인했고 가져온 문장이 없는 머리(서식 등)만. 문장은 접지 않는다.
   final Set<CitizenAttachment> folded;
   const CitizenDetail._({
     required this.raw,
@@ -198,6 +204,10 @@ class CitizenDetail {
       : citizenFactText(raw[key], attachments: raw['attachments']);
   String? purpose(String key) =>
       raw[key] is Map ? _text((raw[key] as Map)['purpose']) : null;
+
+  /// 장소 줄이 둘 이상일 때 그 줄들에 함께 걸리는 용도. 어느 줄의 것인지 계약에 없어 줄 이름 위에 한 번만 보인다.
+  String? get placesPurpose =>
+      rows.where((r) => r.place).length > 1 ? purpose('locations') : null;
   bool checkNoted(String key) =>
       raw[key] is Map &&
       (raw[key] as Map)['knowledge'] == 'known' &&
@@ -205,9 +215,21 @@ class CitizenDetail {
 
   /// [api]는 `Notice.api`(상세 notice에 source_refs를 더한 것)다.
   factory CitizenDetail(Map<String, dynamic> api) {
+    final rawAttachments = api['attachments'];
+    final listed = rawAttachments is List
+        ? rawAttachments.map(CitizenAttachment.fromJson).toList()
+        : null;
+    // 공개하지 않는 첨부에 문서가 연결된 응답은 저장소가 먼저 거부한다(restrictedAttachmentLinked).
+    // 그래도 여기까지 오면 그 문서의 인용은 싣지 않는다.
+    final hidden = {
+      for (final a in listed ?? const <CitizenAttachment>[])
+        if (a.restricted) ?a.documentVersionId,
+    };
     final evidence = <String, Map>{
       for (final e in (api['evidence'] as List? ?? []).whereType<Map>())
-        if (e['evidence_id'] is String && e['quote'] is String)
+        if (e['evidence_id'] is String &&
+            e['quote'] is String &&
+            !hidden.contains(e['document_version_id']))
           e['evidence_id'] as String: e,
     };
     List<String> ids(dynamic value) =>
@@ -247,17 +269,23 @@ class CitizenDetail {
           byCode.putIfAbsent(p['code'] as String, () => []).add(p);
         }
         for (final group in byCode.entries) {
+          final each = [for (final p in group.value) ids(p['evidence_ids'])];
           rows.add(
             CitizenFactRow(
               label: placePurposeLabels[group.key] ?? entry.value,
-              // 줄이 둘 이상이면 용도가 어느 줄의 것인지 계약에 없어 붙이지 않는다.
+              // 줄이 둘 이상이면 용도가 어느 줄의 것인지 계약에 없다. 줄에는 붙이지 않고 위에 한 번 보인다(placesPurpose).
               purpose: byCode.length == 1 ? _text(field['purpose']) : null,
               field: field,
               lines: [for (final p in group.value) p['value'] as String],
-              evidenceIds: {
-                for (final p in group.value) ...ids(p['evidence_ids']),
-              }.toList(),
+              evidenceIds: {for (final e in each) ...e}.toList(),
               place: true,
+              // 근거가 서로 다르면 어느 근거가 어느 장소의 것인지 알 수 있게 장소마다 따로 둔다.
+              lineEvidence:
+                  {for (final e in each) (e.toList()..sort()).join('\n')}
+                          .length >
+                      1
+                  ? each
+                  : null,
             ),
           );
         }
@@ -298,10 +326,6 @@ class CitizenDetail {
       }
     }
 
-    final rawAttachments = api['attachments'];
-    final listed = rawAttachments is List
-        ? rawAttachments.map(CitizenAttachment.fromJson).toList()
-        : null;
     final refs = [
       for (final s in (api['source_refs'] as List? ?? []).whereType<Map>())
         Map<String, dynamic>.from(s),
@@ -310,10 +334,6 @@ class CitizenDetail {
       for (final a in listed ?? const <CitizenAttachment>[])
         if (a.documentVersionId != null) a.documentVersionId!,
     };
-    final bodies = [
-      for (final s in refs)
-        if (!attachmentDocs.contains(s['document_version_id'])) s,
-    ];
     String roleOf(Map source) =>
         (api['document_links'] is List ? api['document_links'] as List : [])
             .whereType<Map>()
@@ -321,6 +341,27 @@ class CitizenDetail {
             .map((l) => _text(l['role']))
             .firstOrNull ??
         'original';
+    // 본문 문서: 원 공고 → 정정 → 재공고 → 취소, 같은 역할은 게시일·수집 시각이 이른 것부터(끝까지 같으면 응답 순서).
+    final found = [
+      for (final s in refs)
+        if (!attachmentDocs.contains(s['document_version_id'])) s,
+    ];
+    int rank(Map s) {
+      final at = _bodyOrder.indexOf(roleOf(s));
+      return at < 0 ? _bodyOrder.length : at;
+    }
+
+    String time(Map s) =>
+        '${s['published_date'] ?? ''} ${s['collected_at'] ?? ''}';
+    final bodies = [...found]
+      ..sort((a, b) {
+        final byRole = rank(a).compareTo(rank(b));
+        if (byRole != 0) return byRole;
+        final byTime = time(a).compareTo(time(b));
+        return byTime != 0
+            ? byTime
+            : found.indexOf(a).compareTo(found.indexOf(b));
+      });
     List<CitizenAttachment> under(Map body) =>
         (listed ?? const <CitizenAttachment>[])
             .where((a) => a.parentVersionId == body['document_version_id'])
@@ -396,10 +437,9 @@ class CitizenDetail {
       }
     }
 
-    // 꼬리표의 첨부 순번은 근거가 실린 첨부가 둘 이상일 때만 붙인다('첨부 1의 1쪽 1항' 같은 숫자 겹침을 줄인다).
-    final several =
-        groups.where((g) => g.attachment != null && g.ids.isNotEmpty).length >
-        1;
+    // 꼬리표의 첨부 순번은 첨부 머리와 같은 기준이다: 첨부가 둘 이상이면 늘 붙이고('첨부 2의 1쪽 1항'), 하나뿐이면 뺀다.
+    // 근거가 한 첨부에만 실려도 순번을 빼면 '첨부 1쪽 1항'이 '첨부 1'로 읽힌다.
+    final several = ordered.length > 1;
     final tails = <String, String>{};
     if (ordered.isNotEmpty) {
       for (final id in number.keys) {
@@ -422,9 +462,6 @@ class CitizenDetail {
         ].join(' ');
       }
     }
-    final usedDocs = {
-      for (final id in usedBy.keys) evidence[id]!['document_version_id'],
-    };
     return CitizenDetail._(
       raw: api,
       attachments: listed == null ? null : ordered,
@@ -441,8 +478,11 @@ class CitizenDetail {
       folded: ordered.length < 5
           ? const {}
           : {
-              for (final a in ordered)
-                if (a.complete && !usedDocs.contains(a.documentVersionId)) a,
+              for (final g in groups)
+                if (g.attachment != null &&
+                    g.attachment!.complete &&
+                    g.ids.isEmpty)
+                  g.attachment!,
             },
     );
   }

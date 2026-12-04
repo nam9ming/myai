@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -179,6 +180,9 @@ class NoticeDetailPage extends StatefulWidget {
   State<NoticeDetailPage> createState() => _NoticeDetailPageState();
 }
 
+// 이동 대상(근거 문장·첨부 머리) 하나: 스크롤·강조용 키와, 옮겨 간 뒤 키보드·화면 읽기 초점을 받을 자리.
+typedef _Target = ({GlobalKey key, FocusNode focus});
+
 class _NoticeDetailPageState extends State<NoticeDetailPage> {
   // 목록을 기다리다 상세를 기다리는 단계로 넘어가도 같은 스켈레톤을 이어 써서 다시 숨거나 알림이 겹치지 않게 한다.
   final _skeleton = GlobalKey();
@@ -191,11 +195,17 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   // 업데이트 안내의 자동 확인 횟수는 공지·공개본(주소에 없으면 실제로 요청한 현재 공개본)마다 따로 센다.
   String _flow(AppState app) =>
       'detail:${widget.id}:${widget.snapshot ?? app.repository.snapshot ?? ''}';
-  // 사실 행의 '근거 n'을 누르면 해당 원문 문장으로 옮겨 잠깐 강조한다.
-  // 첨부 머리도 같은 방식으로 옮겨 가므로 'att:순번' 이름으로 함께 둔다.
-  final _evidenceKeys = <String, GlobalKey>{};
-  String? _highlight;
+  // 사실 행의 '근거 n'을 누르면 해당 원문 문장으로 옮겨 잠깐 강조한다. 첨부 머리도 같은 방식으로 옮겨 간다.
+  // 근거 ID와 첨부 순번은 따로 둔다(근거 ID가 'att:0' 같은 글자여도 키가 겹치지 않는다).
+  final _evidenceTargets = <String, _Target>{};
+  final _attachmentTargets = <int, _Target>{};
+  _Target? _highlight;
   Timer? _highlightTimer;
+  _Target _target<K>(Map<K, _Target> targets, K id) => targets.putIfAbsent(
+    id,
+    // Tab 순서에는 끼지 않고 이동 단추가 옮겨 줄 때만 초점을 받는다.
+    () => (key: GlobalKey(), focus: FocusNode(skipTraversal: true)),
+  );
   // 접어 둔 첨부(가져온 내용이 없는 첨부)를 펼쳤는지, 긴 파일명을 펼친 첨부의 순번.
   bool _unfolded = false;
   final _openNames = <int>{};
@@ -203,11 +213,18 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
   @override
   void dispose() {
     _highlightTimer?.cancel();
+    for (final target in [
+      ..._evidenceTargets.values,
+      ..._attachmentTargets.values,
+    ]) {
+      target.focus.dispose();
+    }
     super.dispose();
   }
 
-  void _showEvidence(String id) {
-    final target = _evidenceKeys[id]?.currentContext;
+  /// [to]로 스크롤하고 강조한다. [name]은 화면 읽기에 알릴 대상 이름('첨부 1 안내문.pdf', '근거 4')이다.
+  void _show(_Target to, String name) {
+    final target = to.key.currentContext;
     if (target == null) return;
     unawaited(
       Scrollable.ensureVisible(
@@ -219,11 +236,54 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         curve: Curves.easeOutCubic,
       ),
     );
-    setState(() => _highlight = id);
+    // 화면만 옮기면 키보드·화면 읽기 초점은 누른 단추에 남는다. 초점도 대상으로 옮겨
+    // 다음 Tab이 대상 바로 뒤(첨부의 열기 단추 등)에서 이어지게 하고, 옮겼다고 알린다.
+    to.focus.requestFocus();
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        '$name 위치로 이동했어요',
+        TextDirection.ltr,
+      ),
+    );
+    setState(() => _highlight = to);
     _highlightTimer?.cancel();
+    // 키보드로 옮겨 왔으면 초점이 머무는 동안 강조를 남겨 초점 위치가 보이게 한다(떠나면 _focusTarget이 끈다).
+    if (context
+            .getInheritedWidgetOfExactType<ButtonFocusScope>()
+            ?.notifier
+            ?.value ??
+        true)
+      return;
     _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted) setState(() => _highlight = null);
     });
+  }
+
+  // 이동 대상의 초점 자리. 화면 읽기에는 [child]의 이름(첨부 머리·근거 번호)으로 들린다.
+  Widget _focusTarget(_Target target, Widget child) => Focus(
+    focusNode: target.focus,
+    onFocusChange: (focused) {
+      if (!focused &&
+          _highlight == target &&
+          !(_highlightTimer?.isActive ?? false))
+        setState(() => _highlight = null);
+    },
+    child: child,
+  );
+
+  // 첨부를 부르는 이름: 순번(첨부가 둘 이상일 때만)과 파일명. 파일명이 없으면 다른 값으로 이름을 만들지 않는다.
+  (String, String) _attachmentName(CitizenDetail d, CitizenAttachment a) => (
+    d.attachments!.length > 1 ? '첨부 ${d.attachments!.indexOf(a) + 1}' : '첨부',
+    a.fileName ?? '공개하지 않는 첨부',
+  );
+
+  void _showAttachment(CitizenDetail d, CitizenAttachment a) {
+    final (ordinal, name) = _attachmentName(d, a);
+    _show(
+      _target(_attachmentTargets, d.attachments!.indexOf(a)),
+      '$ordinal $name',
+    );
   }
 
   @override
@@ -386,8 +446,10 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                 0.0,
                 math.max(0, left - right),
               );
-              return Transform.translate(
-                offset: Offset(0, offset.toDouble()),
+              // 그림만 옮기면(Transform) 누르기 판정이 옮기기 전 자리에 남아, 스크롤한 만큼 카드 아래쪽이 눌리지 않는다.
+              // 자리 자체를 내린다. 내린 높이는 본문 높이를 넘지 않아 전체 높이는 그대로다.
+              return Padding(
+                padding: EdgeInsets.only(top: offset.toDouble()),
                 child: child,
               );
             },
@@ -641,18 +703,14 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     ),
   );
 
-  String _attachmentKey(CitizenDetail d, CitizenAttachment a) =>
-      'att:${d.attachments!.indexOf(a)}';
+  // 요약 '첨부' 줄의 알약 한 줄 높이(12px × 1.5 + 위아래 4px, 최소 28px)와, 누르는 영역 44px을 채우려고
+  // 알약 위아래에 더하는 높이. 글자를 키워 알약이 44px을 넘으면 0이다.
+  double _jumpPill() =>
+      math.max(28, MediaQuery.textScalerOf(context).scale(12) * 1.5 + 8);
+  double _jumpInset() => ((44 - _jumpPill()) / 2).clamp(0.0, 12.0);
 
-  // 요약 '첨부' 줄의 값 글자 위아래에 더하는 높이. 한 줄(14px × 1.6)을 누르는 영역 44px로 채우되 12px을 넘기지 않는다.
-  // 글자를 키워 한 줄이 44px을 넘으면 0이다.
-  double _jumpInset() =>
-      ((44 - MediaQuery.textScalerOf(context).scale(14) * 1.6) / 2).clamp(
-        0.0,
-        12.0,
-      );
-
-  // 요약 카드의 '첨부' 줄: '4개 중 1개 확인 필요 ⌄'. 값만 단추이고 높이 44px을 채운다.
+  // 요약 카드의 '첨부' 줄: '4개 중 1개 확인 필요 ↓'. 값만 단추이고 높이 44px을 채운다.
+  // 고정 값인 위 줄들과 구분되게 근거 단추와 같은 연노랑 알약으로 그린다(둘 다 원문 근거로 옮겨 간다).
   Widget _attachmentJump(
     CitizenDetail d,
     List<CitizenAttachment> attention,
@@ -665,6 +723,10 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         ? '$total개 모두 확인 필요'
         : '$total개 중 $count개 확인 필요';
     final inset = _jumpInset();
+    // 이름 글자(한 줄 12px × 1.75)를 알약 첫 줄의 가운데 높이에 맞춘다.
+    final lead =
+        inset +
+        (_jumpPill() - MediaQuery.textScalerOf(context).scale(12) * 1.75) / 2;
     return Padding(
       // 다른 줄과 같은 아래 간격(12px)이 되게 한다.
       padding: EdgeInsets.only(bottom: 12 - inset),
@@ -675,7 +737,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             // 위 줄들과 값의 왼쪽 선을, 값이 여러 줄이어도 첫 줄의 높이를 맞춘다.
             width: 68 + gap,
             child: Padding(
-              padding: EdgeInsets.only(top: inset),
+              padding: EdgeInsets.only(top: math.max(0, lead)),
               child: ExcludeSemantics(
                 child: Text(
                   '첨부',
@@ -687,18 +749,39 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           Flexible(
             child: Pressable(
               label: '첨부 $text, 확인이 필요한 첨부로 이동',
-              onTap: () => _showEvidence(_attachmentKey(d, attention.first)),
+              onTap: () => _showAttachment(d, attention.first),
+              borderRadius: BorderRadius.circular(14),
               child: ExcludeSemantics(
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 44),
-                  padding: EdgeInsets.fromLTRB(0, inset, 6, inset),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(child: Text(text, style: type(14))),
-                      const SizedBox(width: 4),
-                      const UiIcon('down', size: 16),
-                    ],
+                  padding: EdgeInsets.symmetric(vertical: inset),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 28),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Palette.soft,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            text,
+                            style: type(
+                              12,
+                              weight: FontWeight.w600,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const UiIcon('jump', size: 14),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1027,7 +1110,15 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
               '공지에서 확인한 항목이 없어요. 원문을 확인해주세요.',
               style: type(14, color: Palette.sub),
             ),
-          for (final row in d.rows) _citizenFact(row, d),
+          for (final row in d.rows)
+            _citizenFact(
+              row,
+              d,
+              // 장소 줄이 여럿일 때의 공통 용도는 첫 장소 줄 위에 한 번만 둔다.
+              shared: row == d.rows.where((r) => r.place).firstOrNull
+                  ? d.placesPurpose
+                  : null,
+            ),
         ],
       ),
       if (d.missing.isNotEmpty || d.notApplicable.isNotEmpty)
@@ -1057,18 +1148,19 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                     style: type(12, color: Palette.sub),
                   ),
                 ],
-                if (attention.isNotEmpty)
+                // 이 상자에서 할 수 있는 일은 이것 하나라 기본 단추로 둔다. 화면이 옮겨 가므로 아래 화살표와 '이동'을 쓰고,
+                // 제자리에서 펼치는 단추(⌄, '보기')와 구분한다.
+                if (attention.isNotEmpty) ...[
+                  const SizedBox(height: 10),
                   UiButton(
-                    '확인이 필요한 첨부 ${attention.length}개 보기',
-                    quiet: true,
-                    leftAligned: true,
-                    icon: 'down',
-                    onTap: () =>
-                        _showEvidence(_attachmentKey(d, attention.first)),
+                    '확인이 필요한 첨부 ${attention.length}개로 이동',
+                    icon: 'jump',
+                    onTap: () => _showAttachment(d, attention.first),
                   ),
+                ],
               ],
               if (d.missing.isNotEmpty && d.notApplicable.isNotEmpty)
-                SizedBox(height: attention.isEmpty ? 14 : 3),
+                const SizedBox(height: 14),
               if (d.notApplicable.isNotEmpty) ...[
                 Text('해당 없음', style: type(14, weight: FontWeight.w600)),
                 const SizedBox(height: 6),
@@ -1082,7 +1174,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         _heading(
           '원문 근거',
           note: d.grouped
-              ? '공지 본문과 첨부 ${d.attachments!.length}개에서 가져온 문장이에요. 사실 옆 근거를 누르면 해당 문장으로 이동해요.'
+              ? _evidenceNote(d)
               : '위 내용을 가져온 공지 원문 문장이에요. 사실 옆 번호를 누르면 해당 문장으로 이동해요.${d.attachments == null ? '' : ' 이 공지에는 첨부파일이 없어요.'}',
         ),
         ..._evidenceGroups(n, d, d.groups.where((g) => !folded(g))),
@@ -1122,6 +1214,28 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     ];
   }
 
+  // 원문 근거 구역의 안내. 문장이 실린 첨부만 '가져온' 것으로 세고, 머리만 있는 첨부(열지 못함·공개하지 않음·서식)는
+  // 확인 상태만 보인다고 따로 말한다.
+  String _evidenceNote(CitizenDetail d) {
+    final total = d.attachments!.length;
+    final used = d.groups
+        .where((g) => g.attachment != null && g.ids.isNotEmpty)
+        .length;
+    final from = [
+      if (d.groups.any((g) => g.attachment == null && g.ids.isNotEmpty))
+        '공지 본문',
+      if (used > 0) used == total ? '첨부 $total개' : '첨부 $total개 중 $used개',
+    ];
+    return [
+      from.isEmpty ? '가져온 문장이 없어요.' : '${from.join('과 ')}에서 가져온 문장이에요.',
+      if (used == 0)
+        '첨부 $total개는 확인 상태만 보여요.'
+      else if (used < total)
+        '나머지 첨부는 확인 상태만 보여요.',
+      if (from.isNotEmpty) '사실 옆 근거를 누르면 해당 문장으로 이동해요.',
+    ].join(' ');
+  }
+
   // 근거 단추 줄. 번호 순으로 한 번씩만 둔다.
   Widget _chips(Iterable<String> ids, CitizenDetail d) => Wrap(
     spacing: 6,
@@ -1131,17 +1245,20 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         _EvidenceChip(
           d.number[id]!,
           tail: d.tails[id],
-          onTap: () => _showEvidence(id),
+          onTap: () =>
+              _show(_target(_evidenceTargets, id), '근거 ${d.number[id]}'),
         ),
     ],
   );
 
   // 사실 한 줄: 라벨(·용도), 원문 값(목록이면 줄마다), 모호하면 사유, 확인 필요 메모, 근거 단추.
-  Widget _citizenFact(CitizenFactRow row, CitizenDetail d) {
-    final ids = [
-      for (final id in row.evidenceIds.toSet())
+  // [shared]는 이 줄부터 이어지는 장소 줄들에 함께 걸리는 용도다(줄 이름들 위에 한 번).
+  Widget _citizenFact(CitizenFactRow row, CitizenDetail d, {String? shared}) {
+    List<String> numbered(Iterable<String> all) => [
+      for (final id in all.toSet())
         if (d.number.containsKey(id)) id,
     ]..sort((a, b) => d.number[a]!.compareTo(d.number[b]!));
+    final ids = numbered(row.evidenceIds);
     // 충돌: 첨부를 확인한 공개본에서 모호한 사실의 근거 문장이 두 가지 이상이면, 값 대신 문장을 같은 무게로 나란히 둔다.
     final sides = <String, List<String>>{};
     if (row.ambiguous && d.attachments != null)
@@ -1154,8 +1271,18 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         // 넓은 화면은 이름 칸(96px)을 그대로 두고 내용 칸 첫 줄에 용도를 둔다.
         if (!small && row.purpose != null)
           Text(row.purpose!, style: type(13, height: 1.95)),
-        for (final line in row.lines)
+        for (final (index, line) in row.lines.indexed) ...[
           SelectableText(line, style: type(15, height: 1.7)),
+          // 근거가 서로 다른 장소는 장소마다 제 근거 단추를 바로 아래에 둔다.
+          if (row.lineEvidence != null)
+            Padding(
+              padding: EdgeInsets.only(
+                top: 6,
+                bottom: index == row.lines.length - 1 ? 0 : 12,
+              ),
+              child: _chips(numbered(row.lineEvidence![index]), d),
+            ),
+        ],
         if (row.other)
           Padding(
             padding: const EdgeInsets.only(top: 2),
@@ -1187,56 +1314,85 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           ),
         if (sides.length > 1)
           _conflict(sides, d)
-        else if (ids.isNotEmpty)
+        else if (ids.isNotEmpty && row.lineEvidence == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: _chips(ids, d),
           ),
       ],
     );
+    final names = [
+      for (final r in d.rows)
+        if (r.place) r.label,
+    ].join('·');
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Palette.line)),
       ),
-      child: small
+      child: shared != null
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                row.purpose == null
-                    ? Text(row.label, style: type(12, color: Palette.sub))
-                    : Text.rich(
-                        TextSpan(
-                          text: row.label,
-                          children: [
-                            TextSpan(
-                              text: ' · ${row.purpose}',
-                              style: const TextStyle(color: Palette.ink),
-                            ),
-                          ],
-                        ),
-                        style: type(12, color: Palette.sub),
+                // 줄 하나일 때의 '이름 · 용도'와 같은 모양으로, 걸리는 줄 이름을 모두 적는다.
+                Text.rich(
+                  TextSpan(
+                    text: names,
+                    children: [
+                      TextSpan(
+                        text: ' · $shared',
+                        style: const TextStyle(color: Palette.ink),
                       ),
-                const SizedBox(height: 4),
-                content,
+                    ],
+                  ),
+                  style: type(small ? 12 : 13, color: Palette.sub),
+                ),
+                const SizedBox(height: 10),
+                _citizenFactLine(row, content, small),
               ],
             )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 96,
-                  child: Text(
-                    row.label,
-                    style: type(13, color: Palette.sub, height: 1.95),
-                  ),
-                ),
-                Expanded(child: content),
-              ],
-            ),
+          : _citizenFactLine(row, content, small),
     );
   }
+
+  // 사실 한 줄의 이름과 내용 배치(좁은 화면은 위아래, 넓은 화면은 이름 칸 96px).
+  Widget _citizenFactLine(CitizenFactRow row, Widget content, bool small) =>
+      small
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            row.purpose == null
+                ? Text(row.label, style: type(12, color: Palette.sub))
+                : Text.rich(
+                    TextSpan(
+                      text: row.label,
+                      children: [
+                        TextSpan(
+                          text: ' · ${row.purpose}',
+                          style: const TextStyle(color: Palette.ink),
+                        ),
+                      ],
+                    ),
+                    style: type(12, color: Palette.sub),
+                  ),
+            const SizedBox(height: 4),
+            content,
+          ],
+        )
+      : Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 96,
+              child: Text(
+                row.label,
+                style: type(13, color: Palette.sub, height: 1.95),
+              ),
+            ),
+            Expanded(child: content),
+          ],
+        );
 
   // 서로 다른 원문 문장을 카드로 나란히 둔다. 어느 쪽이 맞는지 정해지지 않았으므로 모양·크기·굵기가 모두 같고 화살표가 없다.
   Widget _conflict(Map<String, List<String>> sides, CitizenDetail d) => Padding(
@@ -1352,11 +1508,10 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     CitizenAttachment a, {
     required double top,
   }) {
-    final index = d.attachments!.indexOf(a), id = 'att:$index';
-    final active = _highlight == id, small = mobile(context);
-    final ordinal = d.attachments!.length > 1 ? '첨부 ${index + 1}' : '첨부';
-    // 파일명이 없으면 다른 값으로 이름을 만들지 않는다.
-    final name = a.fileName ?? '공개하지 않는 첨부';
+    final index = d.attachments!.indexOf(a);
+    final target = _target(_attachmentTargets, index);
+    final active = _highlight == target, small = mobile(context);
+    final (ordinal, name) = _attachmentName(d, a);
     final long = name.length > 60, open = _openNames.contains(index);
     final (icon, color, status) = a.restricted
         ? ('lock', Palette.sub, '내용을 공개하지 않아요')
@@ -1383,62 +1538,65 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Semantics(
-          header: true,
-          label: [ordinal, name, ?role, '$when$status'].join(', '),
-          child: ExcludeSemantics(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    text: '$ordinal  ',
+        _focusTarget(
+          target,
+          Semantics(
+            header: true,
+            label: [ordinal, name, ?role, '$when$status'].join(', '),
+            child: ExcludeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(
+                    TextSpan(
+                      text: '$ordinal  ',
+                      children: [
+                        TextSpan(
+                          text: name,
+                          style: a.fileName == null
+                              ? null
+                              : const TextStyle(
+                                  color: Palette.ink,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                        ),
+                      ],
+                    ),
+                    style: type(14, color: Palette.sub, height: 1.55),
+                    maxLines: long && !open ? 2 : null,
+                    overflow: long && !open ? TextOverflow.ellipsis : null,
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      TextSpan(
-                        text: name,
-                        style: a.fileName == null
-                            ? null
-                            : const TextStyle(
-                                color: Palette.ink,
-                                fontWeight: FontWeight.w600,
-                              ),
+                      Padding(
+                        padding: EdgeInsets.only(top: (line - 15) / 2),
+                        child: UiIcon(icon, size: 15, color: color),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text.rich(
+                          TextSpan(
+                            text: '$when$status',
+                            children: [
+                              if (role != null)
+                                TextSpan(
+                                  text: ' · $role',
+                                  style: const TextStyle(
+                                    color: Palette.sub,
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          style: type(12, weight: FontWeight.w500),
+                        ),
                       ),
                     ],
                   ),
-                  style: type(14, color: Palette.sub, height: 1.55),
-                  maxLines: long && !open ? 2 : null,
-                  overflow: long && !open ? TextOverflow.ellipsis : null,
-                ),
-                const SizedBox(height: 3),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: EdgeInsets.only(top: (line - 15) / 2),
-                      child: UiIcon(icon, size: 15, color: color),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          text: '$when$status',
-                          children: [
-                            if (role != null)
-                              TextSpan(
-                                text: ' · $role',
-                                style: const TextStyle(
-                                  color: Palette.sub,
-                                  fontWeight: FontWeight.w400,
-                                ),
-                              ),
-                          ],
-                        ),
-                        style: type(12, weight: FontWeight.w500),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1485,7 +1643,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
             ),
           );
     return Padding(
-      key: _evidenceKeys.putIfAbsent(id, GlobalKey.new),
+      key: target.key,
       padding: EdgeInsets.only(top: top, bottom: 8),
       // 글자는 본문 왼쪽 선에 맞추고, 이동했을 때의 강조 바탕만 양옆으로 8px 넓게 그린다.
       child: Stack(
@@ -1545,9 +1703,10 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     final text = evidenceText(e['quote'] as String);
     final attachment = d.attachmentOf[id];
     final where = d.grouped ? locatorText(e['locator']) : '';
-    final active = _highlight == id;
+    final target = _target(_evidenceTargets, id);
+    final active = _highlight == target;
     return AnimatedContainer(
-      key: _evidenceKeys.putIfAbsent(id, GlobalKey.new),
+      key: target.key,
       duration: const Duration(milliseconds: 250),
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 10),
@@ -1592,15 +1751,18 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                       style: type(12, weight: FontWeight.w600),
                     ),
                   ),
-                Semantics(
-                  label: [
-                    '근거 $no',
-                    if (attachment != null)
-                      ['첨부', ?attachment.fileName, where].join(' ').trim()
-                    else if (where.isNotEmpty)
-                      where,
-                  ].join(', '),
-                  child: SelectableText(text, style: type(14, height: 1.85)),
+                _focusTarget(
+                  target,
+                  Semantics(
+                    label: [
+                      '근거 $no',
+                      if (attachment != null)
+                        ['첨부', ?attachment.fileName, where].join(' ').trim()
+                      else if (where.isNotEmpty)
+                        where,
+                    ].join(', '),
+                    child: SelectableText(text, style: type(14, height: 1.85)),
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -1703,14 +1865,19 @@ List<({String before, String after, String label})> citizenDetailChanges(
       history['entries'] is! List)
     return [];
   final changes = <({String before, String after, String label})>[];
-  String? display(Map notice, String key) {
+  // [stated]가 true면 사실값·상태만 본다(변경 여부 판단). false면 그 시점의 첨부 상태로 미기재 문구를 골라
+  // 요약 카드와 같은 글자가 나온다. 판독 상태만 바뀐 발행은 사실이 그대로라 변경 줄이 생기지 않는다.
+  String? display(Map notice, String key, {bool stated = false}) {
     final value = notice[key];
     if (key == 'title') return value is String ? value : null;
     if (key == 'categories')
       return value is List
           ? value.map((v) => categories[citizenCategories[v]] ?? v).join(' · ')
           : null;
-    return citizenFactText(value);
+    return citizenFactText(
+      value,
+      attachments: stated ? null : notice['attachments'],
+    );
   }
 
   for (final entry in (history['entries'] as List).whereType<Map>()) {
@@ -1724,16 +1891,16 @@ List<({String before, String after, String label})> citizenDetailChanges(
       'categories': '분야',
       ...citizenFactLabels,
     }.entries) {
-      final before = display(oldNotice, field.key),
-          after = display(newNotice, field.key);
+      final before = display(oldNotice, field.key, stated: true),
+          after = display(newNotice, field.key, stated: true);
       if (before == null || after == null || before == after) continue;
       // 장소가 한 가지 용도뿐이면 위 사실 줄과 같은 이름(제출처·방문 접수처 등)으로 부른다.
       final name = field.key == 'locations'
           ? placeLabel(newNotice[field.key]) ?? field.value
           : field.value;
       changes.add((
-        before: before,
-        after: after,
+        before: display(oldNotice, field.key)!,
+        after: display(newNotice, field.key)!,
         label: '$name · ${kstText(entry['published_at'])}',
       ));
     }
