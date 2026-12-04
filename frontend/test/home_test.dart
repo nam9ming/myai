@@ -6,17 +6,27 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
+import 'package:yeogi_it/app/router.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/skeleton.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/features/home/page.dart';
 import 'package:yeogi_it/features/notices/detail_page.dart';
+import 'package:yeogi_it/features/shorts/page.dart';
 
 import 'citizen_api_test.dart' show listNotice;
 import 'past_toggle_test.dart'
-    show browserTo, button, cardTitles, fact, listQuery;
+    show
+        browserTo,
+        button,
+        cardTitles,
+        fact,
+        listQuery,
+        pushRoute,
+        scrollOffset;
 import 'screens_test.dart' show mount, tapText;
+import 'shorts_test.dart' show navButton, routerOf;
 import 'support.dart';
 
 // 시험의 오늘은 2026-11-15(일, 한국 시각)이다. 일정표는 11-15(일)~11-21(토)를 보인다.
@@ -542,18 +552,71 @@ void main() {
     expect(cardTitles(tester), containsAll(['엿새 뒤 마감 강좌', ...tomorrow]));
   });
 
-  testWidgets('공지 줄은 상세로 열고 돌아오면 고른 날과 초점을 되돌린다', (tester) async {
-    final state = await home(tester, 390);
+  testWidgets('공지 줄은 쇼츠로 열고 상세까지 다녀와도 고른 날·스크롤·초점을 되돌린다', (tester) async {
+    final browser = homeBrowser();
+    final state = await home(tester, 390, browser: browser);
+    final router = routerOf(tester);
+    // 브라우저 기록을 흉내 낸다(앱 뒤로는 이전 주소를 알린다).
+    final stack = ['/home'];
+    browser.onBack = () {
+      stack.removeLast();
+      unawaited(pushRoute(tester, stack.last));
+    };
     await tapFirst(tester, day(6));
-    await tapFirst(tester, find.text('엿새 뒤 마감 강좌'));
+    final row = find.text('엿새 뒤 마감 강좌');
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    final before = scrollOffset(tester);
+    expect(before, greaterThan(100));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    stack.add(router.route.uri.toString());
+
+    // 쇼츠는 이번 7일의 마감 공지를 마감 가까운 순(목록의 due=7d와 같은 순서)으로 받고 누른 공지부터 연다.
+    final shorts = tester.widget<NoticeShortsPage>(
+      find.byType(NoticeShortsPage),
+    );
+    expect(shorts.ids, [
+      for (final id in ['0004', '0201', '0202', '0203', '0204']) '$prefix$id',
+    ]);
+    expect(shorts.at, '${prefix}0204');
+    expect(find.text('5 / 5'), findsOneWidget);
+    expect(find.text('엿새 뒤 마감 강좌'), findsOneWidget);
+    expect(find.text('11월 21일(토)'), findsOneWidget);
+    expect(navButton('뒤로'), findsOneWidget);
+
+    // 다른 공지로 넘겨 문서형 상세를 다녀와도 보던 공지로 돌아온다.
+    await tester.tap(navButton('이전 공지'));
+    await tester.pumpAndSettle();
+    expect(find.text('4 / 5'), findsOneWidget);
+    final more = find.text('전체 내용·근거 보기');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    stack.add(router.route.uri.toString());
     final detail = tester.widget<NoticeDetailPage>(
       find.byType(NoticeDetailPage),
     );
-    expect(detail.id, '${prefix}0204');
+    expect(detail.id, '${prefix}0203');
     expect(detail.snapshot, state.repository.snapshot);
-    await browserTo(tester, '/home');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DetailActions),
+        matching: navButton('뒤로'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('4 / 5'), findsOneWidget);
+    expect(find.text('내일 마감 넷째'), findsOneWidget);
+
+    // 키보드(Esc)로 홈에 돌아오면 고른 날·스크롤과, 쇼츠를 연 공지 줄의 초점이 그대로다.
+    await tester.pump(AppRouter.backLock);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(stack, ['/home']);
     expect(dayLabel(tester, 6), endsWith('선택됨'));
     expect(rowTitles(tester), ['엿새 뒤 마감 강좌']);
+    expect(scrollOffset(tester), closeTo(before, 1));
     expect(
       FocusManager.instance.primaryFocus!.context!
           .findAncestorWidgetOfExactType<Pressable>()!
@@ -564,6 +627,34 @@ void main() {
     await state.reload();
     await tester.pumpAndSettle();
     expect(dayLabel(tester, 1), endsWith('선택됨'));
+    await tester.pump(AppRouter.backLock);
+  });
+
+  testWidgets('쇼츠는 일정표 공지 줄에서만 열고 아래 구역 카드와 공개 공지 띠는 그대로다', (tester) async {
+    await home(tester, 390);
+    // 아래 구역의 카드는 문서형 상세로 연다.
+    final card = find.widgetWithText(NoticeCard, '생활 안내');
+    await tester.ensureVisible(card);
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NoticeDetailPage>(find.byType(NoticeDetailPage)).id,
+      '${prefix}0220',
+    );
+    expect(find.byType(NoticeShortsPage), findsNothing);
+    // 확인된 마감이 없어 공개 공지 띠가 나오면 띠는 예전처럼 목록으로 간다.
+    await home(
+      tester,
+      390,
+      browser: homeBrowser(notices.where((n) => n.$4 == null).toList()),
+    );
+    expect(calendar, findsNothing);
+    await tapFirst(
+      tester,
+      find.descendant(of: strip, matching: find.byType(Pressable)),
+    );
+    expect(find.byType(NoticeShortsPage), findsNothing);
+    expect(listQuery(tester).due, '');
   });
 
   testWidgets('일정표는 화면 읽기 이름·제목·알림 영역을 갖추고 조작 영역이 44px 이상이다', (tester) async {

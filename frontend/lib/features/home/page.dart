@@ -8,6 +8,7 @@ import '../../core/maintenance.dart';
 import '../../core/ui.dart';
 import '../../data/models.dart';
 import '../../core/skeleton.dart';
+import '../shorts/page.dart' show shortsParams;
 
 class UnsupportedRegion extends StatelessWidget {
   const UnsupportedRegion({super.key});
@@ -374,11 +375,12 @@ class _HomePageState extends State<HomePage> {
               onOpenAll: () => list(area),
               onOpenWeek: () => list(area.copyWith(due: '7d')),
               onOpenDay: () => list(area.copyWith(due: days[at])),
-              // 쇼츠형 상세가 생기면 여기만 바꾼다. 지금은 기존 상세로 연다.
-              onOpenNotice: (n) => env.go('/detail', {
-                'id': n.id,
-                if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
-              }),
+              // 공지 줄만 쇼츠형 상세로 연다(아래 구역의 카드는 문서형 상세 그대로).
+              // 이번 7일의 마감 공지를 마감 가까운 순으로 넘겨 보고, 누른 공지부터 시작한다.
+              onOpenNotice: (n) => env.go(
+                '/shorts',
+                shortsParams(d.week.map((w) => w.id), at: n.id),
+              ),
             )
           else ...[
             // 확인된 마감이 없으면 일정표 대신 공개 공지 띠를 보인다.
@@ -875,7 +877,7 @@ class _DueRow extends StatelessWidget {
       notice.districtLabelFor(focus),
     ].join(' · ');
     return Pressable(
-      // 이 줄로 연 상세에서 돌아오면 줄로 초점을 돌려준다.
+      // 이 줄로 연 쇼츠에서 돌아오면 줄로 초점을 돌려준다.
       autofocus: AppContext.of(context).returnFocus == notice.id,
       label: '${notice.title}, ${date.month}월 ${date.day}일 $meta, 상세 보기',
       hoverColor: Palette.mist,
