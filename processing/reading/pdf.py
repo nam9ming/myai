@@ -43,9 +43,7 @@ def read_pdf(path, doc):
         code, _, _ = run(["pdftotext", "-layout", "-enc", "UTF-8", "-f", "1", "-l", last, path, output], doc.left())
         if code != 0:
             raise Stop("pdf_malformed")
-        with output.open("rb") as stream:
-            text = stream.read(base.TEXT_LIMIT * 4).decode("utf-8", "replace")
-        texts = text.split("\f")
+        texts = _bounded(output).split("\f")
         for page in range(1, last + 1):
             doc.check_time()
             lines = [line.strip() for line in (texts[page - 1] if page <= len(texts) else "").splitlines()]
@@ -119,9 +117,9 @@ def ocr(image, page, folder, doc, models, dpi=None):
     if code != 0 or not text.is_file() or not table.is_file():
         doc.reason = "ocr_failed"
         return
-    lines = [line.strip() for line in text.read_text("utf-8", "replace").splitlines() if line.strip()]
+    lines = [line.strip() for line in _bounded(text).splitlines() if line.strip()]
     words = {}
-    for row in table.read_text("utf-8", "replace").splitlines()[1:]:
+    for row in _bounded(table).splitlines()[1:]:
         cells = row.split("\t")
         if len(cells) == 12 and cells[0] == "5" and cells[11].strip():
             try:
@@ -134,6 +132,12 @@ def ocr(image, page, folder, doc, models, dpi=None):
     for number, (line, score) in enumerate(zip(lines, scores), 1):
         doc.add("ocr_line", line, {"page": page, "line": number},
                 confidence=None if score is None else round(score, 1))
+
+
+def _bounded(path):
+    """하위 도구 출력은 상한까지만 읽는다."""
+    with path.open("rb") as stream:
+        return stream.read(base.TEXT_LIMIT * 4).decode("utf-8", "replace")
 
 
 def image_size(data):

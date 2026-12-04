@@ -43,15 +43,19 @@ def open_zip(data, doc):
 
 
 def read_entry(archive, name, budget):
+    """64KiB씩 풀면서 상한·예산을 먼저 세고 모은다(선언 크기는 믿지 않는다)."""
+    chunks, total = [], 0
     try:
         with archive.open(name) as stream:
-            data = stream.read(base.ENTRY_LIMIT + 1)
+            while chunk := stream.read(64 * 1024):
+                total += len(chunk)
+                if total > base.ENTRY_LIMIT:
+                    raise Stop("entry_size_limit")
+                budget.take(len(chunk))
+                chunks.append(chunk)
     except (zipfile.BadZipFile, OSError, EOFError, NotImplementedError):
         raise Stop("zip_malformed") from None
-    if len(data) > base.ENTRY_LIMIT:
-        raise Stop("entry_size_limit")
-    budget.take(len(data))
-    return data
+    return b"".join(chunks)
 
 
 def zip_format(archive, names):

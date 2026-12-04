@@ -172,19 +172,22 @@ def run(command, seconds, env=None):
 
 _FORM_TITLE = re.compile(r"(신청서|원서|이력서|동의서|서약서|확인서|계획서|소개서|서식|양식)$")
 _BLANK = re.compile(r"서명|\(인\)|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}\.|귀하")
-_ANNEX = re.compile(r"[\[<〈【(](별지|별첨|서식|양식)|(별지|별첨)제?\d")
+_ANNEX = re.compile(r"[\[<〈【(](별지|별첨|별표|붙임|서식|양식)|(별지|별첨|별표|붙임)제?\d")
+_NOTICE_HEAD = re.compile(r"공고제?\d{2,4}-\d+호[\]】>)]?$")  # 새 공고문 머리: "[안성시 공고 제2026-3166호]"
 _BULLETS = "·∙ㆍ•-○●◎□■◇◆※▶❍◦▪*"
 
 
 def boundary(text, marker, layout=False):
-    """서식·별지가 새로 시작하는 블록인지. 번호나 글머리가 붙은 목록 항목("가. 참가신청서")은 아니다."""
+    """새 문서·서식·별지가 시작하는 블록인지. 번호나 글머리가 붙은 목록 항목("가. 참가신청서")은 아니다."""
     line = text.split("\n", 1)[0].strip()
     first = re.sub(r"\s+", "", line)
     if marker or not first or first[0] in _BULLETS:
         return False
     if layout and sum(len(part) > 1 for part in re.split(r"\s{2,}", line)) > 1:
         return False  # PDF 한 줄에 여러 칸이 섞인 표 행. "서   약   서"처럼 글자를 띄운 제목은 통과한다.
-    return bool(_ANNEX.match(first)) or (len(first) <= 40 and bool(_FORM_TITLE.search(first)))
+    if _ANNEX.match(first):
+        return True
+    return len(first) <= 40 and bool(_FORM_TITLE.search(first) or _NOTICE_HEAD.search(first))
 
 
 def form_signals(blocks, stats):

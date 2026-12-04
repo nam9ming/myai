@@ -15,7 +15,7 @@ _END, _FREE = 0xFFFFFFFE, 0xFFFFFFFF
 
 
 class Compound:
-    """FAT·DIFAT·디렉터리·미니 스트림의 섹터는 한 번씩만 읽어, 메타데이터 크기가 파일 크기를 넘지 않게 한다."""
+    """FAT·DIFAT·디렉터리·미니 스트림 섹터는 파일 안에서 한 번씩만, 예산을 먼저 센 뒤에 모은다."""
 
     def __init__(self, data, budget):
         if len(data) < 512 or not data.startswith(OLE_MAGIC):
@@ -32,27 +32,27 @@ class Compound:
         locations = [s for s in struct.unpack_from("<109I", data, 0x4C) if s != _FREE]
         visited = set()
         for _ in range(n_difat):
+            if len(locations) >= n_fat:  # 필요한 FAT 위치를 다 모으면 더 읽지 않는다
+                break
             if difat >= self.count or difat in visited:  # DIFAT 사슬 순환·파일 밖
                 raise Stop("ole_malformed")
             visited.add(difat)
+            budget.take(self.size)
             entries = struct.unpack(f"<{self.size // 4}I", self._sector(difat))
             locations += [s for s in entries[:-1] if s != _FREE]
             difat = entries[-1]
         locations = locations[:n_fat]
         if len(locations) != n_fat or len(set(locations)) != n_fat or any(s >= self.count for s in locations):
             raise Stop("ole_malformed")  # 같은 FAT 섹터를 여러 번 세는 증폭을 막는다
-        fat = b"".join(self._sector(s) for s in locations)
-        budget.take(len(fat))
+        fat = self._gather(locations, budget)
         self.fat = struct.unpack(f"<{len(fat) // 4}I", fat)
-        directory = b"".join(self._sector(s) for s in self._chain(first_dir, self.fat))
-        budget.take(len(directory))
+        directory = self._gather(self._chain(first_dir, self.fat, self.count), budget)
         entries = [self._entry(directory[i:i + 128]) for i in range(0, len(directory) - 127, 128)]
         if not entries or entries[0][1] != 5:
             raise Stop("ole_malformed")
         root = entries[0]
-        self.mini = self._regular(root[5], root[6]) if root[6] else b""
-        minifat = b"".join(self._sector(s) for s in self._chain(first_mini, self.fat)) if first_mini != _END else b""
-        budget.take(len(self.mini) + len(minifat))
+        self.mini = self._regular(root[5], root[6], budget) if root[6] else b""
+        minifat = self._gather(self._chain(first_mini, self.fat, self.count), budget) if first_mini != _END else b""
         self.minifat = struct.unpack(f"<{len(minifat) // 4}I", minifat)
         self.streams = {}
         seen = set()
@@ -82,19 +82,26 @@ class Compound:
         start, size = struct.unpack_from("<IQ", raw, 116)
         return name, kind, left, right, child, start, size & 0xFFFFFFFF if self.size == 512 else size
 
-    def _chain(self, start, table, limit=None):
-        """섹터 사슬. 순환·범위 밖은 거부하고, limit이 있으면 필요한 섹터까지만 따라간다."""
+    def _chain(self, start, table, bound, limit=None):
+        """섹터 번호 사슬. bound 이상(파일 밖)·순환은 거부하고, limit이 있으면 필요한 섹터까지만 따라간다."""
         chain, seen = [], set()
         while start != _END and (limit is None or len(chain) < limit):
-            if start >= len(table) or start in seen:
+            if start >= bound or start >= len(table) or start in seen:
                 raise Stop("ole_malformed")
             seen.add(start)
             chain.append(start)
             start = table[start]
         return chain
 
-    def _regular(self, start, size):
-        data = b"".join(self._sector(s) for s in self._chain(start, self.fat, -(-size // self.size)))
+    def _gather(self, chain, budget):
+        budget.take(len(chain) * self.size)  # 모으기 전에 센다
+        return b"".join(self._sector(s) for s in chain)
+
+    def _regular(self, start, size, budget):
+        if size > len(self.data):  # 선언 크기가 파일보다 크면 읽기 전에 거부
+            raise Stop("ole_malformed")
+        budget.take(size)
+        data = b"".join(self._sector(s) for s in self._chain(start, self.fat, self.count, -(-size // self.size)))
         if size > len(data):
             raise Stop("ole_malformed")
         return data[:size]
@@ -103,10 +110,13 @@ class Compound:
         start, size = self.streams[path]
         if size > base.ENTRY_LIMIT:
             raise Stop("entry_size_limit")
-        budget.take(size)
         if size >= self.cutoff:
-            return self._regular(start, size)
-        data = b"".join(self.mini[s * 64:s * 64 + 64] for s in self._chain(start, self.minifat, -(-size // 64)))
+            return self._regular(start, size, budget)
+        if size > len(self.mini):
+            raise Stop("ole_malformed")
+        budget.take(size)
+        chain = self._chain(start, self.minifat, len(self.mini) // 64, -(-size // 64))
+        data = b"".join(self.mini[s * 64:s * 64 + 64] for s in chain)
         if size > len(data):
             raise Stop("ole_malformed")
         return data[:size]

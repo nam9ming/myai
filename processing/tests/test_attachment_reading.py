@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from processing import reading
-from processing.reading import base, pdf, read_attachment, read_isolated
+from processing.reading import base, hwp, pdf, read_attachment, read_isolated
 from processing.reading.base import boundary, form_signals, numbering
 from processing.reading.office import ALIASES
 
@@ -171,8 +171,32 @@ def _hostile_ole():
     excess = bytearray(data)
     struct.pack_into("<I", excess, 0x2C, count + 1)
     cycle = bytearray(data) + struct.pack("<128I", *([_FREE] * 127), count)  # 덧붙인 DIFAT 섹터가 자신을 가리킴
+    struct.pack_into("<I", cycle, 0x2C, 2)  # FAT 위치가 더 필요해 DIFAT 사슬을 끝까지 따라가게 한다
     struct.pack_into("<2I", cycle, 0x44, count, 2)
     return [bytes(duplicate), bytes(excess), bytes(cycle)]
+
+
+def _long_directory(extra):
+    """디렉터리 사슬 끝에 빈 섹터 extra개를 이어 붙인 OLE."""
+    data = bytearray(_hwp())
+    count = (len(data) - 512) // 512
+    fat = list(struct.unpack_from("<128I", data, 512))
+    last = struct.unpack_from("<I", data, 0x30)[0]
+    while fat[last] != _END:
+        last = fat[last]
+    chain = list(range(count, count + extra))
+    for sector, following in zip([last] + chain, chain + [_END]):
+        fat[sector] = following
+    struct.pack_into("<128I", data, 512, *fat)
+    return bytes(data) + b"\0" * (512 * extra)
+
+
+def _root_size(size):
+    """루트 항목(미니 스트림)의 선언 크기만 바꾼 OLE."""
+    data = bytearray(_hwp())
+    first_dir = struct.unpack_from("<I", data, 0x30)[0]
+    struct.pack_into("<Q", data, (first_dir + 1) * 512 + 120, size)
+    return bytes(data)
 
 
 def _script_fields(source):
@@ -231,7 +255,10 @@ class NumberingTest(unittest.TestCase):
         for title in ("응시분야 관련 경험 및 경력소개서", "자  기  소  개  서", "[별지 제1호서식] 수탁신청서", "<서식 3>",
                       "별첨 4", "개인정보 수집·이용 동의서\n수집 항목"):
             self.assertTrue(boundary(title, None), title)
-        for item in ("· 참가신청서 및 동의서 1부", "□ 참가신청서", "※ 신청서 제출", "서식은 누리집에서 받습니다", ""):
+        for title in ("[별표 1]", "【붙임 2】", "붙임1", "[안성시 공고 제2026-3166호]", "안성시청소년상담복지센터 공고 제2026-12호"):
+            self.assertTrue(boundary(title, None), title)
+        for item in ("· 참가신청서 및 동의서 1부", "□ 참가신청서", "※ 신청서 제출", "서식은 누리집에서 받습니다", "",
+                     "붙임 참조", "안성시 공고 제2026-3055호에 따라 모집한 참가자를 다음과 같이 안내합니다"):
             self.assertFalse(boundary(item, None), item)
         self.assertFalse(boundary("가. 참가신청서", "가."))
         # PDF -layout 줄: 넓은 공백으로 여러 칸이 섞인 표 행은 경계가 아니고, 글자를 띄운 제목은 경계다.
@@ -283,6 +310,22 @@ class HwpxTest(ReadingCase):
         self.assertEqual(self.block(result, "추가 안내")["location"]["section"], 2)
         self.assertEqual(outlines["추가 안내"], [])  # 새 구역
         self.assertEqual(self.read(_hwpx(), "b.hwpx")["blocks"][0]["outline"], [])  # 파일마다 새로 시작
+
+    def test_notice_followed_by_forms_in_one_file(self):
+        """공고문 뒤에 별표·붙임·다른 공고·서식이 한 파일에 이어져도 앞 항 번호를 물려주지 않는다."""
+        section = (f"<hs:sec {HS}>" + _p("[안성시 공고 제2026-1호]") + _p("1. 신청 기간") + _p("가. 접수: 2026. 12. 1.")
+                   + _p("4. 제출서류") + _p("※ 서류는 붙임 참조") + _p("[별표 1]") + _p("가. 평가 기준")
+                   + _p("【붙임 2】") + _p("○ 작성 방법") + _p("안성시 공고 제2026-2호") + _p("○ 두 번째 공고 본문")
+                   + _p("2. 다음") + _p("", inner=_table([["참가신청서", ""], ["성명", ""]])) + _p("본인은 신청합니다")
+                   + "</hs:sec>")
+        result = self.read(_hwpx(section=section), "공고와 서식.hwpx")
+        outlines = {b["text"]: b["outline"] for b in result["blocks"]}
+        self.assertEqual(outlines["가. 접수: 2026. 12. 1."], ["1.", "가."])
+        self.assertEqual(outlines["※ 서류는 붙임 참조"], ["4."])  # 본문 속 "붙임"은 경계가 아니다
+        self.assertEqual(outlines["가. 평가 기준"], ["가."])  # [별표 1] 뒤
+        for text in ("○ 작성 방법", "○ 두 번째 공고 본문", "참가신청서", "성명", "본인은 신청합니다"):
+            self.assertEqual(outlines[text], [], text)
+        self.assertEqual(outlines["2. 다음"], ["2."])
 
     def test_scripts_and_executables_are_flagged_not_run(self):
         inert = {"Scripts/headerScripts": ALIASES.replace("var", "var ").encode("utf-16-le"),
@@ -404,10 +447,28 @@ class HwpTest(ReadingCase):
         active = {"DefaultJScript": _script_fields("function OnDocument_New() { alert(1); }")}
         self.assertEqual(self.read(_hwp(scripts=active))["flags"], ["active_script"])
         self.assertTrue(all(self.read(data)["reason"] == "ole_malformed" for data in _hostile_ole()))
+        self.assertEqual(self.read(_long_directory(100))["status"], "ok")  # 예산이 넉넉하면 긴 사슬도 읽는다
         broken = bytearray(_hwp())
         first_dir = struct.unpack_from("<I", broken, 0x30)[0]
         struct.pack_into("<I", broken, 512 + 4 * first_dir, first_dir)  # 디렉터리 사슬이 자기 자신을 가리킴
         self.assertEqual(self.read(bytes(broken))["reason"], "ole_malformed")
+
+
+    def test_ole_budget_is_taken_before_gathering(self):
+        """긴 디렉터리 사슬·과대한 미니 스트림 선언 크기는 섹터를 모으기 전에 멈춘다."""
+        original = hwp.Compound._sector
+
+        def stop(data, budget):
+            with mock.patch.object(hwp.Compound, "_sector", autospec=True, side_effect=original) as sector:
+                with self.assertRaises(base.Stop) as caught:
+                    hwp.Compound(data, budget)
+            return caught.exception.reason, sector.call_count
+
+        # FAT 1섹터만 읽고, 102섹터짜리 디렉터리는 모으기 전에 예산에서 멈춘다.
+        self.assertEqual(stop(_long_directory(100), base.Budget(20_000)), ("expansion_limit", 1))
+        # FAT 1 + 디렉터리 2섹터만 읽고 미니 스트림 섹터는 읽지 않는다.
+        self.assertEqual(stop(_root_size(0xFFFFFFF0), base.Budget()), ("ole_malformed", 3))
+        self.assertEqual(stop(_root_size(len(_hwp()) - 600), base.Budget(2_000)), ("expansion_limit", 3))
 
 
 @unittest.skipUnless(TOOLS, "poppler(pdfinfo·pdftotext·pdftoppm)가 없습니다")
@@ -560,6 +621,11 @@ class ReferenceExcerptTest(unittest.TestCase):
         self.assertFalse(result["form"]["likely_blank"])
         form = self.load("2026 안성청년 네트워킹 데이 참가신청서.hwpx")
         self.assertTrue(form["form"]["likely_blank"])
+        # 신청서의 "3. 프로그램에 참여하고자 하는 이유…" 뒤 동의서는 "3."을 물려받지 않는다.
+        self.assertEqual(self.find(form, "3. 프로그램에 참여하고자")["outline"], ["3."])
+        consent = self.find(form, "개인정보 수집", "동의서")
+        self.assertEqual((consent["kind"], consent["outline"]), ("table_cell", []))
+        self.assertEqual(self.find(form, "수집일로부터 1년")["outline"], [])
 
     @unittest.skipUnless(TOOLS and shutil.which("tesseract") and pdf.tessdata(), "OCR 도구·kor 모델이 없습니다")
     def test_scanned_page_ocr(self):
