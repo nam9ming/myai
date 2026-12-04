@@ -501,6 +501,31 @@ void main() {
     expect(pastBadges(tester), contains('끝난 대덕면 행사'));
   });
 
+  testWidgets('상세도 목록 카드와 같은 기준으로 지난 소식을 표시한다', (tester) async {
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    // 기본 상세 자료: 신청 11-20~11-25, 진행 12-01~12-02.
+    final state = await mount(
+      tester,
+      '/detail?id=20000000-0000-4000-8000-000000000004',
+      390,
+      browser: FakeBrowser(),
+      mode: 'api',
+    );
+    Finder badge(String text) => find.descendant(
+      of: find.byType(NoticeBadge),
+      matching: find.text(text),
+    );
+    // 진행 일정이 남아 있으면 상태를 그대로 보인다.
+    expect(find.byType(NoticeBadge), findsOneWidget);
+    expect(badge('지난 소식'), findsNothing);
+    // 마지막 날(12-02)이 지난 한국 자정부터 지난 소식이다.
+    appClock = () => DateTime.utc(2026, 12, 2, 15);
+    state.refresh();
+    await tester.pumpAndSettle();
+    expect(badge('지난 소식'), findsOneWidget);
+  });
+
   testWidgets('취소로 확정된 공지는 지난 소식이어도 행사 취소 배지를 보인다', (tester) async {
     final state = await mount(
       tester,

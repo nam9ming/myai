@@ -504,7 +504,8 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                 : n.allCategories.map((c) => categories[c] ?? c).join(' · '),
             style: type(12, color: Palette.green, weight: FontWeight.w500),
           ),
-          NoticeBadge(n),
+          // 목록 카드와 같은 기준으로 지난 소식을 표시한다(행사 취소는 배지가 먼저 본다).
+          NoticeBadge(n, past: AppContext.of(context).state.ended(n)),
           if (n.synthetic) Text('예시 자료', style: type(11, color: Palette.sub)),
         ],
       ),
