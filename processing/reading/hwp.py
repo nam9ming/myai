@@ -8,8 +8,8 @@ import struct
 import zlib
 from collections import Counter
 
-from . import base
-from .base import Stop
+from . import base, pdf
+from .base import Stop, box_heading
 
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _END, _FREE = 0xFFFFFFFE, 0xFFFFFFFF
@@ -140,7 +140,7 @@ def ole_format(cfb):
 
 # --- HWP 5.x ----------------------------------------------------------------
 
-PARA_SHAPE, PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER, TABLE = 25, 66, 67, 71, 72, 77
+BIN_DATA, PARA_SHAPE, PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER, TABLE, PICTURE = 18, 25, 66, 67, 71, 72, 77, 85
 _PROTECTED = 0x516  # FileHeader 비트 1·2·4·8·10: 암호·배포용·DRM·공인인증서 보호
 _EXTENDED = {1, 2, 3, 11, 12, 14, 15, 16, 17, 18, 21, 22, 23}
 _INLINE = {4, 5, 6, 7, 8, 9, 19, 20}
@@ -165,12 +165,14 @@ def read_hwp(cfb, doc, budget):
         doc.flags.add("macro")
     if flags & 0x8 or _script_active(cfb, compressed, budget):
         doc.flags.add("active_script")
-    auto = set()
+    auto, binaries = set(), []
     if "DocInfo" in cfb.streams:
-        shapes = [body for tag, _, body in _records(_inflate(cfb.read("DocInfo", budget), compressed, budget))
-                  if tag == PARA_SHAPE]
+        info = _records(_inflate(cfb.read("DocInfo", budget), compressed, budget))
+        shapes = [body for tag, _, body in info if tag == PARA_SHAPE]
         auto = {index for index, body in enumerate(shapes) if len(body) >= 4
                 and (int.from_bytes(body[:4], "little") >> 23) & 3 in (1, 2)}
+        binaries = [_bin_entry(body) for tag, _, body in info if tag == BIN_DATA]
+    doc.media = {"cfb": cfb, "budget": budget, "compressed": compressed, "binaries": binaries}
     sections = sorted((int(m[1]), m[0]) for p in cfb.streams if (m := re.fullmatch(r"BodyText/Section(\d{1,4})", p)))
     if not sections:
         raise Stop("hwp_no_section")
@@ -188,7 +190,8 @@ def read_hwp(cfb, doc, budget):
             ordinal += 1
             location = {"section": number, "paragraph": ordinal}
             shape = struct.unpack_from("<H", node[2], 8)[0] if len(node[2]) >= 10 else None
-            doc.add("paragraph", _text(node), location, auto=shape in auto)
+            page_break = len(node[2]) >= 12 and node[2][11] & 0x04  # 문단 머리 "쪽 나누기"
+            doc.add("paragraph", _text(node), location, auto=shape in auto, **({"page_break": True} if page_break else {}))
             _controls(node, location, doc)
 
 
@@ -284,6 +287,50 @@ def _controls(paragraph, anchor, doc, counts=None):
             container = _CONTAINERS.get(control, control.decode("latin-1").strip())
             counts[container] += 1
             _lists(child, {**anchor, "container": container, "container_index": counts[container]}, doc)
+            image = _find(child, PICTURE)
+            if image is not None and len(image[2]) >= 73:  # 그림 개체: BinData 순번은 71바이트 위치
+                size = struct.unpack_from("<2I", child[2], 16) if len(child[2]) >= 24 else None
+                _picture(doc, anchor, struct.unpack_from("<H", image[2], 71)[0], size)
+
+
+def _find(node, tag):
+    for child in node[3]:
+        if child[0] == tag:
+            return child
+        found = _find(child, tag)
+        if found is not None:
+            return found
+    return None
+
+
+def _bin_entry(body):
+    """DocInfo BIN_DATA: (속성, BinData 번호, 확장자). 외부 연결 그림은 None."""
+    if len(body) < 6 or int.from_bytes(body[:2], "little") & 0xF not in (1, 2):
+        return None
+    prop, number, length = struct.unpack_from("<3H", body, 0)
+    return prop, number, body[6:6 + 2 * length].decode("utf-16-le", "replace")
+
+
+def _picture(doc, anchor, reference, size):
+    """그림 개체의 BinData를 꺼내(압축 속성에 따라 풀어) 공통 그림 판독으로 넘긴다."""
+    media = doc.media or {}
+    binaries = media.get("binaries", [])
+    entry = binaries[reference - 1] if 0 < reference <= len(binaries) else None
+    name = data = None
+    if entry:
+        prop, number, extension = entry
+        wanted = f"BinData/BIN{number:04X}.{extension}".lower()
+        name = next((stream for stream in media["cfb"].streams if stream.lower() == wanted), None)
+        if name:
+            mode = (prop >> 4) & 3  # 0: 문서 설정을 따름, 1: 압축, 2: 비압축
+            try:
+                data = _inflate(media["cfb"].read(name, media["budget"]), mode == 1 or (mode == 0 and media["compressed"]),
+                                media["budget"])
+            except Stop as error:
+                if error.reason in ("expansion_limit", "timeout"):
+                    raise
+                data = None  # 그림 하나가 깨져도 본문 판독은 계속한다
+    pdf.picture(doc, anchor, name or f"BIN#{reference}", data, base.hwp_size(*size) if size else None)
 
 
 def _lists(node, anchor, doc):
@@ -316,6 +363,8 @@ def _table(control, anchor, doc):
     for index, paragraph in enumerate(caption, 1):
         location = {**anchor, "table": number, "container": "caption", "container_paragraph": index}
         doc.add("paragraph", _text(paragraph), location, track=False)
+    box_heading(doc, [(loc["row"], loc["col"], "\n".join(line for line in (_text(p).strip() for p in paras) if line))
+                      for loc, paras in cells if loc is not None])
     for location, paragraphs in cells:
         if location is None:
             continue

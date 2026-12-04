@@ -6,7 +6,7 @@ XML 안전 규칙은 base.parse_xml을 그대로 쓴다. HWPML 표준 머리의 
 import re
 from collections import Counter
 
-from .base import Stop, parse_xml
+from .base import Stop, box_heading, parse_xml
 
 _DTD = re.compile(rb'<!DOCTYPE\s+HWPML\s*(?:\[\s*(?:<!ENTITY\s+nbsp\s+"&#160;"\s*>\s*)?\])?\s*>')
 _PROLOG = re.compile(rb"(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*\?>)?\s*")
@@ -38,7 +38,8 @@ def read_hwpml(data, doc):
         doc.reset()  # 구역이 바뀌면 앞 구역의 번호를 물려주지 않는다
         for ordinal, paragraph in enumerate(section.findall("P"), 1):
             location = {"section": number, "paragraph": ordinal}
-            doc.add("paragraph", _text(paragraph), location, auto=paragraph.get("ParaShape") in auto)
+            doc.add("paragraph", _text(paragraph), location, auto=paragraph.get("ParaShape") in auto,
+                    **({"page_break": True} if paragraph.get("PageBreak") == "true" else {}))
             _objects(paragraph, location, doc)
 
 
@@ -87,6 +88,7 @@ def _table(table, anchor, doc):
         for index, paragraph in enumerate(caption.iter("P"), 1):
             location = {**anchor, "table": number, "container": "caption", "container_paragraph": index}
             doc.add("paragraph", _text(paragraph), location, track=False)
+    cells = []
     for row in table.findall("ROW"):
         for cell in row.findall("CELL"):
             row_no, col_no = _number(cell.get("RowAddr")), _number(cell.get("ColAddr"))
@@ -94,11 +96,13 @@ def _table(table, anchor, doc):
                         "col": None if col_no is None else col_no + 1,
                         "row_span": _number(cell.get("RowSpan")), "col_span": _number(cell.get("ColSpan"))}
             paragraphs = [p for paralist in cell.findall("PARALIST") for p in paralist.findall("P")]
-            text = "\n".join(line for line in (_text(p).strip() for p in paragraphs) if line)
-            doc.stats["table_cells"] += 1
-            if not text:
-                doc.stats["empty_table_cells"] += 1
-            doc.add("table_cell", text, location, track=False)
-            counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
-            for paragraph in paragraphs:
-                _objects(paragraph, location, doc, counts=counts)
+            cells.append((location, "\n".join(line for line in (_text(p).strip() for p in paragraphs) if line), paragraphs))
+    box_heading(doc, [(loc["row"], loc["col"], text) for loc, text, _ in cells])
+    for location, text, paragraphs in cells:
+        doc.stats["table_cells"] += 1
+        if not text:
+            doc.stats["empty_table_cells"] += 1
+        doc.add("table_cell", text, location, track=False)
+        counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
+        for paragraph in paragraphs:
+            _objects(paragraph, location, doc, counts=counts)

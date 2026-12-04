@@ -30,6 +30,7 @@ _EXTENSIONS = {"hwpx": {"hwpx"}, "hwp": {"hwp", "hwp3"}, "pdf": {"pdf"}, "docx":
                "zip": {"zip"}, "hml": {"hwpml"}, "txt": {"text"}}
 # 평문이 이 정도로 짧고 이런 말이 있으면 첨부 대신 받은 오류 화면·안내문으로 본다.
 _ERROR_PAGE = re.compile(r"오류|에러|error|존재하지 않|찾을 수 없|not found|권한이 없|access denied", re.I)
+_QR = re.compile(r"QR|큐알", re.I)
 # ZIP 묶음에서 한 항목이 이 사유로 멈추면 묶음 전체를 멈춘다(공유 상한·중첩).
 _BUNDLE_FATAL = {"timeout", "expansion_limit", "text_limit", "block_limit", "zip_entry_limit", "zip_nested"}
 
@@ -101,7 +102,7 @@ def _shell(name, size, head, digest=None):
     """결과 머리. 해시는 상한 안의 파일을 판독할 때 읽은 바이트로 한 번만 계산한다."""
     return {"reader_version": base.READER_VERSION, "file": {"name": name, "bytes": size, "sha256": digest},
             "format": sniff(head), "status": None, "reason": None, "flags": [], "stats": {},
-            "form": base.form_signals([], {}), "entries": None}
+            "form": base.form_signals([], {}), "entries": None, "unread_pages": None, "ocr_quality": None, "tools": {}}
 
 
 def read_attachment(path, name=None, seconds=DEFAULT_SECONDS, emit=None):
@@ -127,10 +128,14 @@ def read_attachment(path, name=None, seconds=DEFAULT_SECONDS, emit=None):
         stop = Stop(f"error:{type(error).__name__}")
     if _mismatch(name, doc.format):  # 형식이 확정된 경우에만 대조한다
         doc.flags.add("extension_mismatch")
+    if any(_QR.search(block["text"]) for block in doc.blocks):
+        doc.flags.add("qr_mentioned")  # QR 그림은 해독하지 않는다: 신청 주소가 QR에만 있을 수 있어 사람 확인
+    if "table_cells" in doc.stats:
+        doc.stats["empty_table_cells"] += 0  # 빈 칸이 없어도 0을 적는다
     status, reason = _finish(stop, doc)
     result.update(format=doc.format or result["format"], status=status, reason=reason, flags=sorted(doc.flags),
                   stats=dict(doc.stats), entries=doc.entries, form=base.form_signals(doc.blocks, doc.stats),
-                  blocks=doc.blocks)
+                  unread_pages=doc.unread_pages, ocr_quality=doc.ocr_quality or None, tools=doc.tools, blocks=doc.blocks)
     return result
 
 
@@ -201,11 +206,13 @@ def _read_bundle(archive, doc, budget):
             sub.flags.add("extension_mismatch")
         status, reason = _finish(stop, sub)
         doc.entries.append({"name": name, "index": index, "format": sub.format, "status": status, "reason": reason,
-                            "flags": sorted(sub.flags), "blocks": len(sub.blocks)})
+                            "flags": sorted(sub.flags), "blocks": len(sub.blocks), "unread_pages": sub.unread_pages})
         doc.blocks += sub.blocks
         doc.size = sub.size
         doc.flags |= sub.flags
         doc.stats.update(sub.stats)
+        doc.tools.update(sub.tools)
+        doc.ocr_quality += [{**quality, "entry": name} for quality in sub.ocr_quality]
         if stop and stop.reason in _BUNDLE_FATAL:
             raise stop
         if sub.flags & {"embedded_executable", "macro"}:

@@ -6,8 +6,8 @@ import zlib
 from collections import Counter
 from datetime import date, datetime, timedelta
 
-from . import base
-from .base import Stop, local, parse_xml
+from . import base, pdf
+from .base import Stop, box_heading, local, parse_xml
 
 _EXECUTABLE = re.compile(r".*\.(exe|dll|com|scr|bat|cmd|ps1|msi|jar|sh|js|vbs)$")
 _ZIP_ERRORS = (zipfile.BadZipFile, OSError, EOFError, NotImplementedError, zlib.error)
@@ -110,6 +110,7 @@ def zip_format(archive, names, budget):
 
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
+HC = "{http://www.hancom.co.kr/hwpml/2011/core}"
 _TRIVIA = r"(?:[ \t\r\n]|//[^\r\n  ]*(?:\r\n?|\n|\Z)|/\*(?:[^*]|\*(?!/))*\*/)*"
 _EMPTY_FUNCTIONS = re.compile(r"\A" + _TRIVIA + r"(?:function[ \t\r\n]+[A-Za-z_$][A-Za-z0-9_$]*[ \t\r\n]*\([ \t\r\n]*\)"
                               + _TRIVIA + r"\{" + _TRIVIA + r"\}" + _TRIVIA + r")*\Z")
@@ -139,19 +140,28 @@ def read_hwpx(archive, names, doc, budget):
     for name in sorted(names):
         if name.lower().startswith("scripts/") and _hwpx_script_active(name, read_entry(archive, name, budget)):
             doc.flags.add("active_script")
+    binaries = {}  # 그림 참조 id → BinData 경로
     if "Contents/content.hpf" in names:
         for item in parse_xml(read_entry(archive, "Contents/content.hpf", budget)).iter():
+            if local(item.tag) == "item" and (item.get("href") or "").startswith("BinData/"):
+                binaries[item.get("id")] = item.get("href")
             kind = (item.get("media-type") or "").lower()
             if local(item.tag) == "item" and (item.get("id") in ("headersc", "sourcesc") or "javascript" in kind
                                               or "ecmascript" in kind):
                 if (item.get("href") or "").lower() not in _SCRIPT_NAMES:
                     doc.flags.add("active_script")
-    auto = set()
+    auto, fills = set(), {}
     if "Contents/header.xml" in names:
-        for shape in parse_xml(read_entry(archive, "Contents/header.xml", budget)).iter(HH + "paraPr"):
+        header = parse_xml(read_entry(archive, "Contents/header.xml", budget))
+        for shape in header.iter(HH + "paraPr"):
             heading = shape.find(HH + "heading")
             if heading is not None and heading.get("type") in ("NUMBER", "OUTLINE"):
                 auto.add(shape.get("id"))
+        for fill in header.iter(HH + "borderFill"):  # 표 칸 배경을 그림으로 채운 경우
+            image = fill.find(f".//{HC}img")
+            if image is not None:
+                fills[fill.get("id")] = image.get("binaryItemIDRef")
+    doc.media = {"archive": archive, "names": names, "budget": budget, "binaries": binaries, "fills": fills}
     sections = sorted((int(m[1]), m[0]) for n in names if (m := re.fullmatch(r"Contents/section(\d{1,6})\.xml", n)))
     if not sections:
         raise Stop("hwpx_no_section")
@@ -165,7 +175,8 @@ def read_hwpx(archive, names, doc, budget):
                 continue
             ordinal += 1
             location = {"section": number, "paragraph": ordinal}
-            doc.add("paragraph", _hwpx_text(paragraph), location, auto=paragraph.get("paraPrIDRef") in auto)
+            doc.add("paragraph", _hwpx_text(paragraph), location, auto=paragraph.get("paraPrIDRef") in auto,
+                    **({"page_break": True} if paragraph.get("pageBreak") == "1" else {}))
             _hwpx_objects(paragraph, location, doc)
 
 
@@ -191,6 +202,11 @@ def _hwpx_objects(element, anchor, doc, container=None, counts=None):
             continue
         if name == "tbl":
             _hwpx_table(child, anchor, doc)
+        elif name == "pic":
+            image = child.find(f".//{HC}img")
+            size = child.find(HP + "sz")
+            _hwpx_picture(doc, anchor, None if image is None else image.get("binaryItemIDRef"),
+                          None if size is None else (size.get("width"), size.get("height")))
         elif name == "subList":
             kind = container or "other"
             counts[kind] += 1
@@ -209,6 +225,13 @@ def _number(value):
         return None
 
 
+def _hwpx_picture(doc, location, reference, size):
+    media = doc.media or {}
+    href = media.get("binaries", {}).get(reference)
+    data = read_entry(media["archive"], href, media["budget"]) if href and href in media.get("names", ()) else None
+    pdf.picture(doc, location, href or reference, data, base.hwp_size(*size) if size else None)
+
+
 def _hwpx_table(table, anchor, doc):
     doc.tables += 1
     number = doc.tables
@@ -216,6 +239,7 @@ def _hwpx_table(table, anchor, doc):
         for index, paragraph in enumerate(caption.iter(HP + "p"), 1):
             location = {**anchor, "table": number, "container": "caption", "container_paragraph": index}
             doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
+    cells = []
     for row in table.findall(HP + "tr"):
         for cell in row.findall(HP + "tc"):
             address = cell.find(HP + "cellAddr")
@@ -228,10 +252,16 @@ def _hwpx_table(table, anchor, doc):
                         "row_span": _number(span.get("rowSpan")), "col_span": _number(span.get("colSpan"))}
             sub = cell.find(HP + "subList")
             paragraphs = [] if sub is None else sub.findall(HP + "p")
-            _cell(doc, "\n".join(_hwpx_text(p).strip() for p in paragraphs), location)
-            counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
-            for paragraph in paragraphs:
-                _hwpx_objects(paragraph, location, doc, counts=counts)
+            cells.append((location, "\n".join(_hwpx_text(p).strip() for p in paragraphs), paragraphs,
+                          (doc.media or {}).get("fills", {}).get(cell.get("borderFillIDRef"))))
+    box_heading(doc, [(loc["row"], loc["col"], text) for loc, text, _, _ in cells])
+    for location, text, paragraphs, fill in cells:
+        _cell(doc, text, location)
+        if fill:
+            _hwpx_picture(doc, location, fill, None)  # 칸 배경 그림(도면·포스터 등)
+        counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
+        for paragraph in paragraphs:
+            _hwpx_objects(paragraph, location, doc, counts=counts)
 
 
 def _cell(doc, text, location):

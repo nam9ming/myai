@@ -165,7 +165,7 @@ def _deflate(data):
     return packer.compress(data) + packer.flush()
 
 
-def _hwp(flags=1, version=5, scripts=None, caption=None, cut=0, tail=b""):
+def _hwp(flags=1, version=5, scripts=None, caption=None, cut=0, tail=b"", picture=None):
     header = b"HWP Document File".ljust(32, b"\0") + bytes([0, 0, 1, version]) + struct.pack("<I", flags)
     control = _record(71, 1, b" lbt" + b"\0" * 40)
     if caption:  # 캡션 리스트는 TABLE 레코드 앞에 온다
@@ -174,13 +174,20 @@ def _hwp(flags=1, version=5, scripts=None, caption=None, cut=0, tail=b""):
                + _para(0, "", table=True) + control + _record(77, 2, b"\0" * 4 + struct.pack("<HH", 1, 2))
                + _cell(0, 0, "구분") + _cell(1, 0, "· 응시원서 1부")
                + _para(0, "가. 세부\t사항") + _para(0, "자동 번호", shape=1))
+    if picture:  # 그림 개체: CTRL_HEADER(gso, 너비·높이) > SHAPE_COMPONENT > SHAPE_COMPONENT_PICTURE(71바이트에 BinData 순번)
+        section += (_para(0, "위치도") + _record(71, 1, b" osg" + b"\0" * 12 + struct.pack("<2I", 14400, 7200) + b"\0" * 20)
+                    + _record(76, 2, b"\0" * 8) + _record(85, 3, b"\0" * 71 + struct.pack("<H", 1) + b"\0" * 18))
     doc_info = _record(25, 1, struct.pack("<I", 0) + b"\0" * 40) + _record(25, 1, struct.pack("<I", 2 << 23) + b"\0" * 40)
+    if picture:  # BIN_DATA: 내장(1)·비압축(0x20), 번호 1, 확장자 png
+        doc_info += _record(18, 1, struct.pack("<3H", 0x21, 1, 3) + "png".encode("utf-16-le"))
     pack = _deflate if flags & 1 else (lambda data: data)
     body = pack(section + tail)
     streams = {"FileHeader": header.ljust(256, b"\0"), "DocInfo": pack(doc_info),
                "BodyText/Section0": body[:len(body) - cut]}
     for name, data in (scripts or {}).items():
         streams["Scripts/" + name] = _deflate(data)
+    if picture:
+        streams["BinData/BIN0001.png"] = picture
     return _cfb(streams)
 
 
@@ -304,6 +311,32 @@ def _text_at(x, y, lines, size=12, leading=18):
     return f"BT /F1 {size} Tf {x} {y} Td {leading} TL " + " ".join(f"({line}) Tj T*" for line in lines) + " ET "
 
 
+def _png(width=200, height=120):
+    """흰 바탕 PNG(표준 라이브러리만)."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + b"\xff" * (width * 3) for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+HC = 'xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"'
+
+
+def _hwpx_with_pictures(image):
+    """본문 그림 개체 하나와 배경을 그림으로 채운 표 칸 하나가 든 HWPX."""
+    header = (f'<hh:head {HH} {HC}><hh:borderFills><hh:borderFill id="5"><hc:fillBrush><hc:imgBrush>'
+              '<hc:img binaryItemIDRef="image1"/></hc:imgBrush></hc:fillBrush></hh:borderFill></hh:borderFills></hh:head>')
+    picture = (f'<hp:pic {HC}><hp:sz width="14400" height="7200"/><hc:img binaryItemIDRef="image1"/></hp:pic>')
+    cell = ('<hp:tbl><hp:tr><hp:tc borderFillIDRef="5"><hp:subList>' + _p("도면") + '</hp:subList>'
+            '<hp:cellAddr colAddr="0" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc></hp:tr></hp:tbl>')
+    section = f"<hs:sec {HS}>" + _p("1. 위치", inner=picture) + _p("", inner=cell) + "</hs:sec>"
+    manifest = ('<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest>'
+                '<opf:item id="image1" href="BinData/image1.png" media-type="image/png"/></opf:manifest></opf:package>')
+    return _zip({"mimetype": "application/hwp+zip", "Contents/header.xml": header, "Contents/content.hpf": manifest,
+                 "Contents/section0.xml": section, "BinData/image1.png": image})
+
+
 class ReadingCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -394,6 +427,19 @@ class NumberingTest(unittest.TestCase):
         self.assertEqual([(b["numbering"], b["outline"]) for b in doc.blocks],
                          [("9.", ["9."]), (None, []), (None, []), (None, [])])  # 표 연번은 항 번호가 아니다
 
+    def test_attachment_list_signature_and_form_sections(self):
+        doc = base.Doc(time.monotonic() + 10)
+        for text in ("3. 참여 이유", "2026.    .     .", "신청인 성명:     (서명 또는 인)",
+                     "붙임  1. 축제장 내 자리배치 1부.", "2. 공동부담금 예상금액 1부.", "3. 위임장 1부.  끝.",
+                     "1. 다음 공고 항목", "주민의견 제출서", "성명"):
+            doc.add("paragraph", text, {"paragraph": len(doc.blocks) + 1})
+        got = [(b["outline"], b.get("attachment_list", False), b.get("form")) for b in doc.blocks]
+        self.assertEqual(got, [(["3."], False, None), ([], False, None), ([], False, None),  # 서명란·날짜 빈칸
+                               ([], True, None), ([], True, None), ([], True, None),  # "붙임 1."~"끝." 목록
+                               (["1."], False, None), ([], False, "주민의견제출서"), ([], False, "주민의견제출서")])
+        self.assertEqual(form_signals(doc.blocks, {})["sections"],
+                         [{"title": "주민의견제출서", "start": {"paragraph": 8}}])
+
     def test_form_signals(self):
         form = [{"text": "응  시  원  서\n인사위원장 귀하"}, {"text": "년   월   일 (서명)"}]
         self.assertTrue(form_signals(form, {"table_cells": 10, "empty_table_cells": 1})["likely_blank"])
@@ -478,6 +524,30 @@ class HwpxTest(ReadingCase):
         section = (f"<hs:sec {HS}>" + _p("1. 사업 개요") + _p("", pr="7", inner=_table([["구분", "내용"]]))
                    + "</hs:sec>")
         self.assertEqual(self.block(self.read(_hwpx(section=section)), "내용")["outline"], [])
+
+    def test_header_boxes_page_breaks_and_cell_lines(self):
+        section = (f"<hs:sec {HS}>" + _p("", inner=_table([["1", "채용개요"]])) + _p("가. 일시")
+                   + _p("", inner=_table([["2", "응시자격"]])) + _p("나. 대상")
+                   + '<hp:p paraPrIDRef="0" pageBreak="1"><hp:run><hp:t>새 쪽 문단</hp:t></hp:run></hp:p>'
+                   + _p("", inner=_table([["① 신청서\n② 동의서"]])) + _p("QR코드를 통한 신청서 제출") + "</hs:sec>")
+        result = self.read(_hwpx(section=section))
+        self.assertEqual(self.block(result, "가. 일시")["outline"], ["1", "가."])  # 머리글 상자 번호
+        self.assertEqual(self.block(result, "나. 대상")["outline"], ["2", "나."])
+        self.assertTrue(self.block(result, "새 쪽 문단")["page_break"])
+        self.assertEqual(self.block(result, "① 신청서")["line_numbering"], [[1, "①"], [2, "②"]])
+        self.assertIn("qr_mentioned", result["flags"])
+        self.assertEqual(result["stats"]["empty_table_cells"], 0)  # 빈 칸이 없어도 0을 적는다
+
+    def test_pictures_are_marked_without_ocr_model(self):
+        with mock.patch.object(pdf, "tessdata", return_value=None):
+            result = self.read(_hwpx_with_pictures(_png()), "도면.hwpx")
+        pictures = [b for b in result["blocks"] if b["kind"] == "picture"]
+        self.assertEqual([(b["location"], b["binary"]) for b in pictures], [
+            ({"section": 1, "paragraph": 1, "picture": 1}, "BinData/image1.png"),
+            ({"section": 1, "paragraph": 2, "table": 1, "row": 1, "col": 1, "row_span": 1, "col_span": 1, "picture": 2},
+             "BinData/image1.png")])
+        self.assertEqual((pictures[0]["size_mm"], result["stats"]["pictures"]), ([50.8, 25.4], 2))
+        self.assertIn("picture_text_unread", result["flags"])  # 그림 속 글자를 못 읽었다(사람 확인)
 
     def test_captions_and_container_index(self):
         table = _table([["구분", "금액"]]).replace(
@@ -703,6 +773,13 @@ class HwpTest(ReadingCase):
         self.assertEqual(self.read(bytes(broken))["reason"], "ole_malformed")
 
 
+    def test_picture_object(self):
+        with mock.patch.object(pdf, "tessdata", return_value=None):
+            result = self.read(_hwp(picture=_png()), "위치도.hwp")
+        picture = next(b for b in result["blocks"] if b["kind"] == "picture")
+        self.assertEqual((picture["binary"], picture["size_mm"], picture["location"]["paragraph"]),
+                         ("BinData/BIN0001.png", [50.8, 25.4], 5))
+
     def test_caption_records_and_renamed_file(self):
         result = self.read(_hwp(caption="(단위: 천원)"), "원서.hwp")
         caption = self.block(result, "단위: 천원")
@@ -809,6 +886,44 @@ class PdfTest(ReadingCase):
         big.write_bytes(b"x" * 100)
         self.assertEqual((len(pdf._bounded(big, doc, 10)), doc.reason), (10, "tool_output_limit"))
 
+    def test_line_positions_table_rows_and_page_numbers(self):
+        stream = (_text_at(72, 700, ["1. Notice heading"]) + "BT /F1 12 Tf 72 660 Td (Fee) Tj ET "
+                  + "BT /F1 12 Tf 400 660 Td (Free of charge) Tj ET " + _text_at(290, 60, ["- 3 -"]))
+        data = _pdf([[]]).replace(b"BT /F1 24 Tf 72 700 Td 30 TL  ET", stream.encode()).replace(
+            b"<< /Length %d >>" % len(b"BT /F1 24 Tf 72 700 Td 30 TL  ET"), b"<< /Length %d >>" % len(stream))
+        with mock.patch.object(pdf, "tessdata", return_value=None):
+            result = self.read(data, "a.pdf")
+        heading, row = self.block(result, "Notice heading"), self.block(result, "Fee")
+        self.assertEqual((heading["x"], heading.get("table_like")), (72.0, None))
+        self.assertEqual((row["table_like"], [cell[1] for cell in row["cells"]], row["cells"][1][0]),
+                         (True, ["Fee", "Free of charge"], 400.0))
+        self.assertTrue(self.block(result, "3-")["page_furniture"])  # 레이아웃이 "-3-"으로 붙여 낸다
+        self.assertRegex(result["tools"]["pdftotext"], r"^\d+\.\d+")
+
+    @unittest.skipUnless(shutil.which("tesseract") and pdf.tessdata(), "tesseract kor·eng 모델이 없습니다")
+    def test_unread_and_duplicate_pages_large_images_and_picture_ocr(self):
+        with mock.patch.object(pdf, "tessdata", return_value=None):
+            result = self.read(_pdf([["text page"], []]), "a.pdf")
+        self.assertEqual((result["status"], result["unread_pages"]), ("partial", [2]))  # 못 읽은 쪽
+        twice = self.read(_pdf([[], []]), "b.pdf")
+        self.assertEqual((twice["stats"].get("ocr_duplicate_pages"), twice["unread_pages"]), (1, []))  # 같은 쪽 그림
+        source = self.folder / "scan.pdf"
+        source.write_bytes(_pdf([["Application deadline", "Room 204"]]))
+        subprocess.run(["pdftoppm", "-r", "150", "-singlefile", "-jpeg", source, self.folder / "scan"], check=True)
+        jpeg = (self.folder / "scan.jpg").read_bytes()
+        with mock.patch.object(base, "OCR_MAX_PIXELS", 600_000):  # 상한을 넘는 JPEG는 줄여서 읽는다
+            large = self.read(jpeg, "big.jpg")
+        self.assertEqual((large["status"], large["stats"]["images_shrunk"]), ("ok", 1))
+        self.assertTrue(any("deadline" in b["text"] for b in large["blocks"]))
+        quality = large["ocr_quality"][0]
+        self.assertEqual(sorted(quality), ["evidence_ready", "lines", "median_confidence", "nothing_usable", "source",
+                                           "usable_lines"])
+        subprocess.run(["pdftoppm", "-r", "150", "-singlefile", "-png", source, self.folder / "scan"], check=True)
+        drawn = self.read(_hwpx_with_pictures((self.folder / "scan.png").read_bytes()), "도면.hwpx")
+        line = next(b for b in drawn["blocks"] if b["kind"] == "ocr_line" and "deadline" in b["text"])
+        self.assertEqual(line["location"], {"section": 1, "paragraph": 1, "picture": 1, "line": 1})
+        self.assertEqual(line["outline"], ["1."])  # 그림이 놓인 문단의 번호를 따른다
+
     def test_missing_ocr_tool_keeps_other_pages(self):
         tools = self.folder / "bin"
         tools.mkdir()
@@ -831,7 +946,7 @@ class PdfBoxTest(unittest.TestCase):
         self.assertEqual(pdf.crop_sizes(info), {1: (612.0, 792.0)})
         doc = base.Doc(time.monotonic() + 10)
         with mock.patch.object(pdf, "tessdata", return_value=Path(".")):
-            pdf._ocr_pdf_page(Path("x.pdf"), 2, None, Path("."), doc)
+            pdf._ocr_pdf_page(Path("x.pdf"), 2, None, Path("."), doc, {})
         self.assertEqual((doc.reason, doc.stats["ocr_skipped_pages"]), ("page_size_unknown", 1))
 
 
@@ -877,7 +992,7 @@ class IsolationTest(ReadingCase):
         for _ in range(50):
             try:
                 os.kill(pid, 0)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # 다른 사용자의 프로세스가 번호를 다시 쓴 경우도 끝난 것
                 break
             time.sleep(0.1)
         else:

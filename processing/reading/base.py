@@ -137,12 +137,35 @@ class Doc:
         self.prefix = prefix or {}  # ZIP 묶음 안 항목이면 {"entry": 이름}
         self.prior = prior  # 같은 결과에 앞서 들어간 블록 수(블록 수 상한용)
         self.quote = None  # 인용 법령 영역이면 시작할 때의 outline(공고 항)
+        self.listing = False  # "붙임 1. …" 첨부 목록 구간이면 번호를 outline에 쌓지 않는다
+        self.form = None  # 서식 구간이면 그 서식 제목
+        self.pictures = 0  # 문서 안 그림 순번
+        self.tools = {}  # 쓴 외부 도구의 판
+        self.ocr_quality = []  # OCR한 쪽·그림마다 품질 요약
+        self.unread_pages = None  # PDF에서 못 읽은 쪽
+        self.media = None  # 형식별 판독기가 그림 바이트를 꺼낼 때 쓰는 상태
         self.entries = None  # ZIP 묶음이면 안의 항목별 결과
 
     def reset(self):
         """새 구역·서식에서 번호 맥락을 비운다."""
         self.outline.clear()
         self.quote = None
+        self.listing = False
+
+    def heading(self, text):
+        """머리글 상자(한 행짜리 표의 "1 | 제목")처럼 블록이 아닌 곳에 있는 번호로 outline을 갱신한다."""
+        marker, style, value = numbering(text, bare=True)
+        if marker and _continues(self.outline, style, value) and self.quote is None and not self.listing:
+            self._push(style, marker, value)
+            return True
+        return False
+
+    def _push(self, style, marker, value):
+        for index, (seen, _, _) in enumerate(self.outline):
+            if seen == style:
+                del self.outline[index:]
+                break
+        self.outline.append((style, marker, value))
 
     def add(self, kind, text, location, *, track=True, bare=False, auto=False, **extra):
         self.check_time()
@@ -163,6 +186,12 @@ class Doc:
         title_cell = kind == "table_cell" and location.get("row") == 1 and location.get("col") == 1
         if (track or title_cell) and boundary(text, marker, layout=bare):
             self.reset()  # 새 문서·서식·별지는 앞 공고의 번호를 물려받지 않는다
+            first = text.split("\n", 1)[0]
+            self.form = _title(first) if not _NOTICE_HEAD.search(re.sub(r"\s+", "", first)) else None
+            self.listing = bool(_LISTING.match(re.sub(r"\s+", "", first)))
+        elif track and _SIGNATURE.search(text) and len(re.sub(r"\s+", "", text)) <= 40:
+            self.reset()  # 서명란·날짜 빈칸은 앞 문항 번호를 물려받지 않는다
+        closing = track and self.listing and bool(_LIST_END.search(text))  # "끝."이 있는 줄까지 목록
         quoted = False
         if track and self.quote is None and _citation_header(text):
             self.quote = list(self.outline)  # 인용 법령 시작: 공고 항 번호를 고정한다
@@ -170,27 +199,54 @@ class Doc:
             self.outline, self.quote = list(self.quote), None  # 같은 형식의 다음 공고 항이 짧은 제목으로 나왔다
         if track and self.quote is not None:
             quoted = True  # 번호는 인용 법령의 것이라 outline을 바꾸지 않는다
+        elif track and self.listing:
+            pass  # 첨부 목록 "2. …"~"8. …"은 본문 항 번호가 아니다
         elif marker and style in _STRICT and not _continues(self.outline if track else [], style, value):
             marker = None  # 이어지지 않는 번호(약칭 "(사)", 표의 연번)는 번호로 보지 않는다
             if track:
                 self.outline.clear()  # 번호가 불확실한 독립 항목은 앞 항을 물려받지 않는다
         elif marker and track:
-            for index, (seen, _, _) in enumerate(self.outline):
-                if seen == style:
-                    del self.outline[index:]
-                    break
-            self.outline.append((style, marker, value))
+            self._push(style, marker, value)
         shown = self.quote if quoted else self.outline
         block = {"kind": kind, "text": text, "location": {**self.prefix, **location}, "numbering": marker,
                  "outline": [mark for _, mark, _ in shown], **extra}
         if quoted:
             block["quoted"] = True  # 인용 법령 안: outline은 인용을 시작한 공고 항
+        if track and self.listing:
+            block["attachment_list"] = True  # "붙임 1. …" 목록: outline 근거로 쓰지 않는다
+        if self.form:
+            block["form"] = self.form  # 서식 구간(그 서식 제목). 공고 근거가 아니라 빈 서식일 수 있다
+        if closing:
+            self.listing = False
         if auto:
             block["auto_number"] = True  # 번호가 자동 매김이라 본문 글자에 없다
+        if kind == "table_cell" and "\n" in text:  # 칸 안에서 번호로 시작하는 줄(줄 순번, 번호)
+            lines = [[index, numbering(line)[0]] for index, line in enumerate(text.split("\n"), 1)]
+            if any(marker for _, marker in lines):
+                block["line_numbering"] = [pair for pair in lines if pair[1]]
         self.blocks.append(block)
         self.stats[kind] += 1
         if self.emit:
             self.emit(block)
+
+    def picture(self, location, name, size=None):
+        """그림 표시 블록(글자 없음)을 내고, 그림 속 글자에 쓸 위치(그림 순번 포함)를 돌려준다."""
+        self.check_time()
+        if self.prior + len(self.blocks) >= MAX_BLOCKS:
+            raise Stop("block_limit")
+        self.pictures += 1
+        spot = {**location, "picture": self.pictures}
+        block = {"kind": "picture", "text": "", "location": {**self.prefix, **spot}, "numbering": None,
+                 "outline": [mark for _, mark, _ in self.outline], "binary": name}
+        if size:
+            block["size_mm"] = size
+        if self.form:
+            block["form"] = self.form
+        self.blocks.append(block)
+        self.stats["pictures"] += 1
+        if self.emit:
+            self.emit(block)
+        return spot
 
     def left(self):
         return self.deadline - time.monotonic()
@@ -278,7 +334,10 @@ def run(command, seconds, env=None):
         return process.returncode, data, err.read(64 * 1024)
 
 
-_FORM_TITLE = re.compile(r"(신청서|원서|이력서|동의서|서약서|확인서|계획서|소개서|서식|양식)$")
+_FORM_TITLE = re.compile(r"(신청서|제출서|원서|이력서|동의서|서약서|확인서|계획서|소개서|서식|양식)$")
+_LISTING = re.compile(r"[\[<〈【(]?붙임[\]>〉】)]?\s*1\.?(?!\d)")  # "붙임  1. …" 첨부 목록 시작
+_LIST_END = re.compile(r"(^|\s)끝\.?\s*$")
+_SIGNATURE = re.compile(r"\(서명|\(인\)|서명\s*또는\s*인|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}\.")
 _BLANK = re.compile(r"서명|\(인\)|년\s{2,}월\s{2,}일|\d{4}\.\s{2,}\.\s{2,}\.|귀하")
 _ANNEX = re.compile(r"[\[<〈【(](별지|별첨|별표|붙임|첨부서류|첨부|서식|양식)|(별지|별첨|별표|붙임|첨부서류)제?\d")
 _NOTICE_HEAD = re.compile(r"공고제?\d{2,4}-\d+호[\]】>)]?$")  # 새 공고문 머리: "[안성시 공고 제2026-3166호]"
@@ -313,5 +372,35 @@ def form_signals(blocks, stats):
     cells = stats.get("table_cells", 0)
     ratio = round(stats.get("empty_table_cells", 0) / cells, 2) if cells else None
     markers = sum(len(_BLANK.findall(block["text"])) for block in blocks)
+    sections, current = [], None  # 서식 구간: 서식 제목 블록부터 다음 공고·서식 경계까지
+    for block in blocks:
+        if block.get("form") != current:
+            current = block.get("form")
+            if current:
+                sections.append({"title": current, "start": block["location"]})
     return {"likely_blank": bool(title) and ((ratio or 0) >= 0.2 or markers >= 2),
-            "title": title, "empty_cell_ratio": ratio, "blank_markers": markers}
+            "title": title, "empty_cell_ratio": ratio, "blank_markers": markers, "sections": sections}
+
+
+_BOX_NUMBER = re.compile(r"\s*(\d{1,2}|[Ⅰ-Ⅹ])\s*\.?\s*")
+
+
+def box_heading(doc, cells):
+    """머리글 상자: 한 행짜리 표의 첫 칸이 번호뿐이고 둘째 칸이 제목이면("1 | 채용개요") 그 번호를 본문 번호로 쓴다.
+    한 칸짜리면 그 칸이 "1. 제목"처럼 짧은 번호 제목일 때만. cells는 (row, col, text)."""
+    if not cells or any(row != 1 for row, _, _ in cells):
+        return False
+    texts = [text.strip() for _, _, text in sorted(cells, key=lambda cell: cell[1] or 0)]
+    if len(texts) >= 2 and _BOX_NUMBER.fullmatch(texts[0]) and texts[1] and "\n" not in texts[1] and len(texts[1]) <= 40:
+        return doc.heading(f"{texts[0].strip().rstrip('.')}   {texts[1]}")
+    if len(texts) == 1 and texts[0] and "\n" not in texts[0] and len(re.sub(r"\s+", "", texts[0])) <= 30:
+        return doc.heading(texts[0])
+    return False
+
+
+def hwp_size(width, height):
+    """HWPUNIT(1/7200인치) 너비·높이를 mm로."""
+    try:
+        return [round(int(width) / 7200 * 25.4, 1), round(int(height) / 7200 * 25.4, 1)]
+    except (TypeError, ValueError):
+        return None

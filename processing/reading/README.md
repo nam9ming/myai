@@ -41,11 +41,13 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 
 - `status`: `ok` 완전 판독, `partial` 일부만 읽음(블록 유지, 사유는 `reason`), `unsupported` 형식·환경 미지원, `encrypted` 암호·보호 문서, `failed` 손상·상한 초과로 블록 없음, `timeout` 시간 상한까지 블록 없음.
 - `reason`(영문 코드): 상한 `text_limit`·`expansion_limit`·`entry_size_limit`·`block_limit`·`record_limit`·`xml_element_limit`·`output_limit`·`page_limit`·`timeout`, 형식 `xml_declaration`·`xml_encoding`·`xml_depth`·`xml_malformed`·`zip_malformed`·`zip_compression`·`ole_malformed`·`hwp_malformed`, 보호 `hwp_protected`·`hwpx_password`·`pdf_password`·`office_password`, 미지원 `hwp_version`·`<형식>_unsupported`(`hwp3`·`html`·`doc`·`unknown` 등)·`no_text`(읽었지만 글자가 없음)·`error_page`(첨부 대신 받은 짧은 오류·안내 평문), HWPML `hwpml_malformed`·`hwpml_no_section`, 평문 `text_encoding`, OCR `ocr_model_missing`·`ocr_failed`·`page_size_unknown`, 도구 `tool_unavailable`·`tool_output_limit`(도구 출력이 상한에서 잘림), ZIP 묶음 `entry_incomplete`(일부 항목 미판독)·`zip_nested`·`zip_executable`·`zip_no_documents`(읽을 문서가 없는 묶음, `unsupported`), 그 밖 `error:<예외 이름>`.
-- `flags`(판독은 계속하고 표시만): `active_script`(한글 기본 빈 스크립트가 아닌 스크립트), `macro`, `embedded_executable`, `pdf_javascript`, `encrypted_permissions`(열람 암호 없는 PDF 권한 제한), `extension_mismatch`(첨부 이름 확장자와 실제 형식이 다름, 형식이 확정됐을 때만. 수집 첨부 실례 5건: `[붙임2] 주민의견 제출서.hwpx`가 실제 HWP5, 복지로 `.hwp` 조례·법률 3개가 실제 HWPML, 1개가 UTF-8 평문), `multi_column`(PDF 2단 쪽을 나눠 읽음). 판독기는 어떤 스크립트도 실행하지 않는다.
+- `flags`(판독은 계속하고 표시만): `picture_text_unread`(그림 속 글자를 읽지 못한 그림이 있음: 모델 없음·WMF/EMF 등 형식·문서당 20장 초과·축소 불가. 양변 20mm 미만 장식 그림은 세지 않음), `qr_mentioned`(본문에 QR 언급. QR 그림은 해독하지 않으므로 신청 주소가 QR에만 있을 수 있어 사람 확인), `active_script`(한글 기본 빈 스크립트가 아닌 스크립트), `macro`, `embedded_executable`, `pdf_javascript`, `encrypted_permissions`(열람 암호 없는 PDF 권한 제한), `extension_mismatch`(첨부 이름 확장자와 실제 형식이 다름, 형식이 확정됐을 때만. 수집 첨부 실례 5건: `[붙임2] 주민의견 제출서.hwpx`가 실제 HWP5, 복지로 `.hwp` 조례·법률 3개가 실제 HWPML, 1개가 UTF-8 평문), `multi_column`(PDF 2단 쪽을 나눠 읽음). 판독기는 어떤 스크립트도 실행하지 않는다.
 - `entries`: ZIP 묶음일 때 안의 항목별 `name`·`index`(묶음 안 순번)·`format`·`status`·`reason`·`flags`·`blocks`(블록 수). 그 밖에는 `null`.
 - `file.sha256`: 상한(50,000,000바이트) 안의 파일을 판독할 때 읽은 바이트로 한 번만 계산한다. 상한을 넘거나 작업자가 결과 없이 끝나면 `null`이다(부모가 상한 밖에서 다시 읽지 않는다).
 - `quoted: true`: 공고 항 안에 인용한 법령 영역의 블록. `「공직선거법」제60조(…)`처럼 「법령명」 뒤 조문으로 시작하는 짧은 줄(공백 제거 60자 이하, `…다.` 문장 아님)부터, 같은 형식의 다음 공고 항(직전 값+1, 시작 때 그 형식이 없었으면 1)이 20자 이하 제목으로 나오거나 서식·구역 경계를 만날 때까지다. 이 블록의 `numbering`은 인용 법령의 번호이고 `outline`은 인용을 시작한 공고 항으로 고정한다(공고 "제2항" 안의 법령 "제4호"가 공고 제4항으로 연결되지 않게).
-- 블록 `kind`: `paragraph`(HWPX·HWP·HWPML·DOCX 문단), `table_cell`(표 칸 하나, 칸 안 문단은 줄바꿈으로 이음), `sheet_cell`(XLSX 셀), `line`(PDF 글자층·평문 한 줄), `ocr_line`(OCR 한 줄, `confidence` 0~100 포함).
+- 블록 `kind`: `paragraph`(HWPX·HWP·HWPML·DOCX 문단), `table_cell`(표 칸 하나, 칸 안 문단은 줄바꿈으로 이음. 칸 안에서 번호로 시작하는 줄은 `line_numbering: [[줄 순번, 번호], …]`), `sheet_cell`(XLSX 셀), `line`(PDF 글자층·평문 한 줄), `ocr_line`(OCR 한 줄, `confidence` 0~100 포함), `picture`(HWPX·HWP 문서 안 그림 표시. 글자 없음, `binary`(BinData 이름)·`size_mm`(알면)).
+- 블록 덧붙임: `page_break: true`(원본 문단에 쪽 나누기 표시. 조판으로 넘어가는 쪽은 알 수 없다), `attachment_list: true`(`붙임  1. …`부터 `끝.`까지의 첨부 목록 줄. 그 번호는 본문 항이 아니라 outline에 쌓지 않는다), `form: "서식 제목"`(서식 제목 블록부터 다음 공고·서식 경계까지의 서식 구간. 근거가 아니라 빈 서식일 수 있다). PDF 줄은 첫 단어의 `x`·`y`(pt, `pdftotext -bbox` 좌표)를 싣고, 넓은 공백(3칸 이상)으로 토막이 붙은 줄은 `table_like: true`와 `cells: [[x, 토막], …]`(행·열 구조는 복원하지 않음), `- 3 -`·`3/10` 같은 쪽 번호 줄은 `page_furniture: true`를 단다.
+- 결과 덧붙임: `unread_pages`(PDF에서 못 읽은 쪽: OCR 실패·모델 없음·크기 미상·시간 초과·100쪽 밖), `ocr_quality`(OCR한 쪽·그림마다 `source`·`lines`·`median_confidence`·`usable_lines`(신뢰도 80 이상·한글 4자 이상)·`evidence_ready`(중앙 75 이상이고 쓸 만한 줄 5개 이상: 근거 후보)·`nothing_usable`(쓸 만한 줄 0개: OCR로 얻은 것 없음)), `tools`(쓴 외부 도구 판: `pdftotext`·`tesseract`. PDF 줄 번호는 poppler 판에 묶인다). `stats.empty_table_cells`는 표가 있으면 0도 적는다.
 - `location`은 모두 1부터 센다.
 
 | 형식 | 위치 키 |
@@ -73,13 +75,13 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 
 | 형식 | 지원 | 범위·한계 |
 | --- | --- | --- |
-| HWPX | 지원 | 구역 XML 문단·표 칸(중첩 표 포함)·머리말/꼬리말·각주·글상자. 숨은 설명 제외. 그림 속 글자는 OCR하지 않음 |
-| HWP 5.x | 지원 | 같은 범위. 압축 본문 해제. 암호·배포용·DRM·인증서 보호는 `encrypted` |
+| HWPX | 지원 | 구역 XML 문단·표 칸(중첩 표 포함)·머리말/꼬리말·각주·글상자. 숨은 설명 제외. 그림 개체(`hp:pic`)와 표 칸 배경 그림(`borderFill`의 `hc:img`)은 `picture` 블록으로 표시하고 PNG·JPEG면 OCR해 같은 위치의 `ocr_line`으로 낸다(문서당 20장, 작은 아이콘 제외, outline은 그림이 놓인 문단을 따름) |
+| HWP 5.x | 지원 | 같은 범위. 압축 본문 해제. 그림 개체(`SHAPE_COMPONENT_PICTURE`의 BinData 순번 → DocInfo `BIN_DATA` → `BinData/BINxxxx.ext`, 압축 속성대로 풀기)는 HWPX와 같이 표시·OCR. 표 칸 배경 그림은 아직 읽지 않는다. 암호·배포용·DRM·인증서 보호는 `encrypted` |
 | HWP 3.x | 미지원 | `unsupported` |
 | HWPML(.hml, 한글 XML) | 지원 | 머리로 판정(`<HWPML`). `BODY/SECTION/P/TEXT/CHAR` 문단, `TABLE/ROW/CELL`(`ColAddr`·`RowAddr`·병합) 표 칸, 머리말·꼬리말·각주·글상자(`PARALIST`), 캡션, 자동 번호(`HeadingType` Outline·Number) 표시. XML 안전 규칙은 그대로 쓰고, XML 선언 바로 뒤의 표준 DOCTYPE(내부 엔터티 `nbsp` 하나)만 떼어 `&nbsp;`를 `&#160;`으로 바꾼다. 다른 DOCTYPE·엔터티가 있으면 `xml_declaration`으로 거부한다 |
 | 평문(UTF-8) | 지원 | 널·제어 문자가 없고 UTF-8로 읽히면 `text`, 빈 줄을 뺀 줄 단위 `line` 블록. 300자 미만에 오류 문구(`찾을 수 없`·`오류`·`not found` 등)면 `unsupported/error_page`. HTML 화면은 `html`(미지원). CP949 평문은 `unknown` |
 | PDF(글자층) | 부분 | 쪽·줄 단위(`pdftotext -layout`). 표 칸 구조는 복원하지 않아 표 머리글이 이웃한 줄로 나뉜다. 가로 쪽의 2단·모아찍기는 `pdftotext -bbox` 단어 상자에서 가운데(35~65%) 8pt 세로띠에 걸치는 단어가 없고(글 영역 위쪽 25% 안의 걸친 제목은 단어 10%까지 허용) 양쪽 단어가 각각 25% 이상이면, `-x/-y/-W/-H` 잘라내기로 걸친 제목(위치에 `column` 없음) → 왼쪽 단 → 오른쪽 단 순서로 읽는다. 좌우 행이 80% 이상 같은 높이로 맞물리고 왼쪽 행이 대부분 3단어 이하면 2열 표(항목|값)로 보고 나누지 않는다. 3단 이상은 한 번만 나누고 세로 2단은 나누지 않는다 |
-| 스캔 PDF·PNG·JPEG | 부분 | 글자가 없는 쪽만 300dpi OCR(`kor+eng`, psm 6), 줄·신뢰도. 4천만 화소를 넘는 쪽은 해상도를 낮추고, CropBox 크기를 모르는 쪽은 OCR하지 않음(`page_size_unknown`) |
+| 스캔 PDF·PNG·JPEG | 부분 | 글자가 없는 쪽만 300dpi OCR(`kor+eng`, psm 6), 줄·신뢰도. 4천만 화소를 넘는 쪽은 해상도를 낮추고, CropBox 크기를 모르는 쪽은 OCR하지 않음(`page_size_unknown`). 앞 쪽과 그림이 똑같은 쪽은 다시 읽지 않는다(`stats.ocr_duplicate_pages`). 4천만 화소를 넘는 JPEG 그림은 PDF로 감싸 `pdftoppm`으로 상한에 맞춰 줄인 뒤 읽는다(`stats.images_shrunk`, 새 도구 없이). 큰 PNG는 줄이지 못해 `image_pixel_limit` |
 | DOCX | 지원 | 본문 문단·표 칸·내용 컨트롤. 숨김 글자(`w:vanish`)·머리말·각주·주석 제외, 행 앞 생략 열(`gridBefore`)만큼 열 번호를 민다. 스타일로 매긴 목록 번호는 표시 못 함 |
 | XLSX | 지원 | 셀 값(공유·인라인 문자열, 캐시된 수식 결과, 날짜·시각 서식). 셀의 명시 주소(`r="B7"`)를 우선한다. 병합 범위·수식 재계산 안 함 |
 | ZIP 묶음(1단계) | 지원 | 안의 HWP·HWPX·HWPML·PDF·DOCX·XLSX를 하나씩 판독(평문·그림은 읽지 않음)(`entries`, 위치에 `entry`). 이름에 UTF-8 표시가 없으면 CP949로 읽는다. 중첩 ZIP(`zip_nested`)·실행 파일·매크로(`zip_executable`)·경로 탈출·암호·bzip2/lzma는 거부하고, 해제 총량·텍스트·블록 수 상한은 묶음 전체가 함께 쓴다. 묶음 안 그림은 OCR하지 않는다 |
@@ -147,7 +149,10 @@ PDF 3쪽을 300dpi 그림으로 바꿔 OCR한 시험에서도 `10:00 까지 도�
 - Docker 격리가 아니라 네트워크 차단·읽기 전용 파일 시스템이 없고, macOS에서는 메모리 상한(RLIMIT_AS)이 걸리지 않는다. 운영 서버(Linux)에서 컨테이너·전용 계정으로 돌릴지는 따로 정한다.
 - XML은 표준 라이브러리 expat으로 읽는다. 보안 점검 도구는 `defusedxml`을 권하지만, expat 사전 파싱에서 DOCTYPE·엔터티 선언을 만나면 바로 멈추고 그 뒤에야 나무를 만들므로 XXE·엔터티 확장은 막혀 있고, 외부 의존성 0개 원칙을 지킨다.
 - 서식 이름으로 끝나는 제목·별지 표시가 없는 서식은 앞 번호를 물려받을 수 있다. 반대로 공고문 중간의 같은 모양 제목에서는 맥락 번호가 끊긴다(블록 위치는 그대로 남는다). 안내문 안의 `<작 성 요 령>` 같은 소제목은 경계로 보지 않아, 그 아래 `①~⑤`가 앞 항목 `5.` 아래로 묶인다.
-- PDF 표 구조, 3단 이상·세로 2단 배치(3단 안내지 1건 확인), 자동 번호 값, 그림 속 글자(HWPX·HWP·DOCX에 넣은 그림, ZIP 안 그림), XLSX 병합 범위는 복원하지 않는다.
+- PDF 표 구조(줄 좌표·토막 위치까지만), 3단 이상·세로 2단 배치(3단 안내지 1건 확인), 자동 번호 값, 그림 속 글자 중 HWP 표 칸 배경 그림·DOCX·HWPML·ZIP 안 그림·WMF/EMF 벡터 그림, QR 해독(표준 라이브러리로 어려워 언급 표시만), XLSX 병합 범위는 복원·판독하지 않는다.
+- 그림 OCR은 그림 전체를 한 덩어리(psm 6)로 읽어, 괘선 표만 잘라 넣은 그림·여러 단 포스터·세로·회전 글·50만 화소 미만 그림은 품질이 낮다(평가 P5·P12·P23). `ocr_quality`의 `evidence_ready`·`nothing_usable`로 걸러 사람 확인으로 넘긴다.
+- PDF 한 쪽에서 글꼴이 다른 숫자·괄호가 옆 줄로 떨어지는 경우(평가 P20), 한글 전용 기호(PUA)를 글머리로 바꾸는 일(P21의 앞부분)은 하지 않는다. 블록 순서는 "그릇(문단·칸)의 글 먼저, 그 안의 표·글상자·그림은 뒤"다(P18).
+- 머리글 상자: 한 행짜리 표의 첫 칸이 번호뿐이고 둘째 칸이 제목이면(`1 | 채용개요`), 또는 한 칸짜리 표가 짧은 `1. 제목`이면 그 번호를 본문 번호로 쓴다(점 없는 번호와 같은 이어짐 규칙).
 - 번호 체계 쌓기는 문서에 처음 나온 순서로 단계를 정한다. 법령처럼 `제N조 > ①항 > 1.호`인데 `①`이 조문 제목 줄 가운데에 있어 줄머리에 오지 않으면, 뒤 `②`가 `1.` 아래로 들어간다(`제N조`까지는 맞다).
 - 표 칸(`table_cell`)의 번호는 날짜·`(사)`만 걸러 내고 이어짐은 보지 않는다(표 칸은 `outline`을 바꾸지 않는다).
 - OCR 품질은 원본 해상도·배치에 따라 다르며 psm 6(한 덩어리)은 여러 단 배치에 약하다. 장식 상자를 `폐`·`El` 같은 글자로 읽기도 한다.
