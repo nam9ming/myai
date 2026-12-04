@@ -6,6 +6,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yeogi_it/app/router.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/features/notices/list_page.dart';
 import 'package:yeogi_it/data/models.dart';
@@ -469,6 +470,24 @@ void main() {
     expect(appBacks, 3);
     await settle();
     expectHome();
+  });
+  testWidgets('브라우저가 이전 주소를 알리지 않아도 앱 뒤로 잠금은 잠시 뒤 풀린다', (tester) async {
+    // 브라우저가 history.back을 받고도 주소 변경을 알리지 않는 경우.
+    var appBacks = 0;
+    final browser = FakeBrowser()..onBack = () => appBacks++;
+    await mount(tester, '/list', 390, browser: browser);
+    await tester.tap(find.byType(NoticeCard).hitTestable().first);
+    await tester.pumpAndSettle();
+    // 빠른 두 번 누름은 여전히 한 번만 보낸다.
+    await tester.tap(barButton('뒤로'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(barButton('뒤로'));
+    expect(appBacks, 1);
+    // 잠금이 풀린 뒤 다시 누르면 정상 동작한다.
+    await tester.pump(AppRouter.backLock);
+    await tester.tap(barButton('뒤로'));
+    expect(appBacks, 2);
+    await tester.pump(AppRouter.backLock);
   });
   testWidgets('모바일 상세의 Tab·화면 읽기 순서는 본문→저장→아래 줄이고 저장·해제를 알린다', (tester) async {
     final semantics = tester.ensureSemantics();
