@@ -45,7 +45,12 @@ class AppState extends ChangeNotifier {
     };
     _restore();
   }
-  DateTime get day => repository.day;
+
+  /// 신청 상태(배지·모집 중·7일 내 마감)의 기준. 시민 공지는 한국 시각의 지금이다(연·월·일·시·분을 UTC 필드에 담음).
+  /// 공개본 생성일로 세면 하루 묵은 공개본에서 어제 마감이 '오늘 마감'으로 보인다. 그 밖의 모드는 자료의 기준일이다.
+  DateTime get day => mode == 'api'
+      ? appClock().toUtc().add(const Duration(hours: 9))
+      : repository.day;
   DateTime get today => kstDay(appClock().toUtc().toIso8601String());
 
   /// 홈·목록·검색·지도에 보이는 공지. 시민 공지는 원문 날짜가 모두 오늘 전인 것(지난 소식)을 뺀다.

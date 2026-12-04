@@ -78,12 +78,12 @@ void main() {
     expect(n.title, '합성 시민 공지 😀');
     expect(n.target, '시민');
     expect(n.place, '가상시민센터');
-    // 신청 기간·진행 일정은 날짜로 바꾸지 않고 원문 그대로 둔다.
+    // 신청 기간·진행 일정은 원문 그대로 보인다. 근거가 분명한 신청 시작·마감만 따로 읽고 진행 일정은 날짜로 바꾸지 않는다.
     expect(n.applicationText, '2026-11-20~2026-11-25');
     expect(n.scheduleText, '2026-12-01~2026-12-02');
     expect(
       (n.applyStart, n.deadline, n.start, n.end),
-      (null, null, null, null),
+      ('2026-11-20', '2026-11-25', null, null),
     );
     // 비용 미기재는 무료가 아니다.
     expect(n.cost, isNull);
@@ -301,6 +301,30 @@ void main() {
     // 마지막 날(한국 시각) 당일까지는 보인다.
     appClock = () => DateTime.utc(2026, 12, 2, 14, 59);
     expect(state.current, [notice]);
+  });
+
+  testWidgets('목록 카드의 신청 상태는 공개본 생성일이 아니라 한국 시각의 지금으로 가른다', (tester) async {
+    // 시험 공지의 신청 기간은 2026-11-20~2026-11-25, 공개본 생성일은 2026-11-18(한국 시각)이다.
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    Future<void> at(DateTime utc, double width) async {
+      appClock = () => utc;
+      await mount(tester, '/list', width, browser: FakeBrowser(), mode: 'api');
+    }
+
+    await at(DateTime.utc(2026, 11, 19, 14, 59), 1200);
+    expect(find.text('접수 예정'), findsOneWidget);
+    expect(find.text('11월 25일 마감'), findsOneWidget);
+    // 한국 자정(15:00Z)에 신청 시작일이 된다.
+    await at(DateTime.utc(2026, 11, 19, 15), 1201);
+    expect(find.text('5일 남음'), findsOneWidget);
+    await at(DateTime.utc(2026, 11, 25, 14, 59), 1202);
+    expect(find.text('오늘 마감'), findsOneWidget);
+    // 마감일 다음 날 한국 자정부터 접수 종료다. 진행 일정(12-02까지)이 남아 지난 소식은 아니다.
+    await at(DateTime.utc(2026, 11, 25, 15), 1203);
+    expect(find.text('접수 종료'), findsOneWidget);
+    expect(find.text('지난 소식'), findsNothing);
+    expect(find.text('11월 25일 마감'), findsOneWidget);
   });
 
   testWidgets('홈도 지난 소식은 카드로 띄우지 않는다', (tester) async {

@@ -269,6 +269,11 @@ class Notice {
       application: texts('application_period'),
       published: published,
     );
+    // 신청 마감은 근거가 분명한 종료일만 읽는다(lastDate와 별개). 못 읽으면 비워 두고 원문만 보인다.
+    final due = citizenDeadline(
+      application: texts('application_period'),
+      published: published,
+    );
     final raw = jsonDecode(jsonEncode(j)) as Map<String, dynamic>
       ..['citizen'] = true
       ..['source_refs'] = refs;
@@ -283,6 +288,9 @@ class Notice {
           'unknown',
       title: j['title'] is String ? j['title'] as String : '제목 확인 필요',
       lastDate: lastDate,
+      // 시작일을 못 읽으면 비워 둔다('접수 중'으로 보이지 않는다). 마감 시각이 명시됐으면 'YYYY-MM-DDTHH:MM'.
+      applyStart: due?.start?.toIso8601String().substring(0, 10),
+      deadline: due?.end.toIso8601String().substring(0, due.timed ? 16 : 10),
       illustration: citizenIllustration(
         categoryValues,
         j['title'] is String ? j['title'] as String : '',
@@ -333,17 +341,34 @@ class Notice {
     return district == citywide || district == selected;
   }
 
+  // 아래 판정의 day는 날짜(0시)이거나 한국 시각의 지금(연·월·일·시·분을 UTC 필드에 담은 값)이다.
+  // 날짜만 주면 마감일 하루 종일 신청할 수 있는 것으로 본다.
   bool isOpen(DateTime day) {
-    final a = dateOnly(applyStart), b = dateOnly(deadline);
+    final a = dateOnly(applyStart);
     return !cancelled &&
         !uncertain &&
         a != null &&
-        b != null &&
+        dateOnly(deadline) != null &&
         !a.isAfter(day) &&
-        !b.isBefore(day);
+        !closed(day);
   }
 
-  int? daysLeft(DateTime day) => dateOnly(deadline)?.difference(day).inDays;
+  /// 신청이 끝났는지. 마감 시각이 명시됐으면 그 시각부터, 아니면 마감일 다음 날 0시부터 끝난 것이다.
+  bool closed(DateTime day) {
+    final last = dateOnly(deadline);
+    if (last == null) return false;
+    final until =
+        (deadline!.length == 16
+            ? DateTime.tryParse('${deadline!}:00Z')
+            : null) ??
+        last.add(const Duration(days: 1));
+    return !day.isBefore(until);
+  }
+
+  int? daysLeft(DateTime day) =>
+      dateOnly(deadline)
+          ?.difference(DateTime.utc(day.year, day.month, day.day))
+          .inDays;
   bool get citizen => api?['citizen'] == true;
 
   /// 화면에 보이는 지역. 시민 공지는 장소 API 범위로 쓴다(district는 필터 호환용 기본값이라 늘 '안성시 전체'다).
@@ -371,7 +396,7 @@ class Notice {
     if (deadline != null) {
       final n = daysLeft(day);
       if (n == null) return '확인 필요';
-      if (n < 0) return '접수 종료';
+      if (closed(day)) return '접수 종료';
       if (dateOnly(applyStart)?.isAfter(day) ?? false) return '접수 예정';
       if (applyStart == null) return '신청 기간 확인 필요';
       return n == 0
@@ -534,7 +559,12 @@ List<Notice> filterNotices(
   Preferences settings,
   DateTime day,
 ) {
-  final weekStart = day.subtract(Duration(days: day.weekday - 1));
+  // day에 시각이 실려 와도 주 경계는 날짜로 잡는다.
+  final weekStart = DateTime.utc(
+    day.year,
+    day.month,
+    day.day,
+  ).subtract(Duration(days: day.weekday - 1));
   final weekEnd = weekStart.add(const Duration(days: 7));
   final query = f.q.toLowerCase();
   final result = source.where((n) {
@@ -553,7 +583,7 @@ List<Notice> filterNotices(
     if (!n.inDistrict(f.district)) return false;
     if (f.period == 'deadline') {
       final left = n.daysLeft(day);
-      if (left == null || left < 0 || left > 7) return false;
+      if (left == null || left > 7 || n.closed(day)) return false;
     }
     if (f.period == 'week') {
       final start = dateOnly(n.start),

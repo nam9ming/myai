@@ -57,6 +57,16 @@ void main() {
     );
     expect(missingStart.isOpen(data.anchor), isFalse);
     expect(missingStart.status(data.anchor), '신청 기간 확인 필요');
+    // 날짜로 읽을 수 없는 마감은 모집 중이 아니다.
+    const badDeadline = Notice(
+      id: 'y',
+      category: 'education',
+      title: '마감 형식 오류',
+      applyStart: '2026-11-01',
+      deadline: '11월 말',
+    );
+    expect(badDeadline.isOpen(data.anchor), isFalse);
+    expect(badDeadline.status(data.anchor), '확인 필요');
   });
   test('동네는 해당 동네와 시 전체만 포함한다', () {
     final result = query(const NoticeQuery(district: '공도읍'));
@@ -136,5 +146,165 @@ void main() {
           .params['id'],
       'edu-pottery',
     );
+  });
+
+  // 시민 공지의 신청 마감은 신청 기간 원문에서 읽는다(lib/data/dates.dart의 citizenDeadline).
+  group('시민 공지의 신청 상태', () {
+    Notice citizen(
+      dynamic application, {
+      dynamic schedule,
+      String published = '2026-11-20',
+    }) => Notice.fromCitizen(
+      {
+        'event_id': 'e-$application',
+        'title': '시민 공지',
+        'categories': ['education'],
+        'source_version_ids': ['v'],
+        'application_period': {'knowledge': 'known', 'value': application},
+        if (schedule != null)
+          'occurrences': {'knowledge': 'known', 'value': schedule},
+      },
+      sources: [
+        {'document_version_id': 'v', 'published_date': published},
+      ],
+      snapshot: 's',
+      synthetic: true,
+    );
+    // 한국 시각의 지금. 앱(AppState.day)과 같이 연·월·일·시·분을 UTC 필드에 담는다.
+    DateTime kst(int y, int m, int d, [int h = 0, int min = 0]) =>
+        DateTime.utc(y, m, d, h, min);
+    List<String> closing(
+      List<Notice> items,
+      DateTime at, {
+      bool open = false,
+    }) => filterNotices(
+      items,
+      NoticeQuery(period: 'deadline', open: open, sort: 'deadline'),
+      const Preferences(),
+      at,
+    ).map((n) => n.deadline!).toList();
+
+    test('마감과 시작일을 채우고 원문은 그대로 둔다', () {
+      final n = citizen('2026. 11. 20.(금) ~ 12. 6.(일)');
+      expect((n.applyStart, n.deadline), ('2026-11-20', '2026-12-06'));
+      expect(n.applicationText, '2026. 11. 20.(금) ~ 12. 6.(일)');
+      expect(n.status(kst(2026, 12, 5)), '1일 남음');
+      expect(n.isOpen(kst(2026, 12, 5)), isTrue);
+      // 끝을 알 수 없는 신청은 마감을 만들지 않는다(배지는 '안내', 마감 집계에서 빠진다).
+      final open = citizen('2026년 11월 17일(화) 오전 10시 ~ 모집 마감 시');
+      expect((open.applyStart, open.deadline), (null, null));
+      expect(open.applicationText, '2026년 11월 17일(화) 오전 10시 ~ 모집 마감 시');
+      expect(open.status(kst(2026, 12, 5)), '안내');
+      expect(open.isOpen(kst(2026, 12, 5)), isFalse);
+      expect(closing([open], kst(2026, 12, 5)), isEmpty);
+    });
+
+    test('마감 시각이 명시되면 당일 그 시각부터 접수 종료다', () {
+      final n = citizen('2026-11-20 10:00 ~ 2026-12-06 18:00');
+      expect(n.deadline, '2026-12-06T18:00');
+      final before = kst(2026, 12, 6, 17, 59), after = kst(2026, 12, 6, 18);
+      expect(n.status(before), '오늘 마감');
+      expect(n.isOpen(before), isTrue);
+      expect(closing([n], before, open: true), hasLength(1));
+      expect(n.status(after), '접수 종료');
+      expect(n.isOpen(after), isFalse);
+      expect(closing([n], after), isEmpty);
+      // 날짜만 주면(시제품·기존 호출) 마감일 하루를 그대로 본다.
+      expect(n.status(kst(2026, 12, 6)), '오늘 마감');
+    });
+
+    test('마감 시각이 없으면 마감일 한국 자정까지 받는다', () {
+      final n = citizen('2026. 11. 20.(금) ~ 12. 6.(일)');
+      expect(n.status(kst(2026, 12, 6, 23, 59)), '오늘 마감');
+      expect(n.isOpen(kst(2026, 12, 6, 23, 59)), isTrue);
+      expect(closing([n], kst(2026, 12, 6, 23, 59)), hasLength(1));
+      expect(n.status(kst(2026, 12, 7)), '접수 종료');
+      expect(n.isOpen(kst(2026, 12, 7)), isFalse);
+      expect(closing([n], kst(2026, 12, 7)), isEmpty);
+    });
+
+    test("'7일 내 마감'은 오늘부터 D+7까지고 시각과 무관하게 날짜로 센다", () {
+      final d6 = citizen('2026. 11. 20.(금) ~ 12. 11.(금)'),
+          d7 = citizen('2026. 11. 20.(금) ~ 12. 12.(토)'),
+          d8 = citizen('2026. 11. 20.(금) ~ 12. 13.(일)');
+      for (final at in [kst(2026, 12, 5), kst(2026, 12, 5, 23, 59)]) {
+        expect(closing([d8, d7, d6], at), ['2026-12-11', '2026-12-12']);
+        expect(
+          (d6.status(at), d7.status(at), d8.status(at)),
+          ('6일 남음', '7일 남음', '접수 중'),
+        );
+      }
+    });
+
+    test('연말과 해 넘김에서도 남은 날을 센다', () {
+      final n = citizen('2026. 12. 28.(월) ~ 2027. 1. 5.(화)');
+      expect(n.status(kst(2026, 12, 31, 23, 59)), '5일 남음');
+      expect(n.status(kst(2027, 1, 1)), '4일 남음');
+      expect(n.status(kst(2027, 1, 5, 12)), '오늘 마감');
+      expect(n.status(kst(2027, 1, 6)), '접수 종료');
+      expect(closing([n], kst(2026, 12, 29)), ['2027-01-05']);
+      // 연도 없는 끝은 게시일 기준으로 해를 넘긴다.
+      final inferred = citizen(
+        '12. 28.(월) ~ 1. 5.(화)',
+        published: '2026-12-20',
+      );
+      expect(
+        (inferred.applyStart, inferred.deadline),
+        ('2026-12-28', '2027-01-05'),
+      );
+    });
+
+    test("시작일을 모르면 마감 집계에는 넣되 '접수 중'으로 보이지 않는다", () {
+      final n = citizen('2026. 12. 9.(수)까지');
+      expect((n.applyStart, n.deadline), (null, '2026-12-09'));
+      final at = kst(2026, 12, 5, 10);
+      expect(n.status(at), '신청 기간 확인 필요');
+      expect(n.isOpen(at), isFalse);
+      expect(closing([n], at), ['2026-12-09']);
+      expect(closing([n], at, open: true), isEmpty);
+      expect(n.status(kst(2026, 12, 10)), '접수 종료');
+    });
+
+    test('신청 시작 전은 접수 예정이고 모집 중이 아니다', () {
+      final n = citizen('2026. 12. 8.(화) ~ 12. 14.(월) 09:00~17:00');
+      expect((n.applyStart, n.deadline), ('2026-12-08', '2026-12-14T17:00'));
+      expect(n.status(kst(2026, 12, 7, 23, 59)), '접수 예정');
+      expect(n.isOpen(kst(2026, 12, 7, 23, 59)), isFalse);
+      expect(n.status(kst(2026, 12, 8)), '6일 남음');
+      expect(n.isOpen(kst(2026, 12, 8)), isTrue);
+    });
+
+    test('신청이 끝났어도 행사가 남았으면 지난 소식이 아니다', () {
+      final n = citizen(
+        '2026. 11. 10.(화) ~ 11. 30.(월)',
+        schedule: '2026. 12. 10.(목) ~ 12. 23.(수)',
+      );
+      final at = kst(2026, 12, 5, 9);
+      // 지난 소식 판정(lastDate)은 진행 일정까지 본 가장 늦은 날이고 마감과 따로다.
+      expect(n.lastDate, DateTime.utc(2026, 12, 23));
+      expect(n.lastDate!.isBefore(at), isFalse);
+      expect(n.deadline, '2026-11-30');
+      expect(n.status(at), '접수 종료');
+      expect(n.isOpen(at), isFalse);
+      expect(closing([n], at), isEmpty);
+    });
+
+    test('마감순은 마감이 이른 순이고 마감을 못 읽은 공지는 뒤에 둔다', () {
+      final result = filterNotices(
+        [
+          citizen('2026. 9. 22.(화) ~ 선착순 마감'),
+          citizen('2026. 11. 20.(금) ~ 12. 11.(금)'),
+          citizen('2026-11-20 10:00 ~ 2026-12-06 18:00'),
+        ],
+        const NoticeQuery(sort: 'deadline'),
+        const Preferences(),
+        kst(2026, 12, 5),
+      );
+      expect(result.map((n) => n.deadline), [
+        '2026-12-06T18:00',
+        '2026-12-11',
+        null,
+      ]);
+    });
   });
 }

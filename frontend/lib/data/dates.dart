@@ -58,6 +58,144 @@ DateTime? citizenLastDate({
   return dates.reduce((x, y) => y.isAfter(x) ? y : x);
 }
 
+/// 시민 공지의 신청 마감. end는 마감일(timed면 원문에 명시된 마감 시각까지 담는다),
+/// start는 원문에 명시된 신청 시작일이다.
+typedef CitizenDeadline = ({DateTime end, bool timed, DateTime? start});
+
+/// 신청 기간 원문에서 **근거가 분명한 종료일만** 읽는다. 상태 배지·'7일 내 마감'·마감 집계에 쓰므로
+/// [citizenLastDate](늦게 읽어도 되는 숨김 판정)와 반대로, 조금이라도 불확실하면 null을 돌려준다
+/// (집계에서 빠지고 화면에는 원문이 그대로 보인다).
+///
+/// 받아들이는 모양
+/// - 바로 앞 '~'로 이어진 범위의 끝('11. 20.(금) ~ 12. 6.(일)'), 뒤에 '까지'가 붙은 날짜('9. 4.(금)까지').
+/// - 시작일은 그 끝과 '~'로 이어지거나 바로 뒤에 '부터'가 붙은 날짜만.
+/// - 마감 시각은 끝 날짜 바로 뒤에 적힌 것만('18:00까지', '09:00 ~ 18:00'은 18:00). '24:00'은 그날 끝(시각 없음).
+/// - 같은 기간을 다른 표기로 다시 적은 항목은 하나로 본다.
+///
+/// null인 경우는 [citizenDeadlineOrReason]의 사유 글과 같다.
+CitizenDeadline? citizenDeadline({
+  Iterable<String> application = const [],
+  DateTime? published,
+}) {
+  final r = citizenDeadlineOrReason(
+    application: application,
+    published: published,
+  );
+  return r is CitizenDeadline ? r : null;
+}
+
+/// 마감([CitizenDeadline]) 또는 읽지 않은 사유(String).
+/// 운영 자료 점검(tool/deadline_report_test.dart)이 제외 사유를 세는 데 쓴다.
+Object citizenDeadlineOrReason({
+  Iterable<String> application = const [],
+  DateTime? published,
+}) {
+  if (application.any((t) => t.contains('주차') || _yearWord.hasMatch(t))) {
+    return '주차·연도 수식어';
+  }
+  if (application.any(_openEnd.hasMatch)) return '열린 끝(마감 시·소진·선착순·상시·충원)';
+  // 게시일이 없으면 연도 없는 월·일의 연도를 다른 글에서 빌려 오지 않는다.
+  final r = _read(application, published, published != null);
+  if (r.unsure) return '연도를 정할 수 없거나 앞 날짜 없는 일';
+  if (r.marks.isEmpty) return '날짜 없음';
+  if (r.open) return '시작만 있음';
+  if (r.marks.length != r.dates.length) return '기간으로 계산한 끝(N일간)';
+  if (r.marks.any((m) => m.month)) return '일 없이 월만 있음';
+  // 원문의 날짜와 요일이 어긋나면 어느 쪽이 맞는지(또는 연도를 맞게 정했는지) 알 수 없다.
+  if (!r.marks.every(_weekdayMatches)) return '날짜와 요일 불일치';
+  CitizenDeadline? found;
+  for (var i = 0; i < r.marks.length; i++) {
+    final m = r.marks[i];
+    if (!m.end) {
+      // 끝이 아닌 날짜는 바로 다음 끝 날짜의 시작일 때만 받아들인다(공고일·발표일이 섞이면 읽지 않는다).
+      final next = i + 1 < r.marks.length ? r.marks[i + 1] : null;
+      if (next == null ||
+          !next.end ||
+          !(next.ranged || _start.hasMatch(m.rest))) {
+        return '끝으로 표시된 날짜 없음';
+      }
+      continue;
+    }
+    final start = i > 0 && !r.marks[i - 1].end ? r.marks[i - 1].date : null;
+    if (start != null && start.isAfter(m.date)) return '시작이 끝보다 늦음';
+    // 연도 없는 끝을 다음 해로 넘겨 읽었는데 거의 한 해면 원문 오타일 수 있다('11. 2.~10. 25.').
+    if (start != null &&
+        !m.yeared &&
+        m.date.year > start.year &&
+        m.date.difference(start).inDays >= 300) {
+      return '해를 넘겨 읽은 끝이 너무 멂';
+    }
+    var end = m.date, timed = false;
+    final clock = _endClock.firstMatch(m.rest);
+    if (clock != null) {
+      var hour = int.parse(clock.namedGroup('h')!);
+      final minute = int.parse(
+        clock.namedGroup('m') ?? clock.namedGroup('n') ?? '0',
+      );
+      final half = clock.namedGroup('ap');
+      if (half == '오후' && hour < 12) hour += 12;
+      if (half == '오전' && hour == 12) hour = 0;
+      // 0시 마감은 그날 시작인지 그날 끝인지 원문만으로 알 수 없다.
+      if (hour == 0 && minute == 0) return '마감 시각 0시';
+      // 24:00은 그날 끝이라 날짜만 쓴다.
+      if (hour < 24 && minute < 60) {
+        end = end.add(Duration(hours: hour, minutes: minute));
+        timed = true;
+      }
+    }
+    final one = (end: end, timed: timed, start: start);
+    final before = found;
+    if (before == null) {
+      found = one;
+      continue;
+    }
+    // 같은 기간을 다시 적은 것만 합친다. 날짜나 시각이 다르면 서로 다른 회차다.
+    if (DateTime.utc(before.end.year, before.end.month, before.end.day) !=
+            m.date ||
+        (start != null && before.start != null && start != before.start) ||
+        (timed && before.timed && end != before.end)) {
+      return '서로 다른 회차';
+    }
+    found = (
+      end: before.timed ? before.end : end,
+      timed: before.timed || timed,
+      start: before.start ?? start,
+    );
+  }
+  return found!;
+}
+
+/// 원문에 적힌 날짜 하나. end면 끝 날짜(ranged면 바로 앞 '~'로 이어진 끝), month면 일 없이 월만,
+/// yeared면 연도가 함께 적혀 있었다. rest는 날짜 바로 뒤 글(요일·마감 시각을 읽는다).
+typedef _Mark = ({
+  DateTime date,
+  bool end,
+  bool ranged,
+  bool month,
+  bool yeared,
+  String rest,
+});
+
+// 날짜 뒤 요일: '(금)', '(금요일)', '금요일'.
+final _weekday = RegExp(
+  r'^\.?\s*(?:\(\s*([월화수목금토일])(?:요일)?\s*\)|([월화수목금토일])요일)',
+);
+bool _weekdayMatches(_Mark m) {
+  final w = _weekday.firstMatch(m.rest);
+  return w == null || '월화수목금토일'.indexOf(w[1] ?? w[2]!) + 1 == m.date.weekday;
+}
+
+// 끝 날짜 바로 뒤의 마감 시각: '(금) 18:00까지', '. 18시', '(화) 09:00 ~ 18:00'(접수 시간대의 끝).
+// 바로 '까지'가 붙지 않았는데 뒤에 다른 시각이 더 있거나('09:00부터 18:00까지', '09:00~12:00, 13:00~18:00')
+// 시작 표시가 붙으면 어느 것이 마감 시각인지 모르므로 읽지 않는다(날짜만 써서 그날 끝까지로 본다).
+const _clock = r'(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?:\s*\d{1,2}\s*분)?)';
+final _endClock = RegExp(
+  r'^\.?\s*(?:\([^)]*\))?\.?\s*'
+  '(?:$_clock\\s*[~∼〜-]\\s*)?'
+  r'(?<ap>오전|오후)?\s*(?<h>\d{1,2})\s*(?::\s*(?<m>\d{2})|시(?:\s*(?<n>\d{1,2})\s*분)?)'
+  r'(?!\s*(?:부터|[~∼〜-]))(?=\s*까지|(?![\s\S]*\d\s*(?::\s*\d{2}|시)))',
+);
+
 final _yearWord = RegExp(r'익년|내년|명년|이듬해|다음\s*해|차년도');
 final _recurring = RegExp(r'매주|매월|매일|매년|상시|상설|연중|수시');
 final _openEnd = RegExp(r'마감\s*시|소진|선착순|상시|수시|연중|충원');
@@ -101,12 +239,11 @@ final _token = RegExp(
 /// ended면 끝 날짜(바로 앞에 '~' 또는 뒤에 '까지', 또는 'N일간')를 하나라도 읽었고,
 /// open이면 시작만 적힌 날짜 다음 날짜가 끝이 아니었다(언제 끝나는지 모른다).
 /// [dated]면 [published]가 원문 게시일이다(아니면 다른 글의 연도로 정한 대체값).
-({List<DateTime> dates, bool unsure, bool ended, bool open}) _read(
-  Iterable<String> texts,
-  DateTime? published,
-  bool dated,
-) {
+/// marks는 원문에 적힌 날짜마다의 표식이다('N일간'으로 계산한 끝은 dates에만 있다).
+({List<DateTime> dates, List<_Mark> marks, bool unsure, bool ended, bool open})
+_read(Iterable<String> texts, DateTime? published, bool dated) {
   final dates = <DateTime>[];
+  final marks = <_Mark>[];
   var unsure = false, ended = false, open = false;
   DateTime? prev; // 바로 앞에 읽은 날짜
   DateTime? earliest; // 지금까지 읽은 가장 이른 날짜
@@ -122,15 +259,21 @@ final _token = RegExp(
       if (m.namedGroup('tm') != null) continue;
       final gap = text.substring(from, m.start);
       final rest = text.substring(m.end);
-      final end =
-          (leading && carryRange) ||
-          _rangeTail.hasMatch(gap) ||
-          _until.hasMatch(rest);
+      final ranged = (leading && carryRange) || _rangeTail.hasMatch(gap);
+      final end = ranged || _until.hasMatch(rest);
       leading = false;
       from = m.end;
       String? g(String name) => m.namedGroup(name);
 
-      void add(DateTime d, {bool month = false}) {
+      void add(DateTime d, {bool month = false, bool yeared = false}) {
+        marks.add((
+          date: d,
+          end: end,
+          ranged: ranged,
+          month: month,
+          yeared: yeared,
+          rest: rest,
+        ));
         monthly = month;
         // 시작만 적힌 날짜 다음 날짜가 끝이 아니면('12/10부터 운영, 12/12 선정 발표') 끝을 모른다.
         if (starting && !end) open = true;
@@ -163,10 +306,10 @@ final _token = RegExp(
             ? (g('yy')!, g('ym2'), g('yd'))
             : (g('zy')!, g('zm'), g('zd'));
         final date = _date(_year(y), mo, d);
-        if (date != null) add(date);
+        if (date != null) add(date, yeared: true);
       } else if (g('ny') != null) {
         final date = _monthEnd(_year(g('ny')!), g('nm'));
-        if (date != null) add(date, month: true);
+        if (date != null) add(date, month: true, yeared: true);
       } else if (g('mm') != null || g('mo') != null) {
         final mo = int.parse(g('mm') ?? g('mo')!);
         final day = g('md') == null ? 1 : int.parse(g('md')!);
@@ -230,7 +373,7 @@ final _token = RegExp(
   }
   // 시작만 적힌 날짜로 항목이 끝났다('2026. 11. 30.(월)부터').
   if (starting) open = true;
-  return (dates: dates, unsure: unsure, ended: ended, open: open);
+  return (dates: dates, marks: marks, unsure: unsure, ended: ended, open: open);
 }
 
 int _year(String text) {
