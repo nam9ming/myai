@@ -10,6 +10,9 @@ from uuid import UUID
 
 # 첨부 근거 제안(citizen-attachment-evidence.md). 기대값은 공개 응답이 아니라 비공개 검토본 고정본
 # (examples/citizen-attachment-review.json, revision별)에서 가져온다. 기존 상세 예제는 첨부 정보가 없는 기존 공개본이다.
+# 이 검사는 제안의 의미를 고정하는 예시 검증기다. 실제 강제는 Java 발행 단계(CitizenPublicationContent.snapshot())가 맡는다.
+# publish=True(새 발행 검증): 이번에 발행하는 상태에만 정책(링크 query·개인정보·길이·장소 쌍 필수)을 더한다.
+# publish=False(조회 검증): 이력·복구 상태를 포함해 모든 상태에 구조·참조·검토본 대조·Java 링크 형식만 본다.
 ATTACHMENT_EXAMPLES = ["citizen-attachment-namphung", "citizen-attachment-partial", "citizen-attachment-forms", "citizen-attachment-conflict"]
 CITIZEN_FACTS = ("application_period occurrences regions locations residency_requirement target eligibility "
                  "application_method preparation cost recruitment lifecycle").split()
@@ -35,14 +38,17 @@ QUOTE_LIMIT, NOTICE_QUOTE_LIMIT, NOTE_LIMIT = 300, 2000, 200  # 첨부 인용 1�
 FULL_DATE = re.compile(r"(?<!\d)(?:(20\d\d)\s*(?:[.-]|년)\s*(\d{1,2})\s*(?:[.-]|월)\s*(\d{1,2})|((?:19|20)\d\d)(\d\d)(\d\d))(?!\d)")
 
 
+MISSING_LEGACY = ("확인한 자료에 미기재", "원문에 첨부파일이 있다면 함께 확인해 주세요.")
+
+
 def missing_text(field, attachments):
-    """not_stated 사실의 화면 문구. 제안서의 '확인 필요'와 '미기재' 결정 규칙과 같다."""
+    """not_stated 사실의 화면 (문구, 안내). 제안서의 '확인 필요'와 '미기재' 결정 표와 같다."""
     if field["knowledge"] != "not_stated":
         return None
-    if attachments is None:  # 키 생략과 null은 같다: 첨부 정보가 없는 기존 공개본의 지금 화면 문구를 유지한다.
-        return "확인한 자료에 미기재(첨부 확인 여부 모름)"
+    if attachments is None:  # 키 생략과 null은 같다: 지금 화면의 문구와 첨부 안내를 그대로 둔다.
+        return MISSING_LEGACY
     complete = all(a["read_status"] == "read" and a["disclosure"] == "public" for a in attachments)
-    return "확인한 자료에 미기재" if complete else "첨부파일 확인 필요"
+    return ("확인한 자료에 미기재", None) if complete else ("첨부파일 확인 필요", None)
 
 
 def full_dates(text):
@@ -73,8 +79,12 @@ def private_free(text):
     return not PRIVATE.search(text)
 
 
+def text_or_none(value):
+    return value is None or type(value) is str and bool(value.strip())
+
+
 def public_text(value, limit):
-    return value is None or type(value) is str and value.strip() and len(value) <= limit and private_free(value)
+    return text_or_none(value) and (value is None or len(value) <= limit and private_free(value))
 
 
 def java_url(url):
@@ -131,7 +141,7 @@ def check_review(review, texts):
     return restricted
 
 
-def check_fact(value, evidence_ids, allow_places=False, purpose_required=False):
+def check_fact(value, evidence_ids, publish, allow_places=False, purpose_required=False):
     base = {"value", "knowledge", "evidence_ids", "reason"}
     assert base <= set(value) <= base | {"purpose", "check_note"} | ({"place_purposes"} if allow_places else set())
     assert value["knowledge"] in {"known", "not_stated", "ambiguous", "not_applicable"}
@@ -140,8 +150,10 @@ def check_fact(value, evidence_ids, allow_places=False, purpose_required=False):
         assert value["value"] is not None and value["evidence_ids"]
     else:
         assert value["value"] is None and value["reason"]
-    assert value["reason"] is None or private_free(value["reason"])
-    assert public_text(value.get("purpose"), 100) and public_text(value.get("check_note"), NOTE_LIMIT)
+    assert text_or_none(value.get("purpose")) and text_or_none(value.get("check_note"))
+    if publish:  # 새 발행: 설명 문구의 개인정보·길이
+        assert value["reason"] is None or private_free(value["reason"])
+        assert public_text(value.get("purpose"), 100) and public_text(value.get("check_note"), NOTE_LIMIT)
     assert not purpose_required or value.get("purpose")
     assert not value.get("check_note") or value["knowledge"] == "known"
 
@@ -177,7 +189,7 @@ def check_locator(locator):
 
 def check_public_state(notice, sources, review, texts, legacy_keys, publish):
     """공개 상태 하나(현행 상세 또는 이력의 before·after)를 그 revision의 비공개 검토본과 대조한다.
-    publish=True는 이번에 새로 발행하는 상태로, 새 발행 시점 정책(링크 query·장소 코드 필수)까지 적용한다."""
+    publish=True는 이번에 새로 발행하는 상태로, 새 발행 정책(링크 query·개인정보·길이·장소 쌍 필수)까지 적용한다."""
     restricted = check_review(review, texts)
     assert review["event_id"] == notice["event_id"]
     assert legacy_keys <= set(notice) <= legacy_keys | {"attachments", "other_periods"}
@@ -190,7 +202,8 @@ def check_public_state(notice, sources, review, texts, legacy_keys, publish):
         assert set(source) == SOURCE_KEYS and all(set(check) == CHECK_KEYS for check in source["checks"])
         assert source["document_version_id"] not in refs
         refs[source["document_version_id"]] = source
-        assert source["text_sha256"] == texts[source["document_version_id"]]["text_sha256"]
+        fixed = texts[source["document_version_id"]]
+        assert source["text_sha256"] == fixed["text_sha256"] and source["document_id"] == fixed["document_id"]
         assert java_url(source["official_url"]) and (not publish or publish_url(source["official_url"]))
     assert list(refs) == sorted(refs) and set(refs) == set(versions)
     assert set(versions) == set(review["source_version_ids"]) - restricted  # 공개 출처 = 검토본 출처 − 공개 제한 문서
@@ -206,7 +219,8 @@ def check_public_state(notice, sources, review, texts, legacy_keys, publish):
         assert item["read_status"] in {"read", "partial", "failed", "unread"}
         assert item["disclosure"] in {"public", "restricted"}
         assert (item["status_reason"] is None) == (item["read_status"] == "read" and item["disclosure"] == "public")
-        assert public_text(item["status_reason"], NOTE_LIMIT) and public_text(item["file_name"], 255)
+        assert text_or_none(item["status_reason"]) and text_or_none(item["file_name"])
+        assert not publish or public_text(item["status_reason"], NOTE_LIMIT) and public_text(item["file_name"], 255)
         assert item["file_sha256"] is None or re.fullmatch("[0-9a-f]{64}", item["file_sha256"])
         url = item["official_url"]
         assert url is None or java_url(url) and (not publish or publish_url(url))
@@ -225,41 +239,62 @@ def check_public_state(notice, sources, review, texts, legacy_keys, publish):
         start, end = item["start_char"], item["end_char"]
         assert type(start) is int and type(end) is int and 0 <= start < end <= len(block)  # Java도 범위 밖을 거부한다
         assert block[start:end] == item["quote"]
-        if item["document_version_id"] in attached:  # 첨부 근거: 위치 필수, 길이·개인정보 기준
-            assert item.get("locator") is not None and public_text(item["quote"], QUOTE_LIMIT)
+        if item["document_version_id"] in attached:  # 첨부 근거: 위치 필수, 새 발행이면 길이·개인정보 기준
+            assert item.get("locator") is not None and (not publish or public_text(item["quote"], QUOTE_LIMIT))
             attachment_quotes += len(item["quote"])
         if item.get("locator") is not None:
             check_locator(item["locator"])
-    assert attachment_quotes <= NOTICE_QUOTE_LIMIT
+    assert not publish or attachment_quotes <= NOTICE_QUOTE_LIMIT
     assert not restricted & (set(refs) | {item["document_version_id"] for item in notice["evidence"]})
     for name in CITIZEN_FACTS:
-        check_fact(notice[name], set(evidence), allow_places=name == "locations")
+        check_fact(notice[name], set(evidence), publish, allow_places=name == "locations")
     for period in periods or []:
-        check_fact(period, set(evidence), purpose_required=True)
+        check_fact(period, set(evidence), publish, purpose_required=True)
         assert period["knowledge"] in {"known", "ambiguous"}
     check_places(notice["locations"], evidence, publish)
     forms = {version for version, item in attached.items() if item["role"] == "form"}
     for value in [notice[name] for name in CITIZEN_FACTS] + (periods or []):
         if value["knowledge"] == "known":  # 빈 서식의 예시 날짜·빈칸은 사실값 근거가 아니다.
             assert not {evidence[i]["document_version_id"] for i in value["evidence_ids"]} & forms
-    document_of = {version: source["document_id"] for version, source in refs.items()}
+    document_of = {version: texts[version]["document_id"] for version in refs}  # D03 고정본의 버전→문서 매핑
     public_documents = set(document_of.values())
     links = {link["document_id"]: link for link in notice["document_links"]}
     assert len(links) == len(notice["document_links"]) and set(links) == public_documents
     for link in links.values():
+        assert set(link) == {"document_id", "role", "evidence_ids"}
         assert link["role"] in {"original", "correction", "cancellation", "repost"} and link["evidence_ids"]
         assert all(document_of[evidence[i]["document_version_id"]] == link["document_id"] for i in link["evidence_ids"])
+    for version, item in attached.items():  # 첨부 문서의 역할은 부모 본문 문서의 역할을 따른다
+        assert links[document_of[version]]["role"] == links[document_of[item["parent_document_version_id"]]]["role"]
     for relation in notice["relations"]:  # 관계 양끝도 공개 문서 안에 있어야 한다(제한 문서 금지)
-        assert set(relation) == RELATION_KEYS and private_free(relation["reason"])
+        assert set(relation) == RELATION_KEYS and (not publish or private_free(relation["reason"]))
         assert {relation["from_document_id"], relation["to_document_id"]} <= public_documents
     return evidence
 
 
+def is_new_publication(detail):
+    """이 응답의 현행 상태가 이번 발행으로 생긴 것인지(마지막 감사가 publish이고 그 after가 현행). 복구(rollback)는 아니다."""
+    entries = detail["history"]["entries"]
+    return bool(entries) and entries[-1]["action"] == "publish" and entries[-1]["after"] == {"notice": detail["notice"], "sources": detail["sources"]}
+
+
+def check_shared_disclosure(revision_ids, reviews, texts):
+    """같은 공개본에 들어갈 revision들: 같은 문서 버전의 공개 결정이 서로 다르면 발행 전에 거부한다."""
+    restricted, public = set(), set()
+    for revision in revision_ids:
+        hidden = check_review(reviews[revision], texts)
+        restricted |= hidden
+        public |= set(reviews[revision]["source_version_ids"]) - hidden
+    assert not restricted & public
+
+
 def check_history(history, notice, reviews, texts, legacy_keys):
-    """백엔드가 돌려주는 과거→현재 순서의 공개 이력. 모든 before·after에 check_public_state를 똑같이 적용한다."""
+    """백엔드가 돌려주는 과거→현재 순서의 공개 이력. 모든 before·after에 같은 조회 검증(check_public_state)을 적용한다.
+    과거 공개본의 개인정보·새 링크 정책은 조회 시 막지 않고 배포 전 전수 대조에서 판정·기록한다."""
     assert history["status"] == "available" and type(history["entries"]) is list  # 빈 entries도 정상
     previous_time, previous_after = None, None
     for index, entry in enumerate(history["entries"]):
+        assert set(entry) == {"kind", "snapshot_id", "published_at", "action", "before", "after"}
         before, after = entry["before"], entry["after"]
         assert {"first_observed": before is None and after is not None, "observed": before is None,
                 "changed": before is not None and after is not None, "withdrawn": before is not None and after is None,
@@ -270,10 +305,10 @@ def check_history(history, notice, reviews, texts, legacy_keys):
         previous_time, previous_after = published, after
         for state in [before, after]:
             if state is not None:
+                assert set(state) == {"notice", "sources"}
                 revision = state["notice"]["revision_id"]
                 assert state["notice"]["event_id"] == notice["event_id"] and revision in reviews
-                check_public_state(state["notice"], state["sources"], reviews[revision], texts, legacy_keys,
-                                   publish=revision == notice["revision_id"])
+                check_public_state(state["notice"], state["sources"], reviews[revision], texts, legacy_keys, publish=False)
 
 
 def check_attachment_examples(data, legacy_documents):
@@ -298,7 +333,7 @@ def check_attachment_examples(data, legacy_documents):
         elif variant == "empty":
             notice["attachments"] = notice["other_periods"] = review["attachments"] = []
         check_public_state(notice, legacy_detail["sources"], review, texts, legacy_keys, publish=True)
-        expected = "확인한 자료에 미기재" if variant == "empty" else "확인한 자료에 미기재(첨부 확인 여부 모름)"
+        expected = ("확인한 자료에 미기재", None) if variant == "empty" else MISSING_LEGACY
         assert missing_text(notice["cost"], notice.get("attachments")) == expected
         assert last_date(notice) == last_date(legacy)
     check_history(legacy_detail["history"], legacy, reviews, texts, legacy_keys)
@@ -309,17 +344,30 @@ def check_attachment_examples(data, legacy_documents):
         assert envelope["schema_version"] == "citizen-api-v1" and str(UUID(envelope["snapshot_id"])) == envelope["snapshot_id"]
         assert set(envelope["data"]) == {"created_at", "data_kind", "mode", "timezone", "notice", "sources", "history"}
         notice, sources = envelope["data"]["notice"], envelope["data"]["sources"]
-        assert set(notice) == legacy_keys | {"attachments", "other_periods"} and notice["revision_id"] in reviews
-        notices[name] = notice, check_public_state(notice, sources, reviews[notice["revision_id"]], texts, legacy_keys, publish=True)
+        publish = is_new_publication(envelope["data"])
+        assert notice["revision_id"] in reviews and (not publish or set(notice) == legacy_keys | {"attachments", "other_periods"})
+        notices[name] = notice, check_public_state(notice, sources, reviews[notice["revision_id"]], texts, legacy_keys, publish)
         check_history(envelope["data"]["history"], notice, reviews, texts, legacy_keys)
+    # 같은 공개본 안 공유 문서의 공개 결정(공지 두 건): 'accept'는 통과, 'reject'는 발행 전 거부여야 한다.
+    for candidate in data["citizen-attachment-shared-document"]["candidates"]:
+        try:
+            check_shared_disclosure(candidate["revision_ids"], reviews, texts)
+        except AssertionError as error:
+            assert candidate["expect"] == "reject" and "not restricted & public" in traceback.extract_tb(error.__traceback__)[-1].line
+        else:
+            assert candidate["expect"] == "accept", candidate["label"]
 
     def items(notice_evidence, field):
         notice, evidence = notice_evidence
         return {(evidence[i].get("locator") or {}).get("item") for i in field["evidence_ids"]}
 
-    namphung = notices["citizen-attachment-namphung"]
-    notice = namphung[0]
-    assert notice["event_id"] == "00505ed0-15f9-5a31-b7ab-684aa9b6d60b"
+    # 남풍저수지 인수 값은 제안 revision의 상태에서 본다(복구로 현행이 과거 상태여도 같은 상태를 이력에서 찾는다).
+    entries = data["citizen-attachment-namphung"]["data"]["history"]["entries"]
+    assert [e["kind"] for e in entries[:2]] == ["first_observed", "changed"]  # 과거(첨부 정보 없음) → 현재
+    assert "attachments" not in entries[0]["after"]["notice"]
+    notice = entries[1]["after"]["notice"]
+    namphung = notice, {item["evidence_id"]: item for item in notice["evidence"]}
+    assert notice["event_id"] == "00505ed0-15f9-5a31-b7ab-684aa9b6d60b" and notice["revision_id"] == "a77a0000-0000-4000-8000-000000000002"
     attachment = notice["attachments"][0]
     assert attachment["file_name"] == "주민공고문(남풍저수지).hwpx" and attachment["read_status"] == "read"
     assert attachment["official_url"] is None  # 재접근을 확인하지 못한 직접 내려받기 주소는 싣지 않는다
@@ -340,25 +388,25 @@ def check_attachment_examples(data, legacy_documents):
     assert not last_date(notice) < datetime(2026, 12, 12).date() and last_date(notice) < datetime(2026, 12, 13).date()
     for other, _ in notices.values():
         assert last_date(other) is None or last_date(other) < end
-    assert missing_text(notice["cost"], notice["attachments"]) == "확인한 자료에 미기재"
-    entries = data["citizen-attachment-namphung"]["data"]["history"]["entries"]
-    assert [e["kind"] for e in entries] == ["first_observed", "changed"]  # 과거(첨부 정보 없음) → 현재
-    assert "attachments" not in entries[0]["after"]["notice"] and entries[1]["after"]["notice"] == notice
+    assert missing_text(notice["cost"], notice["attachments"]) == ("확인한 자료에 미기재", None)
     partial = notices["citizen-attachment-partial"][0]
-    assert missing_text(partial["cost"], partial["attachments"]) == "첨부파일 확인 필요"
+    assert missing_text(partial["cost"], partial["attachments"]) == ("첨부파일 확인 필요", None)
     assert partial["application_method"]["knowledge"] == "ambiguous" and partial["application_period"]["knowledge"] == "known"
     assert {a["read_status"] for a in partial["attachments"]} == {"read", "partial", "failed", "unread"}
     assert reviews[partial["revision_id"]]["restricted_document_version_ids"] and partial["attachments"][3]["file_name"] is None
     forms = notices["citizen-attachment-forms"][0]
-    assert missing_text(forms["cost"], forms["attachments"]) == "확인한 자료에 미기재"
+    assert missing_text(forms["cost"], forms["attachments"]) == ("확인한 자료에 미기재", None)
     assert [a["role"] for a in forms["attachments"]].count("form") == 2
     assert [pair["code"] for pair in forms["locations"]["place_purposes"]] == ["event_venue", "application_office"]
     # 공개 제한 첨부가 하나라도 있으면 '미기재'를 확정하지 않는다.
-    assert missing_text(forms["cost"], forms["attachments"] + [partial["attachments"][3]]) == "첨부파일 확인 필요"
+    assert missing_text(forms["cost"], forms["attachments"] + [partial["attachments"][3]]) == ("첨부파일 확인 필요", None)
     conflict, conflict_evidence = notices["citizen-attachment-conflict"]
     disputed = conflict["application_period"]
     assert disputed["knowledge"] == "ambiguous" and conflict["relations"][0]["type"] == "corrects"
     assert len({conflict_evidence[i]["document_version_id"] for i in disputed["evidence_ids"]}) >= 2
+    # 상충하는 두 마감일(12. 12.·12. 19.)이 각각 자기 근거 ID로 남아 있어야 한다.
+    ends = {day for i in disputed["evidence_ids"] for day in full_dates(conflict_evidence[i]["quote"])}
+    assert {datetime(2026, 12, 12).date(), datetime(2026, 12, 19).date()} <= ends
 
 
 # ---- 자체 시험: 부정 사례는 정해 둔 assert 줄에서 실패해야 하고, 긍정 사례는 통과해야 한다.
@@ -477,15 +525,36 @@ NEGATIVE_CASES = [
         "restricted_document_version_ids", ["dc3b4c5e-f7a2-571a-b289-326e44defb1f"]), "- restricted"),
     ("이력 sources에 비공개 키", _old_state(lambda state: state["sources"][0].__setitem__("raw_asset_path", "collection-gosi/x.html")),
      "set(source) == SOURCE_KEYS"),
-    ("이력 before에 개인정보", _old_state(lambda state: state["notice"]["regions"].__setitem__("check_note", PHONE)),
-     "public_text(value.get(\"check_note\")"),
     ("현재→과거 이력 순서", lambda d: _example(d, "namphung")["history"]["entries"].reverse(), "previous_time <= published"),
     ("표 칸 행 누락", lambda d: _notice(d, "partial")["evidence"][4]["locator"].__setitem__("row", None), "None not in cell"),
     ("서식 근거로 사실값", _set_fact("forms", "preparation", "참가 신청서", ["att2-title"]), "& forms"),
     ("충돌 근거 한쪽만", lambda d: _notice(d, "conflict")["application_period"].__setitem__("evidence_ids", ["corr-body"]), ">= 2"),
+    ("충돌의 옛 마감일 근거 빠짐", lambda d: _notice(d, "conflict")["application_period"].__setitem__(
+        "evidence_ids", ["orig-body", "corr-body"]), "datetime(2026, 12, 19).date()} <= ends"),
+    ("첨부 역할이 부모와 다름", lambda d: _notice(d, "conflict")["document_links"][3].__setitem__("role", "original"),
+     "links[document_of[version]][\"role\"] =="),
+    ("document_links에 허용 밖 키", lambda d: _notice(d, "namphung")["document_links"][0].__setitem__("raw_asset_path", "x"),
+     "set(link) == {\"document_id\", \"role\", \"evidence_ids\"}"),
+    ("출처 document_id가 D03 매핑과 다름", lambda d: _example(d, "partial")["sources"][0].__setitem__(
+        "document_id", "40000000-0000-4000-8000-000000000999"), "source[\"document_id\"] == fixed[\"document_id\"]"),
+    ("이력 상태에 허용 밖 키", _old_state(lambda state: state.__setitem__("reviewer_id", "x")), "set(state) == {\"notice\", \"sources\"}"),
 ]
+def _restore_old_with_service_key(data):
+    """과거 공개본(서비스 키 든 출처 주소)을 복구해 현행이 된 응답: 조회 검증만 받으므로 통과해야 한다."""
+    _old_state(lambda state: state["sources"][0].__setitem__("official_url", GOSI + "&serviceKey=x"))(data)
+    detail = _example(data, "namphung")
+    entries = detail["history"]["entries"]
+    old = json.loads(json.dumps(entries[0]["after"]))
+    entries.append({"kind": "changed", "snapshot_id": entries[0]["snapshot_id"], "published_at": "2026-12-06T00:00:00Z",
+                    "action": "rollback", "before": json.loads(json.dumps(entries[1]["after"])), "after": old})
+    detail["notice"], detail["sources"] = json.loads(json.dumps(old["notice"])), json.loads(json.dumps(old["sources"]))
+
+
 POSITIVE_CASES = [
     ("빈 이력", lambda d: _example(d, "partial")["history"].__setitem__("entries", [])),
+    ("과거 공개본을 복구해 현행이 돼도 조회 검증만 적용", _restore_old_with_service_key),
+    ("과거 공개본의 개인정보 패턴은 조회 시 막지 않음(배포 전 전수 대조 대상)",
+     _old_state(lambda state: state["notice"]["regions"].__setitem__("check_note", PHONE))),
     ("boardKey 든 첨부 주소", _review_attachment("partial", 0, "official_url", "https://example.org/files/1?boardKey=123")),
     ("과거 공개본에는 새 링크 정책을 소급하지 않음", _old_state(lambda state: state["sources"][0].__setitem__("official_url", GOSI + "&serviceKey=x"))),
 ]

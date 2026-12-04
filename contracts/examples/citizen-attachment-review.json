@@ -185,6 +185,54 @@
         }
       ]
     },
+    "40000000-0000-4000-8000-000000000305": {
+      "event_id": "40000000-0000-4000-8000-000000000304",
+      "source_version_ids": [
+        "40000000-0000-4000-8000-000000000002",
+        "40000000-0000-4000-8000-000000000042"
+      ],
+      "restricted_document_version_ids": [],
+      "attachments": [
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+          "position": 1,
+          "file_name": "참가자명단(합성).hwp",
+          "public_file_name": "참가자명단(합성).hwp",
+          "official_url": null,
+          "file_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+          "document_version_id": "40000000-0000-4000-8000-000000000042",
+          "role": "other",
+          "read_status": "read",
+          "disclosure": "public",
+          "status_reason": null
+        }
+      ]
+    },
+    "40000000-0000-4000-8000-000000000405": {
+      "event_id": "40000000-0000-4000-8000-000000000404",
+      "source_version_ids": [
+        "40000000-0000-4000-8000-000000000002",
+        "40000000-0000-4000-8000-000000000042"
+      ],
+      "restricted_document_version_ids": [
+        "40000000-0000-4000-8000-000000000042"
+      ],
+      "attachments": [
+        {
+          "parent_document_version_id": "40000000-0000-4000-8000-000000000002",
+          "position": 1,
+          "file_name": "참가자명단(합성).hwp",
+          "public_file_name": null,
+          "official_url": null,
+          "file_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+          "document_version_id": "40000000-0000-4000-8000-000000000042",
+          "role": "other",
+          "read_status": "read",
+          "disclosure": "restricted",
+          "status_reason": "개인정보가 있어 파일명과 내용을 공개하지 않습니다."
+        }
+      ]
+    },
     "30000000-0000-4000-8000-000000000002": {
       "event_id": "20000000-0000-4000-8000-000000000004",
       "source_version_ids": [
