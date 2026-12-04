@@ -847,16 +847,6 @@ class _NoticeCardState extends State<NoticeCard> {
           '${n.agency} · ${n.districtLabelFor(widget.focus)}',
           style: type(small ? 10 : 11, color: Palette.sub),
         ),
-        if (n.otherCategories.isNotEmpty)
-          Text(
-            '관련 분야: ${n.allCategories.map((c) => categories[c] ?? c).join(', ')}',
-            style: type(small ? 10 : 11, color: Palette.sub),
-          ),
-        if (widget.note != null)
-          Text(
-            widget.note!,
-            style: type(small ? 10 : 11, color: Palette.green),
-          ),
         const SizedBox(height: 6),
         ConstrainedBox(
           constraints: BoxConstraints(
@@ -882,6 +872,20 @@ class _NoticeCardState extends State<NoticeCard> {
               ),
           ],
         ),
+        // 있을 때만 붙는 줄(관련 분야·목록에 든 이유)은 제목·상태 줄 아래에 둔다.
+        // 위에 두면 같은 줄의 옆 카드와 제목·상태 높이가 어긋난다.
+        if (n.otherCategories.isNotEmpty || widget.note != null)
+          const SizedBox(height: 6),
+        if (n.otherCategories.isNotEmpty)
+          Text(
+            '관련 분야: ${n.allCategories.map((c) => categories[c] ?? c).join(', ')}',
+            style: type(small ? 10 : 11, color: Palette.sub),
+          ),
+        if (widget.note != null)
+          Text(
+            widget.note!,
+            style: type(small ? 10 : 11, color: Palette.green),
+          ),
         const SizedBox(height: 8),
         // 분류 그림은 장식이라 신청 대상은 그대로 보여 준다(시제품 포스터 카드만 생략).
         if (n.poster == null) ...[

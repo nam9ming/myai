@@ -339,30 +339,39 @@ class _NoticeListPageState extends State<NoticeListPage> {
                 children: [
                   if (only) ...[
                     // 목록 첫머리의 건수와 보기 전환. 건수 줄과 같은 자리라 바뀌면 화면 읽기가 알린다.
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Semantics(
+                    // 넓으면 건수는 왼쪽·단추는 오른쪽 끝에 두고, 좁거나 글자가 크면 단추가 다음 줄로 내려간다.
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Semantics(
                             liveRegion: true,
                             child: Text(
                               '지난 소식 ${ended.length}건',
                               style: type(18, weight: FontWeight.w700),
                             ),
                           ),
-                        ),
-                        Flexible(
-                          child: UiButton(
-                            '지금 소식도 보기',
-                            quiet: true,
-                            onTap: () => _apply(f.copyWith(past: '1')),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: UiButton(
+                                  '지금 소식도 보기',
+                                  quiet: true,
+                                  onTap: () => _apply(f.copyWith(past: '1')),
+                                ),
+                              ),
+                              IconAction(
+                                'close',
+                                '지난 소식만 보기 해제',
+                                onTap: () => _apply(f.copyWith(past: '')),
+                              ),
+                            ],
                           ),
-                        ),
-                        IconAction(
-                          'close',
-                          '지난 소식만 보기 해제',
-                          onTap: () => _apply(f.copyWith(past: '')),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     Text(
                       '진행 일정·신청 기간이 끝난 공지를 최근에 끝난 순서로 보여요.',
@@ -393,14 +402,19 @@ class _NoticeListPageState extends State<NoticeListPage> {
                           ),
                       ],
                     ),
-                  // 신청 기간은 근거가 분명한 것만 읽으므로, 확인하지 못한 공지가 빠지거나 뒤로 간다는 것을 밝힌다.
+                  // 신청 기간은 근거가 분명한 것만 읽는다. 모집 중·마감 조회는 확인하지 못한 공지가 빠지고,
+                  // 마감순만 고르면 뒤로 간다는 것을 밝힌다.
                   if (api && !only)
-                    for (final text in [
-                      if (f.open || f.due.isNotEmpty)
-                        '신청 기간을 확인한 공지만 보여요. 확인하지 못한 공지는 빠져 있어요.',
-                      if (sort == 'deadline' && f.due.isEmpty) '아직 신청할 수 있는 공지를 마감이 가까운 순으로 먼저 보여요. 접수가 끝났거나 마감을 확인하지 못한 공지는 뒤에 있어요.',
-                    ])
-                      Text(text, style: type(12, color: Palette.sub)),
+                    if (f.open || f.due.isNotEmpty
+                            ? '신청 기간을 확인한 공지만 보여요. 확인하지 못한 공지는 빠져 있어요.'
+                            : sort == 'deadline'
+                            ? '아직 신청할 수 있는 공지를 마감이 가까운 순으로 먼저 보여요. 접수가 끝났거나 마감을 확인하지 못한 공지는 뒤에 있어요.'
+                            : null
+                        case final text?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(text, style: type(12, color: Palette.sub)),
+                      ),
                   const SizedBox(height: 16),
                   if (missing && district == citywide) ...[
                     Text(
