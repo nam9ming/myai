@@ -87,7 +87,7 @@ class _NearbyPageState extends State<NearbyPage> {
   @override
   Widget build(BuildContext context) {
     final items = (feed?.items ?? <NearbyNotice>[])
-        .where((item) => category == 'all' || item.category == category)
+        .where((item) => category == 'all' || item.hasCategory(category))
         .toList();
     final selected = items
         .where((item) => item.id == widget.selectedId)
@@ -343,7 +343,7 @@ class _NearbyPageState extends State<NearbyPage> {
               children: [
                 Expanded(
                   child: Text(
-                    categories[item.category]!,
+                    item.categoryLabel,
                     style: type(11, color: Palette.accent),
                   ),
                 ),

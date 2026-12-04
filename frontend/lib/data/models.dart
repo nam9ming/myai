@@ -94,7 +94,22 @@ class Preferences {
   };
 }
 
-class Notice {
+mixin NoticeCategories {
+  String get category;
+  List<String> get additionalCategories;
+
+  bool hasCategory(String id) =>
+      category == id || additionalCategories.contains(id);
+
+  String get categoryLabel => [
+    categories[category] ?? '분야 확인 필요',
+    for (final id in additionalCategories) categories[id]!,
+  ].join(' / ');
+}
+
+class Notice with NoticeCategories {
+  @override
+  final List<String> additionalCategories;
   final String id, category, title, agency, district, target, description;
   final num? cost;
   final String? applyStart, deadline, start, end, hours, place, poster;
@@ -115,6 +130,7 @@ class Notice {
   const Notice({
     required this.id,
     required this.category,
+    this.additionalCategories = const [],
     required this.title,
     this.agency = '',
     this.district = citywide,
@@ -230,6 +246,10 @@ class Notice {
 
     // title·categories는 사람 검토에서 확정한 값이다(FieldValue가 아님). 사실 12개만 FieldValue다.
     final categoryValues = (j['categories'] as List? ?? []).whereType<String>();
+    final mappedCategories = categoryValues
+        .map((id) => citizenCategories[id])
+        .whereType<String>()
+        .toSet();
     final ids = (j['source_version_ids'] as List? ?? [])
         .whereType<String>()
         .toSet();
@@ -250,12 +270,8 @@ class Notice {
     if (history != null) raw['citizen_history'] = history;
     return Notice(
       id: j['event_id'] as String,
-      category:
-          categoryValues
-              .map((c) => citizenCategories[c])
-              .whereType<String>()
-              .firstOrNull ??
-          'unknown',
+      category: mappedCategories.firstOrNull ?? 'unknown',
+      additionalCategories: List.unmodifiable(mappedCategories.skip(1)),
       title: j['title'] is String ? j['title'] as String : '제목 확인 필요',
       illustration: citizenIllustration(
         categoryValues,
@@ -504,7 +520,7 @@ List<Notice> filterNotices(
   final weekEnd = weekStart.add(const Duration(days: 7));
   final query = f.q.toLowerCase();
   final result = source.where((n) {
-    if (f.category != 'all' && n.category != f.category) return false;
+    if (f.category != 'all' && !n.hasCategory(f.category)) return false;
     if (query.isNotEmpty &&
         ![
           n.title,
@@ -533,7 +549,7 @@ List<Notice> filterNotices(
     return true;
   }).toList();
   int score(Notice n) =>
-      (settings.interests.contains(n.category) ? 10 : 0) +
+      (settings.interests.any(n.hasCategory) ? 10 : 0) +
       (settings.age.isNotEmpty && n.age.contains(settings.age) ? 2 : 0) -
       (n.cancelled
           ? 100

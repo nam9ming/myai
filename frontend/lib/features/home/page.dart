@@ -86,7 +86,9 @@ class HomePage extends StatelessWidget {
     // api 홈 상단 그림 카드: 교육·행사 공지 4건(분류 그림).
     final learn = app.mode == 'api'
         ? local
-              .where((n) => n.category == 'education' || n.category == 'event')
+              .where(
+                (n) => n.hasCategory('education') || n.hasCategory('event'),
+              )
               .take(4)
               .toList()
         : const <Notice>[];
@@ -101,7 +103,7 @@ class HomePage extends StatelessWidget {
         .take(mobile(context) ? 2 : 3)
         .toList();
     final traffic = local
-        .where((n) => n.category == 'traffic')
+        .where((n) => n.hasCategory('traffic'))
         .take(2)
         .toList();
     return FeedGate(
@@ -472,7 +474,6 @@ class _StripEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final env = AppContext.of(context);
     final date = showDeadline ? dateOnly(notice.deadline) : null;
-    final category = categories[notice.category];
     return Pressable(
       label: '${notice.title}, 상세 보기',
       onTap: () => env.go('/detail', {
@@ -502,8 +503,11 @@ class _StripEntry extends StatelessWidget {
                     '${date.month}월 ${date.day}일 마감',
                     style: type(11, weight: FontWeight.w600),
                   ),
-                ] else if (category != null)
-                  Text(category, style: type(11, color: Palette.sub)),
+                ] else
+                  Text(
+                    notice.categoryLabel,
+                    style: type(11, color: Palette.sub),
+                  ),
               ],
             ),
           ],

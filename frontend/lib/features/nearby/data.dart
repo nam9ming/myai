@@ -4,7 +4,9 @@ import '../../app/app_state.dart';
 import '../../core/browser.dart';
 import '../../data/models.dart';
 
-class NearbyNotice {
+class NearbyNotice with NoticeCategories {
+  @override
+  final List<String> additionalCategories;
   final String id, category, title, address, description, status;
   final double lat, lng;
   final String? start, end, sourceUrl, summaryText;
@@ -16,6 +18,7 @@ class NearbyNotice {
   const NearbyNotice({
     required this.id,
     required this.category,
+    this.additionalCategories = const [],
     required this.title,
     required this.address,
     required this.description,
@@ -119,6 +122,7 @@ class NearbyFeed {
           NearbyNotice(
             id: place.id,
             category: n.category,
+            additionalCategories: n.additionalCategories,
             title: n.title,
             address: place.label,
             description: [

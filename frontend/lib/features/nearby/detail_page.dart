@@ -65,7 +65,7 @@ class _NearbyDetailPageState extends State<NearbyDetailPage> {
             )
           else ...[
             Text(
-              '${categories[item.category]}${snapshot.data!.demo ? " · 예시" : ""}',
+              '${item.categoryLabel}${snapshot.data!.demo ? " · 예시" : ""}',
               style: type(12, color: Palette.accent),
             ),
             const SizedBox(height: 10),

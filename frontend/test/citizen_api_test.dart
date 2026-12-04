@@ -126,6 +126,33 @@ void main() {
     );
   });
 
+  test('복수 분야 공지는 각 분야에서 한 번씩 조회되고 상세 분야 순서를 보존한다', () {
+    Notice fromCategories(List<String> ids) => Notice.fromCitizen(
+      listNotice()..['categories'] = ids,
+      sources: [],
+      snapshot: 's',
+      synthetic: true,
+    );
+    final notice = fromCategories([
+      'future',
+      'education',
+      'culture',
+      'education',
+    ]);
+    expect(notice.category, 'education');
+    expect(notice.categoryLabel, '교육·배움 / 행사·문화');
+    for (final category in ['all', 'education', 'event', 'support']) {
+      final matches = filterNotices(
+        [notice],
+        NoticeQuery(category: category),
+        const Preferences(),
+        DateTime.utc(2026, 12, 4),
+      );
+      expect(matches, category == 'support' ? isEmpty : equals([notice]));
+    }
+    expect(fromCategories(['future']).categoryLabel, '분야 확인 필요');
+  });
+
   test('목록과 같은 공개본으로 상세를 받고 이력을 함께 담는다', () async {
     final browser = FakeBrowser();
     final repo = CitizenNoticeRepository(browser, baseUrl: '$base/');
@@ -390,6 +417,7 @@ void main() {
     final n = Notice(
       id: 'e1',
       category: 'event',
+      additionalCategories: const ['education'],
       title: '여러 장소 행사',
       snapshotId: 's1',
       places: const [
@@ -402,6 +430,8 @@ void main() {
       const Notice(id: 'e2', category: 'event', title: '좌표 없음'),
     ]);
     expect(feed.items.map((i) => i.id), ['p1', 'p2']);
+    expect(feed.items.where((i) => i.hasCategory('education')), hasLength(2));
+    expect(feed.items.first.categoryLabel, '행사·문화 / 교육·배움');
     expect(
       feed.items.every((i) => i.noticeId == 'e1' && i.snapshotId == 's1'),
       isTrue,

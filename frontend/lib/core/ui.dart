@@ -849,6 +849,8 @@ class _NoticeCardState extends State<NoticeCard> {
                     const SizedBox(height: 6),
                   ] else
                     const SizedBox(height: 13),
+                  if (n.additionalCategories.isNotEmpty)
+                    Text(n.categoryLabel, style: type(11, color: Palette.sub)),
                   copy,
                 ],
               )
@@ -870,7 +872,7 @@ class _NoticeCardState extends State<NoticeCard> {
                       child: Padding(
                         padding: const EdgeInsets.only(right: 35),
                         child: Text(
-                          categories[n.category] ?? '공개 정보',
+                          n.categoryLabel,
                           style: type(11, color: Palette.sub),
                         ),
                       ),

@@ -485,7 +485,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            categories[n.category] ?? '공개 소식',
+            n.categoryLabel,
             style: type(12, color: Palette.green, weight: FontWeight.w500),
           ),
           NoticeBadge(n),
