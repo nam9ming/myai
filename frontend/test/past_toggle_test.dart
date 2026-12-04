@@ -417,7 +417,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(NoticeListPage), findsNothing);
       browser.onBack = () => unawaited(pushRoute(tester, uri));
-      await tapText(tester, '목록으로');
+      // 목록에서 들어온 상세의 뒤로 단추는 '뒤로'다(직접 들어왔을 때만 '목록으로').
+      await tapText(tester, '뒤로');
       expect(listQuery(tester).past, mode);
       expect(pastBadges(tester), pastTitles);
     });
