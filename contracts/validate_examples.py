@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import traceback
 from datetime import datetime
 from urllib.parse import parse_qsl, urlsplit
 from uuid import UUID
@@ -15,12 +16,12 @@ ATTACHMENT_KEYS = {"parent_document_version_id", "position", "file_name", "offic
                    "document_version_id", "role", "read_status", "disclosure", "status_reason"}
 PLACE_PURPOSES = {"event_venue", "project_area", "application_office", "submission"}
 MAP_PURPOSES = {"event_venue", "project_area"}  # 지도 핀·동네 필터에 쓰는 장소 용도. 제출처·접수처는 상세에만.
-# 공개 응답에 남기지 않는 세션·서명·일회성·서버 내부 경로 query 키.
-UNSAFE_QUERY = {"sys_file_nm", "file_path", "jsessionid", "token", "sig", "signature", "expires", "key", "auth",
-                "x-amz-signature", "x-amz-credential", "x-amz-security-token"}
-PRIVATE = re.compile(r"(?<!\d)01[016-9]-?\d{3,4}-?\d{4}(?!\d)|(?<!\d)\d{6}-?[1-4]\d{6}(?!\d)|[\w.+-]+@[\w-]+\.[\w.]+")  # 휴대전화·주민번호·전자우편
+# 공개 응답에 남기지 않는 세션·서명·일회성·인증·서버 내부 경로 query 키(이름 일부만 맞아도 거부).
+UNSAFE_QUERY_PARTS = ("token", "sig", "session", "expire", "auth", "credential", "secret", "password", "key",
+                      "file_path", "file_nm")
+PRIVATE = re.compile(r"01[016-9]-?\d{3,4}-?\d{4}|\d{6}-?[1-4]\d{6}|[\w.+-]+@[\w-]+\.[\w.]+")  # 휴대전화·주민번호·전자우편
 QUOTE_LIMIT, NOTICE_QUOTE_LIMIT, NOTE_LIMIT = 300, 2000, 200  # 첨부 인용 1개·공지별 첨부 인용 합·설명 문구(code point)
-FULL_DATE = re.compile(r"(?<!\d)(20\d\d)\s*(?:[.-]|년)\s*(\d{1,2})\s*(?:[.-]|월)\s*(\d{1,2})(?!\d)")
+FULL_DATE = re.compile(r"(?<!\d)(?:(20\d\d)\s*(?:[.-]|년)\s*(\d{1,2})\s*(?:[.-]|월)\s*(\d{1,2})|((?:19|20)\d\d)(\d\d)(\d\d))(?!\d)")
 
 
 def missing_text(field, attachments):
@@ -42,8 +43,19 @@ def last_date(notice):
         field = notice[name]
         if field["knowledge"] == "known":
             texts += field["value"] if type(field["value"]) is list else [field["value"]]
-    dates = [datetime(int(y), int(m), int(d)).date() for text in texts for y, m, d in FULL_DATE.findall(text)]
-    return max(dates, default=None)
+    return max([day for text in texts for day in full_dates(text)], default=None)
+
+
+def full_dates(text):
+    """'2026. 12. 12.'·'2026년 12월 31일'·'2026-12-03'·'20311231'(dates.dart의 fy·cy 갈래)."""
+    days = []
+    for match in FULL_DATE.finditer(text):
+        y, m, d = match.group(1, 2, 3) if match.group(1) else match.group(4, 5, 6)
+        try:
+            days.append(datetime(int(y), int(m), int(d)).date())
+        except ValueError:
+            pass
+    return days
 
 
 def public_text(value, limit):
@@ -51,12 +63,21 @@ def public_text(value, limit):
 
 
 def public_url(url):
+    """Java(ReviewedImportReader·CitizenPublicationContent.source)와 같이 8192자 이하 http(s)·host 필수·사용자 정보 금지.
+    공백·제어 문자(URI.create 거부), 경로 매개변수(;jsessionid), 위험한 query 키 이름도 거부한다."""
+    # shortcut: query는 키 이름 부분 일치로만 거른다. 재접근 확인은 비공개 검토 기록이 맡고, 새 서명 방식이 나오면 목록에 더한다.
     if url is None:
         return True
-    parts = urlsplit(url)
-    keys = {key.lower() for key, _ in parse_qsl(parts.query, keep_blank_values=True)}
-    return (parts.scheme in {"http", "https"} and parts.hostname and ";jsessionid" not in parts.path.lower()
-            and not keys & UNSAFE_QUERY and not any(key.startswith("x-amz-") for key in keys))
+    if type(url) is not str or len(url) > 8192 or re.search(r"[\s\x00-\x1f\x7f]", url):
+        return False
+    try:
+        parts = urlsplit(url)
+        keys = [key.lower() for key, _ in parse_qsl(parts.query, keep_blank_values=True)]
+        host = parts.hostname
+    except ValueError:
+        return False
+    return (parts.scheme in {"http", "https"} and bool(host) and "@" not in parts.netloc and ";" not in parts.path
+            and not any(word in key for key in keys for word in UNSAFE_QUERY_PARTS))
 
 
 def check_fact(value, evidence_ids, name=None, purpose_required=False):
@@ -72,7 +93,8 @@ def check_fact(value, evidence_ids, name=None, purpose_required=False):
     assert public_text(value.get("purpose"), 100) and public_text(value.get("check_note"), NOTE_LIMIT)
     assert not purpose_required or value.get("purpose")
     assert not value.get("check_note") or value["knowledge"] == "known"
-    if value.get("place_purposes") is not None:  # 장소 값마다 용도 코드 하나
+    if "place_purposes" in value:  # 장소 값마다 용도 코드 하나
+        assert type(value["place_purposes"]) is list and all(type(code) is str for code in value["place_purposes"])
         values = value["value"] if type(value["value"]) is list else [value["value"]]
         assert value["knowledge"] == "known" and len(value["place_purposes"]) == len(values)
         assert set(value["place_purposes"]) <= PLACE_PURPOSES
@@ -89,8 +111,9 @@ def check_locator(locator):
     assert (locator["image"] is not None) == (locator["kind"] == "image")
 
 
-def check_attachment_notice(notice, sources, texts, legacy_keys):
-    """첨부 제안 키가 생략·null·배열인 상세 notice 하나를 검사하고 근거 사전을 돌려준다."""
+def check_attachment_notice(notice, sources, texts, legacy_keys, hidden=frozenset()):
+    """첨부 제안 키가 생략·null·배열인 공개 notice(현행·이력) 하나를 검사하고 근거 사전을 돌려준다.
+    hidden은 비공개 검토본에서 공개 제한 첨부에 연결된 D03 버전이다."""
     assert legacy_keys <= set(notice) <= legacy_keys | {"attachments", "other_periods"}
     attachments = notice.get("attachments")
     periods = notice.get("other_periods")
@@ -142,11 +165,18 @@ def check_attachment_notice(notice, sources, texts, legacy_keys):
         if item.get("locator") is not None:
             check_locator(item["locator"])
     assert attachment_quotes <= NOTICE_QUOTE_LIMIT
+    # 공개 제한 문서는 출처·인용(그리고 인용에 기대는 사실 참조)에서 모두 빠져야 한다.
+    assert not hidden & (set(refs) | {item["document_version_id"] for item in notice["evidence"]})
     for name in CITIZEN_FACTS:
         check_fact(notice[name], set(evidence), name)
     for period in periods or []:
         check_fact(period, set(evidence), purpose_required=True)
         assert period["knowledge"] in {"known", "ambiguous"}
+    locations = notice["locations"]
+    if "attachments" in notice and locations["knowledge"] == "known":  # 새 계약의 장소는 용도 코드 필수
+        assert "place_purposes" in locations
+        if re.search("제출|접수|열람", locations.get("purpose") or ""):  # 제출처·접수처 코드 누락 거부
+            assert set(locations["place_purposes"]) & {"submission", "application_office"}
     forms = {version for version, item in attached.items() if item["role"] == "form"}
     for value in [notice[name] for name in CITIZEN_FACTS] + (periods or []):
         if value["knowledge"] == "known":  # 빈 서식의 예시 날짜·빈칸은 사실값 근거가 아니다.
@@ -161,7 +191,8 @@ def check_attachment_notice(notice, sources, texts, legacy_keys):
 
 
 def check_attachment_examples(data, legacy_documents):
-    texts = {doc["document_version_id"]: doc for doc in data["citizen-attachment-sources"]["documents"]}
+    fixture = data["citizen-attachment-sources"]
+    texts = {doc["document_version_id"]: doc for doc in fixture["documents"]}
     for doc in texts.values():
         assert hashlib.sha256(doc["cleaned_text"].encode("utf-8")).hexdigest() == doc["text_sha256"]
         assert all(block["text"] in doc["cleaned_text"] for block in doc["block_index"])
@@ -174,8 +205,9 @@ def check_attachment_examples(data, legacy_documents):
     for variant, expected in [("omit", "확인한 자료에 미기재(첨부 확인 여부 모름)"), (None, "확인한 자료에 미기재(첨부 확인 여부 모름)"),
                               ([], "확인한 자료에 미기재")]:
         notice = json.loads(json.dumps(legacy))
-        if variant != "omit":
+        if variant != "omit":  # 새 계약 notice: 첨부 키가 있으면 장소 용도 코드도 있다.
             notice["attachments"], notice["other_periods"] = variant, variant
+            notice["locations"]["place_purposes"] = ["event_venue"]
         check_attachment_notice(notice, legacy_detail["sources"], texts, legacy_keys)
         assert missing_text(notice["cost"], notice.get("attachments")) == expected
         assert last_date(notice) == last_date(legacy)
@@ -189,8 +221,23 @@ def check_attachment_examples(data, legacy_documents):
         assert set(notice) == legacy_keys | {"attachments", "other_periods"}
         for source in sources:
             assert set(source) == set(legacy_detail["sources"][0])
-        notices[name] = notice, check_attachment_notice(notice, sources, texts, legacy_keys)
-        assert envelope["data"]["history"]["entries"][0]["after"] == {"notice": notice, "sources": sources}
+        review = fixture["review_attachments"][name]
+        hidden = {r["document_version_id"] for r in review if r["disclosure"] == "restricted" and r["document_version_id"]}
+        assert hidden <= set(texts)  # 비공개 검토본은 공개 제한 첨부와 D03 버전의 연결을 보존한다
+        notices[name] = notice, check_attachment_notice(notice, sources, texts, legacy_keys, hidden)
+        assert len(review) == len(notice["attachments"])
+        for r, a in zip(review, notice["attachments"]):
+            if r["disclosure"] == "public":
+                assert a == r
+            else:  # 공개본은 허용된 메타데이터만, 파일명은 공개 가능할 때만
+                assert a == {**r, "file_name": a["file_name"], "official_url": None, "file_sha256": None, "document_version_id": None}
+                assert a["file_name"] in {r["file_name"], None}
+        entries = envelope["data"]["history"]["entries"]
+        assert entries[0]["after"] == {"notice": notice, "sources": sources}
+        for entry in entries:  # 상세는 과거 공개 상태도 그대로 반환하므로 같은 공개 기준을 적용한다
+            for state in [entry["before"], entry["after"]]:
+                if state is not None:
+                    check_attachment_notice(state["notice"], state["sources"], texts, legacy_keys, hidden)
 
     def items(notice_evidence, field):
         notice, evidence = notice_evidence
@@ -213,7 +260,7 @@ def check_attachment_examples(data, legacy_documents):
     use = [p for p in notice["other_periods"] if p["purpose"] == "시설 사용 기간"]
     assert len(use) == 1 and "3" in items(namphung, use[0])
     end = datetime(2031, 12, 31).date()
-    assert [datetime(int(y), int(m), int(d)).date() for y, m, d in FULL_DATE.findall(use[0]["value"])] == [end]
+    assert full_dates(use[0]["value"]) == [end]
     # 프런트 '지난 소식 숨김'(lastDate가 오늘보다 앞이면 숨김): 시설 사용 기간은 계산에 들어가지 않는다.
     assert last_date(notice) == datetime(2026, 12, 12).date()
     assert not last_date(notice) < datetime(2026, 12, 12).date() and last_date(notice) < datetime(2026, 12, 13).date()
@@ -238,6 +285,101 @@ def check_attachment_examples(data, legacy_documents):
     disputed = conflict["application_period"]
     assert disputed["knowledge"] == "ambiguous" and conflict["relations"][0]["type"] == "corrects"
     assert len({conflict_evidence[i]["document_version_id"] for i in disputed["evidence_ids"]}) >= 2
+
+
+def _notice(data, name):
+    return data[f"citizen-attachment-{name}"]["data"]["notice"]
+
+
+def _set_fact(name, field, value, evidence):
+    return lambda data: _notice(data, name).__setitem__(field, {"value": value, "knowledge": "known", "evidence_ids": evidence, "reason": None})
+
+
+def _leak_restricted(data):
+    """공개 제한 문서(비공개 검토본에만 연결)를 공개 출처·문서 연결·인용에 남긴다."""
+    envelope = data["citizen-attachment-partial"]["data"]
+    doc = next(d for d in data["citizen-attachment-sources"]["documents"] if d["document_version_id"].endswith("000000000042"))
+    leaked = {**envelope["sources"][0], "document_id": "40000000-0000-4000-8000-000000000041",
+              "document_version_id": doc["document_version_id"], "title": "참가자명단(합성).hwp", "text_sha256": doc["text_sha256"]}
+    leaked["checks"] = [{**check, "text_sha256": doc["text_sha256"]} for check in leaked["checks"]]
+    envelope["sources"] = sorted(envelope["sources"] + [leaked], key=lambda s: s["document_version_id"])
+    notice = envelope["notice"]
+    notice["source_version_ids"].append(doc["document_version_id"])
+    notice["document_links"].append({"document_id": leaked["document_id"], "role": "original", "evidence_ids": ["leak"]})
+    block, quote = doc["block_index"][0]["text"], "가상참가자 1"
+    notice["evidence"].append({"evidence_id": "leak", "document_version_id": doc["document_version_id"], "block_id": "list",
+                               "quote": quote, "start_char": block.index(quote), "end_char": block.index(quote) + len(quote),
+                               "text_sha256": doc["text_sha256"]})
+
+
+def _history_private(data):
+    """공개 이력의 before에 개인정보가 든 과거 공개 상태를 넣는다."""
+    detail = data["citizen-attachment-namphung"]["data"]
+    before = json.loads(json.dumps({"notice": detail["notice"], "sources": detail["sources"]}))
+    before["notice"]["regions"]["check_note"] = "담당자 010-1234-5678에게 확인이 필요합니다."
+    detail["history"]["entries"].append({"kind": "changed", "snapshot_id": data["citizen-attachment-namphung"]["snapshot_id"],
+                                         "published_at": detail["created_at"], "action": "publish", "before": before,
+                                         "after": {"notice": detail["notice"], "sources": detail["sources"]}})
+
+
+def _attachment(name, index, key, value):
+    return lambda data: _notice(data, name)["attachments"][index].__setitem__(key, value)
+
+
+EMINWON = "https://eminwon.anseong.go.kr/emwp/jsp/ofr/FileDown.jsp?user_file_nm=a.hwpx&sys_file_nm=b.hwpx&file_path=/ntishome/x"
+# 부정 사례: (이름, 변형, 실패해야 하는 assert 줄의 일부). 다른 이유로 실패하면 자체 시험이 실패한다.
+NEGATIVE_CASES = [
+    ("시설 사용 기간을 진행 일정에", _set_fact("namphung", "occurrences", "사용개시일로부터 2031년 12월 31일까지", ["att1-item3"]),
+     "last_date(notice) == datetime(2026, 12, 12)"),
+    ("YYYYMMDD 2031 종료일을 진행 일정에", _set_fact("namphung", "occurrences", "20311231", ["att1-item3"]),
+     "last_date(notice) == datetime(2026, 12, 12)"),
+    ("시설 사용 종료일 틀림", lambda d: _notice(d, "namphung")["other_periods"][0].__setitem__("value", "사용개시일로부터 2031년 12월 30일까지"),
+     "full_dates(use[0][\"value\"]) == [end]"),
+    ("직접 내려받기 주소", _attachment("namphung", 0, "official_url", EMINWON), "public_url(item[\"official_url\"])"),
+    ("서비스 키 주소", _attachment("partial", 0, "official_url", "https://example.org/files/1?serviceKey=abc"),
+     "public_url(item[\"official_url\"])"),
+    ("사용자 정보 주소", lambda d: d["citizen-attachment-conflict"]["data"]["sources"][0].__setitem__(
+        "official_url", "https://user:pw@example.org/synthetic-attachment"), "public_url(source[\"official_url\"])"),
+    ("공백 든 주소", _attachment("partial", 0, "official_url", "https://example.org/files/1 2"), "public_url(item[\"official_url\"])"),
+    ("장소 용도 생략", lambda d: _notice(d, "namphung")["locations"].pop("place_purposes"), "\"place_purposes\" in locations"),
+    ("장소 용도 객체", lambda d: _notice(d, "namphung")["locations"].__setitem__("place_purposes", {"0": "submission"}),
+     "type(value[\"place_purposes\"]) is list"),
+    ("제출처를 행사장 코드로", lambda d: _notice(d, "namphung")["locations"].__setitem__("place_purposes", ["event_venue"]),
+     "{\"submission\", \"application_office\"}"),
+    ("장소 용도 개수 틀림", lambda d: _notice(d, "forms")["locations"].__setitem__("place_purposes", ["event_venue"]),
+     "len(value[\"place_purposes\"]) == len(values)"),
+    ("첨부 근거 위치 누락", lambda d: _notice(d, "namphung")["evidence"][1].pop("locator"), "item.get(\"locator\") is not None"),
+    ("인용 끝이 블록 밖", lambda d: _notice(d, "namphung")["evidence"][4].__setitem__("end_char", 999), "0 <= start < end <= len(block)"),
+    ("제한 첨부에 문서 버전", _attachment("partial", 3, "document_version_id", "40000000-0000-4000-8000-000000000042"), "== readable"),
+    ("제한 문서가 출처·인용에 남음", _leak_restricted, "not hidden &"),
+    ("제한 첨부에 파일 hash", _attachment("partial", 3, "file_sha256", "8" * 64), "item[\"file_sha256\"] is None"),
+    ("공개 첨부 파일명 없음", _attachment("partial", 0, "file_name", None), "item[\"file_name\"] is not None or not public"),
+    ("검토본과 다른 공개 첨부", _attachment("partial", 0, "file_name", "다른이름.pdf"), "assert a == r"),
+    ("판독 이유에 휴대전화", _attachment("partial", 1, "status_reason", "담당자 010-1234-5678에게 문의"), "public_text(item[\"status_reason\"]"),
+    ("이력 before에 개인정보", _history_private, "public_text(value.get(\"check_note\")"),
+    ("판독 실패인데 버전 있음", _attachment("partial", 1, "document_version_id", "40000000-0000-4000-8000-000000000012"), "== readable"),
+    ("표 칸 행 누락", lambda d: _notice(d, "partial")["evidence"][4]["locator"].__setitem__("row", None), "None not in cell"),
+    ("서식 근거로 사실값", _set_fact("forms", "preparation", "참가 신청서", ["att2-title"]), "& forms"),
+    ("충돌 근거 한쪽만", lambda d: _notice(d, "conflict")["application_period"].__setitem__("evidence_ids", ["corr-body"]), ">= 2"),
+]
+
+
+def check_negative_cases(data, legacy_documents):
+    """부정 사례가 모두 의도한 assert에서 실패하는지 확인한다(누구나 validate_examples.py로 재현)."""
+    for label, mutate, expected in NEGATIVE_CASES:
+        changed = json.loads(json.dumps(data))
+        mutate(changed)
+        for name in ATTACHMENT_EXAMPLES:  # 현행 상태를 고쳤으면 첫 이력 항목도 같이 맞춘다(다른 이유의 실패 방지)
+            detail = changed[name]["data"]
+            detail["history"]["entries"][0]["after"] = json.loads(json.dumps({"notice": detail["notice"], "sources": detail["sources"]}))
+        try:
+            check_attachment_examples(changed, legacy_documents)
+        except AssertionError as error:
+            line = traceback.extract_tb(error.__traceback__)[-1].line
+            assert expected in line, f"부정 사례 '{label}'가 다른 검사에서 실패: {line}"
+        else:
+            raise AssertionError(f"부정 사례 '{label}'가 통과함")
+    return len(NEGATIVE_CASES)
 
 
 def main():
@@ -448,7 +590,8 @@ def main():
     assert entry["snapshot_id"] == citizen_detail["snapshot_id"] and entry["published_at"] == citizen_detail["data"]["created_at"]
     assert entry["after"] == {"notice": notice, "sources": citizen_detail["data"]["sources"]}
     check_attachment_examples(data, citizen_documents)
-    print(f"PASS: {len(data)} JSON files; legacy/citizen list/detail/source/AI evidence consistent; attachment proposal checked (synthetic except Namphung sample).")
+    negatives = check_negative_cases(data, citizen_documents)
+    print(f"PASS: {len(data)} JSON files; legacy/citizen list/detail/source/AI evidence consistent; attachment proposal checked with {negatives} negative cases (synthetic except Namphung sample).")
 
 
 if __name__ == "__main__":
