@@ -211,7 +211,7 @@ python3.13 -B -m processing.collection.media store \
 
 ### 공개 공지 전체 첨부 일괄 수집·형식 판정
 
-운영 공개 API(`https://noctide.dev/api/v1/citizen/notices`)의 공지마다 원문(`sources[].official_url`)을 받아 첨부를 내려받고 공지·원문·첨부 연결 목록을 만든다. 위 `media inspect/store`의 운영자 확인 절차를 대신하지 않는 조사용 수집이며, 결과는 Git 제외 폴더에만 둔다.
+운영 공개 API(`https://noctide.dev/api/v1/citizen/notices`)의 공지마다 원문(`sources[].official_url`)을 받아 첨부를 내려받고 공지·원문·첨부 연결 목록을 만든다. 위 `media inspect/store`의 운영자 확인 절차를 대신하지 않는 조사용 수집이다. 출력은 `data/private` 바로 아래 폴더에만 쓴다. worktree에서 본 저장소의 `data/private`에 쓸 때만 `--private-root`로 그 루트를 지정한다.
 
 ```sh
 python3.13 -B -m processing.collection.attachments collect \
@@ -230,12 +230,41 @@ python3.13 -m venv .venv
 .venv/bin/python -m pip install selenium==4.54.0
 ```
 
-- 첨부 후보는 원문 종류별 기존 파서로 읽는다(시청·도서관·안성배움e·읍면동·문화도시·축제포털은 `parse_board_media`/`parse_library_media`, 고시·공고는 목록 행 대조를 뺀 `parse_gosi_attachments`, 안성배움e 강좌는 `parse_course_detail`). 기존 파서가 없는 페이지(도로 공사·청년정책·도서관 행사·아트홀 등)나 기존 파서가 거부한 페이지는 같은 내려받기 스크립트 형식(`fn_egov_downFile`, `goDownload`, `FileDown.do` 링크)만 찾는 범용 추출로 대신하고, 거부 사유를 `parser_error`에 남긴다. 행사 팝업 상세 JSON은 `attachId`·`attachFileSn`을, 행사 API 목록은 apiKey 없이 응답하지 않으므로 `--event-archive`의 보관 원본에서 제목이 같은 행의 `THUMBNAIL`을 첨부로 본다(같은 제목의 반복 행사는 첨부가 모두 같을 때만). 복지로 상세는 화면을 스크립트로 그리므로 `--welfare-archive`의 복지 API 상세(`welfare_api.parse_detail`)의 서식·자료(`basfrmList`) 주소를 첨부로 본다.
-- 원문 페이지는 `www.anseong.go.kr`·`reservation.anseong.go.kr`, 첨부는 `www.anseong.go.kr`·`eminwon.anseong.go.kr`·`www.bokjiro.go.kr`(2026-12-05 지시로 추가)만 요청하고 그 밖은 목록에만 남긴다. `collect`는 각 호스트의 robots.txt 원문 규칙을 적용해(원문을 받지 못하면 규칙 없이 진행, `robots.py`의 2026-11-29 결정) 허용된 첨부·본문 이미지만 HTTP로 받는다. 요청은 하나씩 0.8초 간격, 연결 실패·시간 초과·HTTP 5xx만 2회 다시 요청하며 리디렉션은 따르지 않는다. 파일당 한도는 기존 매체 보관과 같은 8MiB다.
-- `complete`는 1차에서 받지 못한 항목을 차례로 보완한다. robots가 막은 주소(본문 이미지 `/common/imgView.do` 등)와 HTTP 401·403·HTML 화면을 돌려준 첨부는 헤드리스 Chrome으로 받고(`fetch_method=browser`), 주소를 만들 수 없는 스크립트 링크(`no_url`)는 원문 페이지에서 표기 이름이 같은 링크 하나를 눌러 받으며(`browser_click`, 같은 이름이 여럿이면 받지 않는다), 8MiB를 넘은 첨부(`too_large`)는 같은 방법으로 50MiB 한도까지 다시 받는다(`size_limit`). 브라우저는 한 번에 한 주소, 1.5초 간격이며 요청마다 수집 폴더 안 `browser-downloads/<번호>/`를 내려받기 위치로 정해 받은 뒤 같은 SHA-256·형식 판정으로 `files/`에 옮기고 임시 폴더는 끝날 때 지운다. 내려받기가 시작되지 않고 화면에 보인 응답(이미지)은 같은 주소를 그 페이지 안 `fetch`로 다시 읽는다. 처음 `collect` 결과는 `manifest-http.jsonl`로 남기고, manifest의 `fetch_method`(`http`·`browser`·`browser_click`)·`size_limit`·`robots`(`allowed`·`disallowed`·`unavailable`)로 받은 방법과 판정을 구분한다. 브라우저와 Python의 주소 해석이 갈리지 않도록 역슬래시·공백·제어 문자·ASCII 밖 글자·사용자 정보·포트가 든 주소는 받지 않고(`rejected_url`), 검사한 https 호스트·경로·질의로 다시 조립한 주소만 연다. Chrome은 `--host-rules`로 허용 호스트(`www`·`eminwon`·`reservation.anseong.go.kr`) 밖 이름을, 닿지 않는 프록시(`--proxy-server`, 우회 목록은 허용 호스트와 `<-loopback>`)로 IP·루프백 요청을 막는다. 이동·누르기·내려받기가 끝날 때마다 화면 주소와 `chrome://downloads`의 실제 출처(리디렉션 뒤 주소)가 허용 호스트의 https인지 확인해 `final_url`에 남기고, 밖이면 파일을 버리고 `rejected_host`로 남긴다. 출처를 확인하지 않던 이전 버전으로 받은 브라우저 항목(`final_url` 없음)은 다시 받아 확인한다. `files/`의 기존 파일은 지우거나 이름을 바꾸지 않는다. manifest는 중간에 멈춰도 그때까지의 결과를 쓴다. `report`는 단계별 저장 건수(`saved_items_by_stage`)와 끝내 받지 못한 항목의 사유별 건수(`unresolved_by_reason`)를 낸다.
-- 고시·공고 첨부에는 공시송달 명단 같은 개인정보가 있을 수 있다. 파일 이름·게시판 표기·원문 제목에 `공시송달`·`명단`·`체납` 등이 보이면 `personal_data_suspected=true`를 붙이고(내용은 열지 않는다), 파일은 `data/private` 밖으로 옮기지 않는다. 보고서에는 건수만 적는다.
-- 같은 첨부 주소는 한 번만 요청하고 파일은 `files/<SHA-256>.<판정 형식>`으로 한 번만 저장한다. 부모 원문은 `pages/`, robots.txt는 `robots/`, 공개 API 응답은 `notices.json`에 둔다. `manifest.jsonl`은 공지×첨부(첨부가 없거나 원문 실패면 공지당 한 줄)마다 원문 주소·게시판 종류·첨부 순번·게시판 표기 이름·다운로드 주소·저장 경로·크기·SHA-256·응답 머리 파일 이름·형식(확장자/파일 머리/일치)·상태·사유·수집 시각을 남긴다.
-- 형식은 파일 머리와 컨테이너 표식으로 정한다(PDF `%PDF-`, OLE 서명 뒤 `HWP Document File`이면 HWP5, ZIP의 `mimetype`이 `application/hwp+zip`이면 HWPX, `[Content_Types].xml`이면 OOXML, PNG·JPEG·GIF 등). 압축은 항목 이름과 `mimetype`만 읽고 풀거나 실행하지 않으며, 일반 ZIP은 항목 이름 목록(`zip_entries`, UTF-8 표시가 없으면 CP949로 읽음)만 manifest에 남긴다. HWP 텍스트 형식(`<?xml …<HWPML`)은 `hwpml`로 따로 판정한다. HTML 화면이나 빈 응답은 저장하지 않고 `failed`로 남긴다.
+- 첨부 후보는 원문 종류별 기존 파서로 읽는다. 시청·도서관·안성배움e·읍면동·문화도시·축제포털은 `parse_board_media`/`parse_library_media`를, 고시·공고는 목록 행 대조를 뺀 `parse_gosi_attachments`를, 안성배움e 강좌는 `parse_course_detail`을 쓴다. 기존 파서가 없거나 거부한 페이지는 같은 내려받기 스크립트 형식(`fn_egov_downFile`, `goDownload`, `FileDown.do` 링크)만 찾는 범용 추출로 대신하고 거부 사유를 `parser_error`에 남긴다. 행사 팝업 상세 JSON은 `attachId`·`attachFileSn`을 읽는다. 행사 API 목록은 apiKey 없이 응답하지 않으므로 `--event-archive` 보관 원본에서 제목이 같은 행의 `THUMBNAIL`을 첨부로 본다. 보관 전체에 같은 제목이면서 첨부가 다른 행이 있으면 고르지 않고, 원문 쪽이 아니라 전체에서 찾았으면 `parser_error`에 적는다. 복지로 상세는 화면을 스크립트로 그리므로 `--welfare-archive`의 복지 API 상세(`welfare_api.parse_detail`)에서 서식·자료(`basfrmList`) 주소를 첨부로 본다.
+- 원문 페이지는 `www.anseong.go.kr`·`reservation.anseong.go.kr`, 첨부는 `www.anseong.go.kr`·`eminwon.anseong.go.kr`·`www.bokjiro.go.kr`만 요청한다. 그 밖의 호스트는 목록에만 남긴다.
+- 주소는 역슬래시·공백·제어 문자·ASCII 밖 글자·사용자 정보·포트가 있으면 받지 않는다(`rejected_url`). 검사한 https 호스트·경로·질의로 다시 조립한다.
+- HTTP는 이름 해석 결과가 모두 공인 IP일 때만, 확인한 그 IP의 443으로 연결한다(`PinnedHTTPSConnection`, SNI는 호스트 이름). 리디렉션은 따르지 않는다.
+- 요청은 하나씩 보낸다. 간격은 0.8초와 robots.txt `Crawl-delay` 중 긴 값이고, 연결 실패·시간 초과·HTTP 5xx만 2회 다시 요청한다. 파일당 한도는 기존 매체 보관과 같은 8MiB다.
+- robots.txt는 `robots.py`와 같은 기준으로 다룬다. 원문을 받지 못하면(HTTP 200 밖·연결 실패·시간 초과) 규칙 없이 진행한다(`unavailable`, 2026-11-29 결정). HTTP 200인데 읽거나 해석하지 못하면 멈춘다. robots가 막은 원문 페이지는 요청하지 않는다(`page_skipped_robots`).
+- `complete`는 1차에서 받지 못한 항목을 차례로 보완한다.
+  - robots가 막은 주소(본문 이미지 `/common/imgView.do` 등)와 HTTP 401·403·오류 응답(HTML·JSON) 첨부는 헤드리스 Chrome으로 받는다(`fetch_method=browser`).
+  - 주소를 만들 수 없는 스크립트 링크(`no_url`)는 원문 페이지에서 표기 이름이 같은 링크 하나를 누른다. 이때 페이지의 `goDownload`를 인자 기록 함수로 바꿔, 브라우저가 실제로 넘기는 인자와 같은 `encodeURI` 규칙으로 주소를 만들고, 그 주소는 위 HTTP 경로로 받는다(`browser_click`).
+  - 8MiB를 넘은 첨부(`too_large`)는 같은 방법으로 50MiB까지 다시 받는다(`size_limit`).
+  - 브라우저 오류·연결 실패 같은 일시 오류는 다음 실행에서 모두 3회까지 다시 시도한다(`retryable`·`attempts`). 같은 실행에서 브라우저 오류가 세 번 이어지면 멈춘다.
+- 브라우저는 첨부를 화면으로 열지 않으며, 내려받기 관리자는 거부로 설정한다.
+  - 같은 출처의 스크립트 없는 문서(`https://<호스트>/robots.txt`, `text/plain`)를 연 뒤, 페이지 안 `fetch(요청 주소, redirect: "manual")`로 받는다. 스트림은 한도+1바이트까지만 읽고, 넘으면 취소한 뒤 끝낸다.
+  - 응답 주소가 요청 주소와 정확히 같을 때만 저장한다(`final_url`). 그 문서가 같은 출처가 아니면(eminwon·복지로 robots.txt는 리디렉션) 브라우저로 받지 않는다.
+  - 스크립트가 도는 화면은 링크를 눌러야 하는 원문 페이지뿐이다.
+  - Chrome은 허용 호스트만 확인한 공인 IP로 풀고(`--host-resolver-rules`, 나머지 이름은 NOTFOUND), `https://<허용 호스트>:443` 밖의 모든 요청(다른 포트·IP·루프백)은 닿지 않는 프록시로 보낸다. WebRTC는 프록시를 거치지 않는 UDP를 끈다.
+- 예전 방식(화면 이동·내려받기 관리자)으로 받은 브라우저 항목 가운데 의심 항목은 고친 방식으로 다시 받아 확인한다(`fetch_version`). 의심 항목은 서로 다른 주소가 같은 SHA-256을 갖거나, 응답 주소가 요청과 다르거나, 클릭으로 받은 것이다. 다시 확인하다 일시 오류가 나면 기존 저장 줄을 남긴다.
+- 출력 폴더는 승인된 `data/private` 루트 바로 아래만 받는다. 하위 폴더·파일은 디렉터리 fd와 `O_NOFOLLOW`로 열고, 임시 파일에 끝까지 쓴 뒤 바꿔 넣는다. 해시 이름 파일이 이미 있으면 내용을 대조하고, 중단된 쓰기로 다르면 바로잡는다. `files/`의 기존 파일은 지우거나 이름을 바꾸지 않는다.
+- manifest는 다시 수집해도 이번에 다루지 않은 공지·원문의 줄과 전에 저장한 첨부 줄을 남긴다. 바꾸기 전 내용은 `manifest.prev.jsonl`에 둔다.
+- 같은 첨부 주소는 한 번만 요청하고 파일은 `files/<SHA-256>.<판정 형식>`으로 한 번만 저장한다. 부모 원문은 `pages/`, robots.txt는 `robots/`, 공개 API 응답은 `notices.json`에 둔다. `manifest.jsonl`에는 공지×첨부마다(첨부가 없거나 원문 실패면 공지당 한 줄) 다음을 남긴다.
+  - 원문 주소·게시판 종류·첨부 순번·게시판 표기 이름
+  - 다운로드 주소·검증한 최종 주소·저장 경로·크기·SHA-256·응답 머리 파일 이름
+  - 형식(확장자/파일 머리/일치)·상태·사유·받은 방법·robots 판정·수집 시각
+- 형식은 파일 머리와 컨테이너 목차로만 정한다.
+  - PDF는 `%PDF-`로 판정한다.
+  - OLE는 디렉터리의 스트림 이름으로 가른다. `FileHeader`는 HWP5, `WordDocument`는 DOC, `Workbook`은 XLS이며, 겹치거나 없으면 `ole`이다.
+  - ZIP은 중앙 디렉터리만 읽는다. `mimetype`이 압축 없이 `application/hwp+zip`이면 HWPX, `[Content_Types].xml`이면 OOXML이다. 압축된 항목은 풀지 않으며, 일반 ZIP은 항목 이름 목록(`zip_entries`)만 남긴다.
+  - HWPML은 `<?xml …<HWPML`, 이미지는 PNG·JPEG 서명으로 판정한다.
+  - HTML 조각·스크립트만 있는 오류·JSON·빈 응답은 저장하지 않고 `failed`로 둔다. 평문·판정 불가는 저장하되 `saved_unverified`로 둔다.
+- 고시·공고 첨부에는 공시송달 명단 같은 개인정보가 있을 수 있다.
+  - 고시·공고 첨부는 기본으로 `personal_data_suspected=true`이다.
+  - 그 밖에는 파일 이름·게시판 표기·원문 제목·ZIP 항목 이름에 `공시송달`·`명단`·`명부`·`체납`·`수급자` 등이 보이면(공백 무시) 표시한다. 내용은 열지 않는다.
+  - 표시는 최종 파일 이름이 정해진 뒤 다시 판정한다. `report`는 표시된 줄을 건수만 세고 세부 목록에 싣지 않는다.
+  - 파일은 `data/private` 밖으로 옮기지 않는다.
+- `report`는 단계별 저장 건수(`saved_items_by_stage`)와 끝내 받지 못한 항목의 사유별 건수(`unresolved_by_reason`)를 낸다.
 
 ### 도로 공사현황 목록·상세 수집
 

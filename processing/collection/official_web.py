@@ -183,11 +183,13 @@ def fetch_listing(category: str, page: int, begin: date | None, end: date | None
 
 
 def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str = _HOST,
-           source: str | None = None, received: dict | None = None, max_bytes: int = DETAIL_MAX_BYTES) -> bytes:
+           source: str | None = None, received: dict | None = None, max_bytes: int = DETAIL_MAX_BYTES,
+           connection_class: type[HTTPSConnection] | None = None) -> bytes:
     """`source`는 오류 문구에 쓰는 출처 이름이다. 없으면 기존 공식 웹 문구를 그대로 쓴다.
 
     `received`를 주면 응답 상태 확인 전에 응답 머리를 담는다(크기 초과·오류 응답의 원인 기록용).
     `max_bytes`는 `limit`로 줄 수 있는 최댓값이며 큰 첨부를 다시 받는 수집만 올린다.
+    `connection_class`는 연결 목적지를 확인하는 수집기(첨부 수집의 공인 IP 고정)가 바꿔 끼운다.
     """
     label = source or "공식 웹 상세"
     if type(limit) is not int or not 1 <= limit <= max_bytes:
@@ -199,7 +201,8 @@ def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str 
         "Connection": "close",
     }
     try:
-        with closing(HTTPSConnection(host, timeout=_TIMEOUT)) as connection:
+        # 기본값은 호출 때 찾는다(시험이 모듈의 HTTPSConnection을 바꿔 끼운다).
+        with closing((connection_class or HTTPSConnection)(host, timeout=_TIMEOUT)) as connection:
             if body is None:
                 connection.request(method, path, headers=headers)
             else:
