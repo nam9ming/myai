@@ -387,6 +387,48 @@ void main() {
     expect(find.text('없음 (명시됨)'), findsNothing);
   });
 
+  testWidgets("원문이 '접수마감'이라고 밝힌 공지는 접수 중이나 다가올 신청 마감으로 보이지 않는다", (
+    tester,
+  ) async {
+    // 운영 원문(영어독서수준진단프로그램): 신청 기간은 12월 31일까지인데 정원이 차 접수가 마감됐다.
+    const period = '2026-07-01 09:00 ~ 2026-12-31 23:59';
+    final browser = shortsBrowser(
+      notices: [
+        listNotice()
+          ..['event_id'] = a
+          ..['title'] = titleA
+          ..['application_period'] = fact(period)
+          ..['lifecycle'] = field('known', [
+            '접수마감',
+            '아래의 내용에 해당할 경우 신청이 취소되오니 반드시 참고 바랍니다.',
+          ]),
+      ],
+    );
+    await open(tester, '/shorts?ids=$a', browser: browser);
+    // 배지는 원문 낱말이고, 큰 글자의 신청 마감 칸은 만들지 않는다. 신청 기간 원문은 그대로 보인다.
+    expect(
+      find.descendant(
+        of: find.byType(NoticeBadge),
+        matching: find.text('접수마감'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('접수 중'), findsNothing);
+    expect(find.text('신청 마감'), findsNothing);
+    expect(find.text(period), findsOneWidget);
+    // 검색·목록 카드도 같다.
+    await pushRoute(tester, '/search?q=$titleA');
+    await tester.pumpAndSettle();
+    final card = find.widgetWithText(NoticeCard, titleA);
+    expect(
+      find.descendant(of: card, matching: find.text('접수마감')),
+      findsOneWidget,
+    );
+    expect(find.text('접수 중'), findsNothing);
+    expect(find.textContaining('신청 마감 12월 31일'), findsNothing);
+    await tester.pump(AppRouter.backLock);
+  });
+
   testWidgets('분류 그림은 원본이 아님을 그림 위 흰 바탕에 보이고 화면 읽기에도 알린다', (tester) async {
     final semantics = tester.ensureSemantics();
     await open(tester, path);

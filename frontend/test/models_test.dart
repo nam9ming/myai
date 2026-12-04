@@ -150,9 +150,12 @@ void main() {
 
   // 시민 공지의 신청 마감은 신청 기간 원문에서 읽는다(lib/data/dates.dart의 citizenDeadline).
   group('시민 공지의 신청 상태', () {
+    // recruitment·lifecycle은 모집·진행 항목의 확인된(known) 값이다.
     Notice citizen(
       dynamic application, {
       dynamic schedule,
+      dynamic recruitment,
+      dynamic lifecycle,
       String published = '2026-11-20',
     }) => Notice.fromCitizen(
       {
@@ -163,6 +166,10 @@ void main() {
         'application_period': {'knowledge': 'known', 'value': application},
         if (schedule != null)
           'occurrences': {'knowledge': 'known', 'value': schedule},
+        if (recruitment != null)
+          'recruitment': {'knowledge': 'known', 'value': recruitment},
+        if (lifecycle != null)
+          'lifecycle': {'knowledge': 'known', 'value': lifecycle},
       },
       sources: [
         {'document_version_id': 'v', 'published_date': published},
@@ -341,6 +348,115 @@ void main() {
       expect(n.isOpen(kst(2026, 12, 7, 23, 59)), isFalse);
       expect(n.status(kst(2026, 12, 8)), '6일 남음');
       expect(n.isOpen(kst(2026, 12, 8)), isTrue);
+    });
+
+    test('신청 시작 시각이 명시되면 그 시각 전은 접수 예정이다', () {
+      // 운영 원문: 12월 1일 09시부터 접수하는 공고가 같은 날 08시에 '접수 중'으로 보였다.
+      final n = citizen('2026. 12. 1.(화) 09:00 ~ 2026. 12. 10.(목) 18:00까지');
+      expect(
+        (n.applyStart, n.deadline),
+        ('2026-12-01T09:00', '2026-12-10T18:00'),
+      );
+      for (final before in [kst(2026, 11, 30, 23), kst(2026, 12, 1, 8, 59)]) {
+        expect(n.status(before), '접수 예정');
+        expect(n.isOpen(before), isFalse);
+        expect(closing([n], before, open: true), isEmpty);
+      }
+      expect(n.status(kst(2026, 12, 1, 9)), '접수 중');
+      expect(n.isOpen(kst(2026, 12, 1, 9)), isTrue);
+      expect(n.status(kst(2026, 12, 10, 17, 59)), '오늘 마감');
+      expect(n.status(kst(2026, 12, 10, 18)), '접수 종료');
+    });
+
+    test('따로 적힌 접수 시간이 있으면 마감일 당일은 지금 받는다고 단정하지 않는다', () {
+      // 운영 원문: 공립작은도서관 민간위탁 재공고. 12월 3일 19시에도 '오늘 마감'·모집 중으로 보였다.
+      final n = citizen([
+        '2026. 12. 1.(화) ~ 2026. 12. 3.(목)',
+        '평일 09:00-18:00, 점심시간 12:00-13:00 제외',
+      ]);
+      expect((n.applyStart, n.deadline), ('2026-12-01', '2026-12-03'));
+      expect(n.dueTimeUnsure, isTrue);
+      expect(n.status(kst(2026, 12, 2, 19)), '1일 남음');
+      expect(n.isOpen(kst(2026, 12, 2, 19)), isTrue);
+      // 마감일에는 날짜는 보이되 접수 가능 여부는 확인이 필요하다고 알린다.
+      for (final at in [kst(2026, 12, 3, 10), kst(2026, 12, 3, 19)]) {
+        expect(n.status(at), '오늘 마감(시각 확인 필요)');
+        expect(n.isOpen(at), isFalse);
+        expect(closing([n], at, open: true), isEmpty);
+        // 마감 집계에는 그날 그대로 들어간다.
+        expect(closing([n], at), ['2026-12-03']);
+      }
+      expect(n.status(kst(2026, 12, 4)), '접수 종료');
+      // 끝 날짜 바로 뒤에 접수 시간대가 붙으면 그 끝이 마감 시각이다.
+      final timed = citizen('2026. 12. 1.(화) ~ 12. 3.(목) 09:00부터 18:00까지');
+      expect(
+        (timed.deadline, timed.dueTimeUnsure),
+        ('2026-12-03T18:00', false),
+      );
+      expect(timed.status(kst(2026, 12, 3, 17, 59)), '오늘 마감');
+      expect(timed.status(kst(2026, 12, 3, 19)), '접수 종료');
+      // 새벽인지 오후인지 모르는 시각도 마감일 아침부터 '접수 종료'로 보이지 않는다.
+      final vague = citizen('2026. 12. 1.(화) ~ 12. 3.(목) 9시~6시');
+      expect((vague.deadline, vague.dueTimeUnsure), ('2026-12-03', true));
+      expect(vague.status(kst(2026, 12, 3, 9)), '오늘 마감(시각 확인 필요)');
+      expect(closing([vague], kst(2026, 12, 3, 17)), ['2026-12-03']);
+    });
+
+    test('원문이 밝힌 접수 마감·대기자 접수는 날짜로 읽은 상태보다 앞선다', () {
+      // 운영 원문: 영어독서수준진단프로그램. 정원이 차 '접수마감'인데 신청 기간이 12월 31일까지라 '접수 중'으로 보였다.
+      const period = '2026-07-01 09:00 ~ 2026-12-31 23:59';
+      final at = kst(2026, 12, 26, 10);
+      List<Notice> due(List<Notice> items) => filterNotices(
+        items,
+        const NoticeQuery(due: '7d'),
+        const Preferences(),
+        at,
+      );
+      for (final n in [
+        citizen(period, recruitment: ['62명', '접수마감']),
+        citizen(
+          period,
+          recruitment: '3명',
+          lifecycle: ['접수마감', '아래의 내용에 해당할 경우 신청이 취소되오니 반드시 참고 바랍니다.'],
+        ),
+        citizen(period, recruitment: ['참여자 모집', '모집마감']),
+      ]) {
+        expect(n.applyState, endsWith('마감'));
+        // 날짜로 읽은 마감을 쓰지 않는다: 배지는 원문 낱말, 모집 중·마감 집계에서 빠진다.
+        expect((n.applyStart, n.deadline), (null, null));
+        expect(n.status(at), n.applyState);
+        expect(n.isOpen(at), isFalse);
+        expect(due([n]), isEmpty);
+        expect(closing([n], at), isEmpty);
+        // 신청 기간 원문은 그대로 보이고, 지난 소식 판정(lastDate)은 바뀌지 않는다.
+        expect(n.applicationText, period);
+        expect(n.lastDate, DateTime.utc(2026, 12, 31));
+      }
+      // 대기자 접수는 마감일은 그대로 세되 일반 접수 중으로 보이지 않는다.
+      final wait = citizen(
+        '2026-11-24 09:00 ~ 2026-12-07 23:50',
+        recruitment: ['6명', '(0/2)', '대기자접수중'],
+      );
+      expect(wait.deadline, '2026-12-07T23:50');
+      expect(wait.status(kst(2026, 12, 5, 13)), '대기자접수중');
+      expect(wait.isOpen(kst(2026, 12, 5, 13)), isFalse);
+      expect(closing([wait], kst(2026, 12, 5, 13)), ['2026-12-07T23:50']);
+      expect(closing([wait], kst(2026, 12, 5, 13), open: true), isEmpty);
+      expect(wait.status(kst(2026, 12, 7, 23, 50)), '접수 종료');
+      // 접수 방식·조건을 적은 글과 '접수중'은 상태를 바꾸지 않는다.
+      for (final text in [
+        '선착순 마감',
+        '선착순 마감됩니다',
+        '모집인원 60% 미충족 시 폐강',
+        '접수는 과정별 수용인원에 따라 수강료 납부 순으로 마감',
+        '접수중',
+      ]) {
+        final n = citizen(period, recruitment: [text], lifecycle: text);
+        expect(n.applyState, isNull, reason: text);
+        expect(n.status(at), '5일 남음', reason: text);
+        expect(n.isOpen(at), isTrue, reason: text);
+        expect(due([n]), hasLength(1), reason: text);
+      }
     });
 
     test('신청이 끝났어도 행사가 남았으면 지난 소식이 아니다', () {

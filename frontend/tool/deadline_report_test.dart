@@ -36,8 +36,17 @@ void main() {
       if (notice.deadline != null) {
         read.add((
           notice.deadline!,
-          '마감 ${notice.deadline} | 시작 ${notice.applyStart ?? '미상'} | $line',
+          '마감 ${notice.deadline}${notice.dueTimeUnsure ? '(시각 미확정)' : ''}'
+              ' | 시작 ${notice.applyStart ?? '미상'}'
+              '${notice.applyState == null ? '' : ' | 상태 ${notice.applyState}'} | $line',
         ));
+        continue;
+      }
+      // 원문(모집·진행 항목)이 접수 마감을 밝힌 공지는 날짜를 읽을 수 있어도 마감을 쓰지 않는다.
+      if (notice.shut) {
+        const reason = '원문이 접수 마감을 밝힘';
+        reasons[reason] = (reasons[reason] ?? 0) + 1;
+        skipped.add('제외 $reason(${notice.applyState}) | $line');
         continue;
       }
       // 사유는 앱과 같은 게시일(출처의 가장 늦은 게시일)로 다시 읽어 얻는다.

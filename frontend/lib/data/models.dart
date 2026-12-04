@@ -105,6 +105,11 @@ class Notice {
   final DateTime? lastDate;
   // 시민 API의 신청 기간·진행 일정·비용은 원문 표현이다. 날짜·금액으로 해석하지 않고 글자 그대로 보여 준다.
   final String? applicationText, scheduleText, costText;
+  // 시민 공지의 모집·진행 항목이 한 낱말로 밝힌 접수 상태 원문('접수마감', '대기자접수중').
+  // 신청 기간의 날짜로 읽은 상태보다 앞선다(정원이 차 마감된 공지를 '접수 중'으로 보이지 않게).
+  final String? applyState;
+  // 원문에 접수 시각이 적혀 있지만 마감 시각으로 확정하지 못했다. 마감일 당일에 지금 받는다고 단정하지 않는다.
+  final bool dueTimeUnsure;
   final List<String> tags, age, conditions;
   final bool cancelled, uncertain, synthetic;
   final Map<String, dynamic>? change;
@@ -136,6 +141,8 @@ class Notice {
     this.applicationText,
     this.scheduleText,
     this.costText,
+    this.applyState,
+    this.dueTimeUnsure = false,
     this.tags = const [],
     this.age = const [],
     this.conditions = const [],
@@ -274,6 +281,19 @@ class Notice {
       application: texts('application_period'),
       published: published,
     );
+    // 원문이 접수 마감을 밝혔으면 날짜로 읽은 마감을 쓰지 않는다(배지는 원문 낱말, 마감 집계에서 빠진다).
+    final stated = [
+      ...texts('recruitment'),
+      ...texts('lifecycle'),
+    ].map((t) => t.trim());
+    final state =
+        stated.where(_shutWord.hasMatch).firstOrNull ??
+        stated.where(_waitWord.hasMatch).firstOrNull;
+    final shut = state != null && _shutWord.hasMatch(state);
+    // 날짜만이면 'YYYY-MM-DD', 시각이 명시됐으면 'YYYY-MM-DDTHH:MM'.
+    String? stamp(DateTime? at) => shut
+        ? null
+        : at?.toIso8601String().substring(0, at.hour + at.minute > 0 ? 16 : 10);
     final raw = jsonDecode(jsonEncode(j)) as Map<String, dynamic>
       ..['citizen'] = true
       ..['source_refs'] = refs;
@@ -288,9 +308,11 @@ class Notice {
           'unknown',
       title: j['title'] is String ? j['title'] as String : '제목 확인 필요',
       lastDate: lastDate,
-      // 시작일을 못 읽으면 비워 둔다('접수 중'으로 보이지 않는다). 마감 시각이 명시됐으면 'YYYY-MM-DDTHH:MM'.
-      applyStart: due?.start?.toIso8601String().substring(0, 10),
-      deadline: due?.end.toIso8601String().substring(0, due.timed ? 16 : 10),
+      // 시작일을 못 읽으면 비워 둔다('접수 중'으로 보이지 않는다).
+      applyStart: stamp(due?.start),
+      deadline: stamp(due?.end),
+      applyState: state,
+      dueTimeUnsure: !shut && (due?.timeUnsure ?? false),
       illustration: citizenIllustration(
         categoryValues,
         j['title'] is String ? j['title'] as String : '',
@@ -344,23 +366,30 @@ class Notice {
   // 아래 판정의 day는 날짜(0시)이거나 한국 시각의 지금(연·월·일·시·분을 UTC 필드에 담은 값)이다.
   // 날짜만 주면 마감일 하루 종일 신청할 수 있는 것으로 본다.
   bool isOpen(DateTime day) {
-    final a = dateOnly(applyStart);
+    final a = from;
     return !cancelled &&
         !uncertain &&
+        // 원문이 밝힌 접수 마감·대기자 접수는 일반 접수 중이 아니다.
+        applyState == null &&
         a != null &&
         dateOnly(deadline) != null &&
         !a.isAfter(day) &&
-        !closed(day);
+        !closed(day) &&
+        // 마감일 당일인데 마감 시각을 확정하지 못했으면 지금 받는다고 단정하지 않는다.
+        !(dueTimeUnsure && daysLeft(day) == 0);
   }
+
+  /// 원문이 접수 마감을 밝혔는지([applyState]).
+  bool get shut => applyState != null && _shutWord.hasMatch(applyState!);
+
+  /// 신청이 시작되는 때. 시작 시각이 명시됐으면 그 시각, 아니면 시작일 0시다.
+  DateTime? get from => _timed(applyStart) ?? dateOnly(applyStart);
 
   /// 신청이 끝나는 때. 마감 시각이 명시됐으면 그 시각, 아니면 마감일 다음 날 0시다.
   DateTime? get until {
     final last = dateOnly(deadline);
     if (last == null) return null;
-    return (deadline!.length == 16
-            ? DateTime.tryParse('${deadline!}:00Z')
-            : null) ??
-        last.add(const Duration(days: 1));
+    return _timed(deadline) ?? last.add(const Duration(days: 1));
   }
 
   /// 신청이 끝났는지([until]부터 끝난 것이다).
@@ -397,14 +426,17 @@ class Notice {
   String status(DateTime day) {
     if (cancelled) return '행사 취소';
     if (uncertain) return '확인 필요';
+    // 원문이 밝힌 접수 상태는 날짜로 읽은 상태보다 앞선다(원문 낱말 그대로 보인다).
+    if (shut) return applyState!;
     if (deadline != null) {
       final n = daysLeft(day);
       if (n == null) return '확인 필요';
       if (closed(day)) return '접수 종료';
-      if (dateOnly(applyStart)?.isAfter(day) ?? false) return '접수 예정';
+      if (from?.isAfter(day) ?? false) return '접수 예정';
+      if (applyState != null) return applyState!;
       if (applyStart == null) return '신청 기간 확인 필요';
       return n == 0
-          ? '오늘 마감'
+          ? (dueTimeUnsure ? '오늘 마감(시각 확인 필요)' : '오늘 마감')
           : n <= 7
           ? '$n일 남음'
           : '접수 중';
@@ -413,6 +445,14 @@ class Notice {
     return '안내';
   }
 }
+
+// 'YYYY-MM-DDTHH:MM'(시각이 명시된 신청 시작·마감)을 읽는다. 날짜만이면 null.
+DateTime? _timed(String? value) =>
+    value?.length == 16 ? DateTime.tryParse('$value:00Z') : null;
+
+// 원문이 접수 상태를 한 낱말로 밝힌 값. '선착순 마감'·'마감될 수 있음' 같은 방식·조건 글은 상태가 아니다.
+final _shutWord = RegExp(r'^(?:접수|모집|신청)\s*마감$');
+final _waitWord = RegExp(r'^대기자?\s*접수\s*중$');
 
 /// 시민 공지 장소 하나(장소 API의 places 항목). 좌표가 없는 장소는 만들지 않는다.
 class NoticePlace {
