@@ -308,6 +308,7 @@ class _GosiParser(_NoticeParser):
         self.detail_actions: list[str | None] = []
         self.attachments: list[dict] = []
         self.downloads: list[tuple[str, str, str] | None] = []
+        self.previewed: set[int] = set()  # 바로 보기 링크로 게시물 번호를 확인한 첨부 순번
         self.anchor = None
         self.file_section_seen = False
         self.paths: list[tuple] = []
@@ -361,6 +362,7 @@ class _GosiParser(_NoticeParser):
             raise ValueError(f"{LABEL} HTML의 번호가 요청과 일치하지 않습니다.")
         if not self.downloads or self.downloads[-1] != match.groups()[2:]:
             raise ValueError(f"{LABEL} 첨부 링크와 바로 보기 정보가 일치하지 않습니다.")
+        self.previewed.add(len(self.downloads) - 1)
 
     def handle_data(self, data):
         super().handle_data(data)
@@ -402,9 +404,8 @@ def _info(parser: _GosiParser, section: str, label: str) -> str | None:
     return match[1]
 
 
-def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:
-    """표시 문구를 그대로 보관한다. 번호가 바로 보기에만 있어 목록 항목과 머리 항목을 대조한다."""
-    url = gosi_detail_url(notice_id)
+def _parsed_detail(text: str, notice_id: str) -> _GosiParser:
+    gosi_detail_url(notice_id)  # HTML을 읽기 전에 번호 형식을 확인한다.
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError(f"{LABEL} HTML 형식이 올바르지 않습니다.")
     parser = _GosiParser(notice_id)
@@ -419,10 +420,30 @@ def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:
         raise ValueError(f"{LABEL} 본문 영역(view_cont)이 없습니다. 형식이 바뀌었습니다.")
     if not parser.file_section_seen:
         raise ValueError(f"{LABEL} 첨부 영역(view_file)이 없습니다. 형식이 바뀌었습니다.")
-    title = _text(parser.parts.get("title", []))
-    if not title:
-        # 없는 번호도 HTTP 200과 빈 제목·항목의 같은 화면을 돌려준다.
+    if not _text(parser.parts.get("title", [])):
+        # 없는 번호도 HTTP 200과 빈 제목·항목의 같은 화면을 돌려준다. 첨부만 읽을 때도 '첨부 0건'으로 보지 않는다.
         raise ValueError(f"{LABEL} 제목이 없습니다. 없는 게시물이거나 형식이 바뀌었습니다.")
+    return parser
+
+
+def parse_gosi_attachments(text: str, *, notice_id: str) -> list[dict]:
+    """목록 행 대조 없이 상세의 첨부 후보만 읽는다(공개 공지 전체 첨부 수집용). 구조 검사는 상세 파서와 같다.
+
+    `arguments`는 그 링크의 goDownload 인자다(주소를 만들지 못한 링크를 수집기가 같은 자리의 인자로 다시 만든다).
+    목록 행과 대조하지 않으므로 게시물 번호는 각 첨부의 바로 보기 링크로만 확인한다. 바로 보기가 없는 첨부가 있으면 다른
+    공고의 첨부일 수 있어 받지 않는다.
+    """
+    parser = _parsed_detail(text, notice_id)
+    if len(parser.previewed) != len(parser.attachments):
+        raise ValueError(f"{LABEL} 첨부의 바로 보기 링크가 없어 게시물 번호를 확인할 수 없습니다.")
+    return [{**item, "arguments": arguments} for item, arguments in zip(parser.attachments, parser.downloads)]
+
+
+def parse_gosi_detail(text: str, *, notice_id: str, listing: dict) -> dict:
+    """표시 문구를 그대로 보관한다. 번호가 바로 보기에만 있어 목록 항목과 머리 항목을 대조한다."""
+    url = gosi_detail_url(notice_id)
+    parser = _parsed_detail(text, notice_id)
+    title = _text(parser.parts.get("title", []))
     fields = {
         "notice_number": _info(parser, "notice_number", "고시공고번호"),
         "registered_date": _info(parser, "published_date", "등록일"),

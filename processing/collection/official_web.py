@@ -4,6 +4,9 @@ from contextlib import closing
 from datetime import date
 from http.client import HTTPException, HTTPSConnection
 import re
+import socket
+import threading
+import time
 from types import MappingProxyType
 from typing import NamedTuple
 from urllib.parse import urlencode
@@ -182,11 +185,36 @@ def fetch_listing(category: str, page: int, begin: date | None, end: date | None
     return _fetch(method, path, body, limit)
 
 
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    return min(_TIMEOUT, left)
+
+
+def _cut(sock, expired: threading.Event) -> None:
+    """마감 시각에 소켓을 닫아 머리·본문 어디서 기다리든 읽기를 끝낸다(SSLSocket도 아래 소켓만 닫는다)."""
+    expired.set()
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:  # 이미 닫힌 소켓
+        pass
+
+
 def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str = _HOST,
-           source: str | None = None) -> bytes:
-    """`source`는 오류 문구에 쓰는 출처 이름이다. 없으면 기존 공식 웹 문구를 그대로 쓴다."""
+           source: str | None = None, received: dict | None = None, max_bytes: int = DETAIL_MAX_BYTES,
+           connection_class: type[HTTPSConnection] | None = None, deadline: float | None = None) -> bytes:
+    """`source`는 오류 문구에 쓰는 출처 이름이다. 없으면 기존 공식 웹 문구를 그대로 쓴다.
+
+    `received`를 주면 응답 상태 확인 전에 응답 머리를 담는다(크기 초과·오류 응답의 원인 기록용).
+    `max_bytes`는 `limit`로 줄 수 있는 최댓값이며 큰 첨부를 다시 받는 수집만 올린다.
+    `connection_class`는 연결 목적지를 확인하는 수집기(첨부 수집의 공인 IP 고정)가 바꿔 끼운다.
+    `deadline`(time.monotonic 기준 마감 시각)을 주면 연결 뒤 마감 시각에 소켓을 닫는 감시 타이머를 걸어 머리·본문을
+    그때까지로 제한한다. 데이터가 조금씩 계속 와도 끝난다. 연결(이름 해석 제외)은 남은 시간 안의 대기로 제한한다.
+    주지 않으면 기존처럼 소켓 동작마다 대기 시간만 둔다.
+    """
     label = source or "공식 웹 상세"
-    if type(limit) is not int or not 1 <= limit <= DETAIL_MAX_BYTES:
+    if type(limit) is not int or not 1 <= limit <= max_bytes:
         raise ValueError("공식 웹 수집의 원문 크기 한도가 유효하지 않습니다.")
 
     headers = {
@@ -194,14 +222,25 @@ def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str 
         "Accept-Encoding": "identity",
         "Connection": "close",
     }
+    expired = threading.Event()
+    watchdog = None
     try:
-        with closing(HTTPSConnection(host, timeout=_TIMEOUT)) as connection:
+        # 기본값은 호출 때 찾는다(시험이 모듈의 HTTPSConnection을 바꿔 끼운다).
+        timeout = _TIMEOUT if deadline is None else _remaining(deadline)
+        with closing((connection_class or HTTPSConnection)(host, timeout=timeout)) as connection:
+            if deadline is not None:
+                connection.connect()
+                watchdog = threading.Timer(max(0.0, deadline - time.monotonic()), _cut, (connection.sock, expired))
+                watchdog.daemon = True
+                watchdog.start()
             if body is None:
                 connection.request(method, path, headers=headers)
             else:
                 headers["Content-Type"] = "application/x-www-form-urlencoded"
                 connection.request(method, path, body=body, headers=headers)
             with connection.getresponse() as response:
+                if received is not None:
+                    received.update((name.lower(), value) for name, value in response.getheaders())
                 if response.status != 200:
                     raise SourceHTTPError(response.status, source or "공식 웹")
                 if (response.getheader("Content-Encoding") or "identity").lower() != "identity":
@@ -220,6 +259,8 @@ def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str 
                         raise ValueError(f"{label} 응답이 허용 크기를 초과했습니다.")
 
                 raw = response.read(limit + 1)
+                if expired.is_set():
+                    raise TimeoutError  # 감시 타이머가 끊어 짧게 끝난 본문은 받지 않는다.
                 if len(raw) > limit:
                     raise ValueError(f"{label} 응답이 허용 크기를 초과했습니다.")
                 if declared is not None and len(raw) != declared:
@@ -228,5 +269,12 @@ def _fetch(method: str, path: str, body: bytes | None, limit: int, *, host: str 
     except TimeoutError:
         message = f"{label} 응답의 대기 시간을 초과했습니다."
     except (OSError, HTTPException):
-        message = f"{label} 응답을 받지 못했습니다."
+        message = f"{label} 응답{'의 대기 시간을 초과했습니다' if expired.is_set() else '을 받지 못했습니다'}."
+    except ValueError:
+        if not expired.is_set():
+            raise
+        message = f"{label} 응답의 대기 시간을 초과했습니다."  # 끊긴 머리·본문을 형식 오류로 보지 않는다.
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
     raise ValueError(message) from None
