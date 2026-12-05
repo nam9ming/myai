@@ -466,6 +466,7 @@ class _HomePageState extends State<HomePage> {
               selected: at,
               rows: rows,
               focus: district,
+              applyingOnly: d.week.every((n) => n.applying),
               onSelect: (i) => setState(() => _picked = (app.items, days[i])),
               onOpenAll: () => list(area),
               onOpenWeek: () => list(area.copyWith(due: '7d')),
@@ -613,6 +614,8 @@ class _DueCalendar extends StatelessWidget {
   final int selected;
   final List<Notice> rows;
   final String? focus;
+  // 이번 7일의 마감이 모두 신청 마감인지. 의견서 제출 같은 다른 용도가 섞이면 머리줄을 '마감'이라 센다.
+  final bool applyingOnly;
   final ValueChanged<int> onSelect;
   final VoidCallback onOpenAll, onOpenWeek, onOpenDay;
   final ValueChanged<Notice> onOpenNotice;
@@ -624,6 +627,7 @@ class _DueCalendar extends StatelessWidget {
     required this.selected,
     required this.rows,
     required this.focus,
+    required this.applyingOnly,
     required this.onSelect,
     required this.onOpenAll,
     required this.onOpenWeek,
@@ -866,7 +870,8 @@ class _DueCalendar extends StatelessWidget {
         ),
       ],
     );
-    final sentence = '우리 동네 공개 공지 $total건 중 오늘부터 7일간 신청 마감이 확인된 $week건';
+    final what = applyingOnly ? '신청 마감' : '마감';
+    final sentence = '우리 동네 공개 공지 $total건 중 오늘부터 7일간 $what이 확인된 $week건';
     final all = UiButton(
       '전체 보기',
       quiet: true,
@@ -892,7 +897,7 @@ class _DueCalendar extends StatelessWidget {
                 TextSpan(text: '$total건', style: strong),
                 // 좁은 화면은 낱말 중간에서 끊기지 않게 두 줄로 나눈다(화면 읽기 이름은 한 문장).
                 TextSpan(
-                  text: ' 중${wide || large ? ' ' : '\n'}오늘부터 7일간 신청 마감이 확인된 ',
+                  text: ' 중${wide || large ? ' ' : '\n'}오늘부터 7일간 $what이 확인된 ',
                 ),
                 TextSpan(text: '$week건', style: strong),
               ],

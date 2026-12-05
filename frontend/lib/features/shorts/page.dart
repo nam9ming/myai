@@ -60,7 +60,9 @@ List<(String, String)> shortsFacts(Notice n) {
       ? null
       : [dateRange(n.start, n.end), ?n.hours].join(' · ');
   return [
-    if (known('application_period') case final value?) ('신청 기간', value),
+    // 신청이 아닌 기간이면 그 용도('열람 및 의견서 제출 기간')로 부른다(Notice.applying과 같은 판정).
+    if (known('application_period') case final value?)
+      (n.applying ? '신청 기간' : n.applyPurpose!, value),
     if (schedule != null) ('진행 일정', schedule),
     // 시민 공지의 장소는 상세와 같은 이름으로 나눈다(제출처·방문 접수처를 '장소'로 부르지 않는다).
     for (final (label, values)

@@ -458,9 +458,13 @@ class Notice {
     _ => null,
   };
 
-  /// 이 기간이 신청(접수·모집·등록)인지. 용도가 다른 일(의견서 제출·열람·이의신청)이면 '신청 기간 중'에 넣지 않는다.
-  bool get applying =>
-      applyPurpose == null || _applyWord.hasMatch(applyPurpose!);
+  /// 이 기간이 신청(신청·접수·모집·응모·공모·등록)인지. 용도를 낱말 하나가 아니라 행위로 가른다.
+  /// 다른 행위(결과 발표·열람·의견 제출·이의신청·심사 등)가 섞였거나 무엇인지 모르면 신청 기간이 아니다
+  /// ('신청 기간 중'에 넣지 않고 배지에 '접수'라고 쓰지 않는다). 용도가 없는 공개본은 지금처럼 신청 기간이다.
+  bool get applying {
+    final p = applyPurpose;
+    return p == null || (_applyAction.hasMatch(p) && !_otherAction.hasMatch(p));
+  }
 
   /// 마감을 부르는 이름. 용도가 있으면 그 이름('열람 및 의견서 제출 마감', '모집 마감'), 없으면 '신청 마감'이다.
   String get dueLabel => applyPurpose == null
@@ -573,15 +577,18 @@ class Notice {
     if (deadline != null) {
       final n = daysLeft(day);
       if (n == null) return '확인 필요';
-      if (closed(day)) return '접수 종료';
-      if (from?.isAfter(day) ?? false) return '접수 예정';
+      // 신청이 아닌 기간(의견서 제출·열람 등)은 '접수'라고 쓰지 않는다.
+      if (closed(day)) return applying ? '접수 종료' : '기간 종료';
+      if (from?.isAfter(day) ?? false) return applying ? '접수 예정' : '기간 시작 전';
       if (applyState != null) return '원문 상태: $applyState';
-      if (applyStart == null) return '신청 기간 확인 필요';
+      if (applyStart == null) return applying ? '신청 기간 확인 필요' : '기간 확인 필요';
       return n == 0
           ? (dueTimeUnsure ? '오늘 마감(시각 확인 필요)' : '오늘 마감')
           : n <= 7
           ? '$n일 남음'
-          : '접수 중';
+          : applying
+          ? '접수 중'
+          : '기간 중';
     }
     if (applyState != null) return '원문 상태: $applyState';
     if (dateOnly(start)?.isAfter(day) ?? false) return '진행 예정';
@@ -593,8 +600,9 @@ class Notice {
 DateTime? _timed(String? value) =>
     value?.length == 16 ? DateTime.tryParse('$value:00Z') : null;
 
-// 신청 기간의 용도가 신청인지 가르는 말. '이의신청'은 신청이 아니다.
-final _applyWord = RegExp(r'(?<!이의\s?)신청|접수|모집|응모|공모|등록');
+// 신청 기간의 용도에서 신청 행위를 나타내는 말과, 함께 있으면 신청 기간이 아닌 다른 행위('이의신청' 포함).
+final _applyAction = RegExp(r'신청|접수|모집|응모|공모|등록');
+final _otherAction = RegExp(r'발표|결과|열람|공람|의견|이의|심사|선정|추첨|통보|교부|지급|납부');
 
 // 원문이 접수 상태를 한 낱말로 밝힌 값. '선착순 마감'·'마감될 수 있음' 같은 방식·조건 글은 상태가 아니다.
 final _shutWord = RegExp(r'^(?:접수|모집|신청)\s*마감$');

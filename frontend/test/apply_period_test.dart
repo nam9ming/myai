@@ -221,12 +221,22 @@ void main() {
     );
     expect(tester.widget<Pressable>(row).label, contains('열람 및 의견서 제출 마감'));
     expect(tester.widget<Pressable>(row).label, isNot(contains('신청 마감')));
-    // 쇼츠의 큰 마감 칸도 같은 이름이다.
+    // 홈 머리줄: 신청이 아닌 마감이 섞였으므로 '신청 마감' 대신 '마감'이라 센다.
+    final heading = find.byWidgetPredicate(
+      (w) => w is Text && (w.semanticsLabel ?? '').startsWith('우리 동네 공개 공지'),
+    );
+    expect(
+      tester.widget<Text>(heading).semanticsLabel,
+      endsWith('오늘부터 7일간 마감이 확인된 2건'),
+    );
+    // 쇼츠의 큰 마감 칸과 기간 이름도 용도로 부른다.
     await tester.ensureVisible(row);
     await tester.tap(row);
     await tester.pumpAndSettle();
     expect(find.text('열람 및 의견서 제출 마감'), findsOneWidget);
     expect(find.text('신청 마감'), findsNothing);
+    expect(find.text('열람 및 의견서 제출 기간'), findsOneWidget);
+    expect(find.text('신청 기간'), findsNothing);
     // 신청 기간 중에는 들지 않는다.
     await browserTo(tester, '/list?open=1&district=$citywide');
     expect(cardTitles(tester), ['용도 없는 신청']);
@@ -234,6 +244,51 @@ void main() {
     await browserTo(tester, '/list?due=7d&district=$citywide');
     expect(find.text('열람 및 의견서 제출 마감 12월 12일'), findsOneWidget);
     expect(find.text('신청 마감 12월 10일'), findsOneWidget);
+  });
+
+  test('용도는 낱말 하나가 아니라 행위로 가른다(다른 행위가 섞이거나 모르면 신청 기간이 아니다)', () {
+    final example = fixture('citizen-attachment-namphung.json')['data'] as Map;
+    Notice withPurpose(String purpose) => Notice.fromCitizen(
+      Map<String, dynamic>.from(example['notice'] as Map)
+        ..['application_period'] = {
+          ...(example['notice'] as Map)['application_period'] as Map,
+          'purpose': purpose,
+        },
+      sources: example['sources'] as List,
+      snapshot: 's',
+      synthetic: true,
+    );
+    // 2026-12-07(월) 12:00: 기간(11-28~12-12) 안이다.
+    final at = DateTime.utc(2026, 12, 7, 12);
+    for (final (purpose, applying) in [
+      ('모집 기간', true),
+      ('수강 신청 기간', true),
+      ('참가 접수 기간', true),
+      ('신청 결과 발표 기간', false),
+      ('이의신청 기간', false),
+      ('접수 및 심사 기간', false),
+      ('열람 및 의견서 제출 기간', false),
+      ('안내 기간', false),
+    ]) {
+      final n = withPurpose(purpose);
+      expect(n.applying, applying, reason: purpose);
+      expect(n.isOpen(at), applying, reason: purpose);
+    }
+  });
+
+  test('신청이 아닌 기간의 배지는 접수라고 하지 않는다', () {
+    final example = fixture('citizen-attachment-namphung.json')['data'] as Map;
+    final n = Notice.fromCitizen(
+      Map<String, dynamic>.from(example['notice'] as Map),
+      sources: example['sources'] as List,
+      snapshot: 's',
+      synthetic: true,
+    );
+    // 12월 3일: 의견서 제출 기간 중이고 마감(12-12)까지 9일 남았다.
+    expect(n.status(DateTime.utc(2026, 12, 3, 12)), '기간 중');
+    expect(n.status(DateTime.utc(2026, 11, 20, 12)), '기간 시작 전');
+    expect(n.status(DateTime.utc(2026, 12, 13, 12)), '기간 종료');
+    expect(n.status(DateTime.utc(2026, 12, 7, 12)), '5일 남음');
   });
 
   test('신청·접수·모집 용도는 신청 기간으로 보고 그 이름으로 마감을 부른다', () {
