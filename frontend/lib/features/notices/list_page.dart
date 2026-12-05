@@ -210,10 +210,12 @@ class _NoticeListPageState extends State<NoticeListPage> {
               : categories[f.category] == '전체'
               ? '우리 동네 모든 소식'
               : categories[f.category]!,
+          // api 목록은 설명을 두지 않는다. 그림 안내는 카드마다('분류 그림 · 공지 원본 아님'),
+          // 원문 확인은 맨 위 안내 띠에 있어 겹친다(모바일에서 첫 카드를 위로 올린다).
           description: widget.search
               ? '지역과 관심사에 맞는 소식을 검색해보세요.'
               : app.mode == 'api'
-              ? '그림은 분류를 나타내는 그림이며 공지 원본 이미지가 아니에요. 신청 전 원문을 확인해요.'
+              ? null
               : '관심 있는 소식을 찾아 신청 조건과 일정을 확인해요.',
         ),
         if (widget.search || f.q.isNotEmpty) ...[
@@ -417,13 +419,13 @@ class _NoticeListPageState extends State<NoticeListPage> {
                   // 마감순만 고르면 뒤로 간다는 것을 밝힌다. 신청 기간 중이어도 접수 시간·방법은 원문에 있다.
                   if (api && !only)
                     if (f.open
-                            ? '신청 기간이 확인되고 지금 그 기간 안인 공지만 보여요(접수 예정·대기자 접수는 빠져요). '
-                                  '확인하지 못한 공지도 빠져 있어요. 접수 시간과 방법은 원문에서 확인해 주세요.'
+                            ? '지금 신청 기간 안인 공지만 보여요(접수 예정·대기자 접수·기간 미확인 제외). '
+                                  '접수 시간과 방법은 원문에서 확인해 주세요.'
                             : f.due.isNotEmpty
                             ? '신청 기간을 확인한 공지만 보여요. 확인하지 못한 공지는 빠져 있어요.'
                             : sort == 'deadline'
                             ? '마감이 지나지 않은 공지부터 마감이 가까운 순으로 보여요. '
-                                  '접수 예정, 대기자 접수·접수 종료, 마감을 확인하지 못한 공지는 그 뒤에 있어요.'
+                                  '접수 예정·대기자 접수·접수 종료·마감 미확인은 그 뒤예요.'
                             : null
                         case final text?)
                       Padding(

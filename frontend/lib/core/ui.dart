@@ -1197,14 +1197,8 @@ class ApiErrorPanel extends StatelessWidget {
                 style: type(20, weight: FontWeight.w600),
               ),
               const SizedBox(height: 10),
+              // 새 공개본 식별자(UUID)는 시민에게 뜻이 없어 보이지 않는다. 문의는 아래 '문의 번호'로 한다.
               Text(error.message, style: type(13, color: Palette.sub)),
-              if (error.currentSnapshotId != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  '새 공개본: ${error.currentSnapshotId}',
-                  style: type(11, color: Palette.sub),
-                ),
-              ],
               if (error.fieldErrors.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/features/notices/detail_page.dart';
 
@@ -156,5 +157,88 @@ void main() {
         reason: file.path,
       );
     }
+  });
+
+  testWidgets('api 목록 머리에는 그림 안내 문장이 없고 카드마다 그림 표시와 화면 읽기 이름은 남는다', (
+    tester,
+  ) async {
+    await mount(tester, '/list', 390, browser: FakeBrowser(), mode: 'api');
+    expect(find.textContaining('그림은 분류를 나타내는'), findsNothing);
+    final tag = find.byType(IllustrationTag);
+    expect(tag, findsWidgets);
+    final text = tester.widget<Text>(
+      find.descendant(of: tag.first, matching: find.byType(Text)),
+    );
+    expect(text.data, '분류 그림 · 공지 원본 아님');
+    expect(text.semanticsLabel, contains('공지 원본 이미지가 아니에요'));
+  });
+
+  // 조건 설명은 짧게 쓰되 뜻(무엇만 보이고 무엇이 빠지며 무엇을 원문에서 확인하는지)을 모두 담는다.
+  for (final (path, parts) in [
+    (
+      '/list?open=1',
+      [
+        '지금 신청 기간 안인 공지만',
+        '접수 예정',
+        '대기자 접수',
+        '기간 미확인',
+        '접수 시간과 방법은 원문에서 확인해 주세요',
+      ],
+    ),
+    (
+      '/list?sort=deadline',
+      ['마감이 지나지 않은 공지부터 마감이 가까운 순', '접수 예정·대기자 접수·접수 종료·마감 미확인은 그 뒤'],
+    ),
+    ('/list?due=7d', ['신청 기간을 확인한 공지만', '확인하지 못한 공지는 빠져']),
+  ])
+    testWidgets('$path 조건 설명의 뜻', (tester) async {
+      await mount(tester, path, 390, browser: FakeBrowser(), mode: 'api');
+      final note = tester
+          .widget<Text>(
+            find
+                .byWidgetPredicate(
+                  (w) => w is Text && (w.data ?? '').contains('보여요'),
+                )
+                .first,
+          )
+          .data!;
+      for (final part in parts) expect(note, contains(part));
+    });
+
+  testWidgets('공개본 교체(409) 안내는 식별자를 보이지 않고 다시 보기 단추와 문의 번호는 둔다', (
+    tester,
+  ) async {
+    const id = '20000000-0000-4000-8000-000000000004',
+        snapshot = '30000000-0000-4000-8000-000000000009';
+    final fallback = FakeBrowser();
+    final browser = FakeBrowser()
+      ..responder = (url, method, body) async =>
+          url.contains('/citizen/notices/$id')
+          ? HttpResult(
+              409,
+              jsonEncode({
+                'error': {
+                  'code': 'SNAPSHOT_RETIRED',
+                  'message': '교체됨',
+                  'field_errors': [],
+                  'retryable': false,
+                },
+                'request_id': 'r9',
+                'current_snapshot_id': snapshot,
+              }),
+            )
+          : fallback.request(url, method: method, body: body);
+    await mount(
+      tester,
+      '/detail?id=$id&snapshot_id=30000000-0000-4000-8000-000000000001',
+      390,
+      browser: browser,
+      mode: 'api',
+    );
+    expect(find.text('새로운 공개본이 있어요.'), findsOneWidget);
+    expect(find.textContaining(snapshot), findsNothing);
+    expect(find.textContaining('새 공개본:'), findsNothing);
+    expect(find.text('새 공개본으로 다시 보기'), findsOneWidget);
+    expect(find.textContaining('문의 번호: r9'), findsOneWidget);
   });
 }
