@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/core/ui.dart';
 import 'package:yeogi_it/data/models.dart';
 
 import 'citizen_api_test.dart' show listNotice;
@@ -57,6 +59,48 @@ FakeBrowser applyBrowser([
           for (final (id, _, _, _, _) in items)
             {
               'event_id': '$prefix$id',
+              'scope': 'citywide',
+              'districts': [],
+              'places': [],
+            },
+        ];
+        return HttpResult(200, jsonEncode(json));
+      }
+      return fallback.request(url, method: method, body: body);
+    };
+}
+
+/// 남풍저수지 계약 예시(신청 기간의 용도가 '열람 및 의견서 제출 기간', 2026-11-28~12-12)와
+/// 용도가 없는 예전 공개본 공지(12-01~12-10)를 함께 주는 시민 API.
+FakeBrowser namphungBrowser() {
+  final fallback = FakeBrowser();
+  final example = fixture('citizen-attachment-namphung.json')['data'] as Map;
+  final ids = ['${(example['notice'] as Map)['event_id']}', '${prefix}0401'];
+  return FakeBrowser()
+    ..responder = (url, method, body) async {
+      if (url.endsWith('/citizen/notices')) {
+        final json = fixture('citizen-list-response.json');
+        final data = json['data'] as Map;
+        data['notices'] = [
+          example['notice'],
+          listNotice()
+            ..['event_id'] = ids.last
+            ..['title'] = '용도 없는 신청'
+            ..['application_period'] = fact('2026-12-01~2026-12-10')
+            ..['occurrences'] = fact(null),
+        ];
+        data['sources'] = [
+          ...data['sources'] as List,
+          ...example['sources'] as List,
+        ];
+        return HttpResult(200, jsonEncode(json));
+      }
+      if (url.contains('/citizen/notices/places')) {
+        final json = fixture('citizen-places-response.json');
+        (json['data'] as Map)['notices'] = [
+          for (final id in ids)
+            {
+              'event_id': id,
               'scope': 'citywide',
               'districts': [],
               'places': [],
@@ -124,6 +168,77 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('아직 신청할 수 있는 공지'), findsNothing);
+  });
+
+  testWidgets('신청 기간의 용도가 신청이 아니면 신청 기간 중에서 빼고, 마감을 그 용도로 부른다', (tester) async {
+    final clock = appClock;
+    addTearDown(() => appClock = clock);
+    // 2026-12-07(월) 12:00(한국 시각). 남풍 예시는 의견서 제출 기간 중이고 5일 뒤 마감이다.
+    appClock = () => DateTime.utc(2026, 12, 7, 3);
+    final state = await mount(
+      tester,
+      '/home',
+      390,
+      browser: namphungBrowser(),
+      mode: 'api',
+    );
+    final namphung = state.items.firstWhere((n) => n.title.contains('남풍저수지'));
+    final plain = state.items.firstWhere((n) => n.title == '용도 없는 신청');
+    // 마감일은 그대로 읽어 일정표에 든다. 신청이 아니라 의견서 제출이라 신청 기간 중은 아니다.
+    expect(namphung.deadline, '2026-12-12');
+    expect(namphung.applyPurpose, '열람 및 의견서 제출 기간');
+    expect((namphung.applying, namphung.dueLabel), (false, '열람 및 의견서 제출 마감'));
+    expect(namphung.isOpen(state.day), isFalse);
+    // 용도가 없는 예전 공개본은 지금과 같다.
+    expect((plain.applying, plain.dueLabel), (true, '신청 마감'));
+    expect(plain.isOpen(state.day), isTrue);
+    // 홈 일정표: 12월 12일 칸의 줄을 용도로 부른다.
+    await tester.ensureVisible(find.byKey(const ValueKey('due-day-5')));
+    await tester.tap(find.byKey(const ValueKey('due-day-5')));
+    await tester.pumpAndSettle();
+    final row = find.byWidgetPredicate(
+      (w) =>
+          w is Pressable && (w.label ?? '').startsWith('${namphung.title}, '),
+    );
+    expect(tester.widget<Pressable>(row).label, contains('열람 및 의견서 제출 마감'));
+    expect(tester.widget<Pressable>(row).label, isNot(contains('신청 마감')));
+    // 쇼츠의 큰 마감 칸도 같은 이름이다.
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('열람 및 의견서 제출 마감'), findsOneWidget);
+    expect(find.text('신청 마감'), findsNothing);
+    // 신청 기간 중에는 들지 않는다.
+    await browserTo(tester, '/list?open=1&district=$citywide');
+    expect(cardTitles(tester), ['용도 없는 신청']);
+    // 마감 조회 목록의 카드도 용도로 부른다(용도 없는 공지는 그대로 '신청 마감').
+    await browserTo(tester, '/list?due=7d&district=$citywide');
+    expect(find.text('열람 및 의견서 제출 마감 12월 12일'), findsOneWidget);
+    expect(find.text('신청 마감 12월 10일'), findsOneWidget);
+  });
+
+  test('신청·접수·모집 용도는 신청 기간으로 보고 그 이름으로 마감을 부른다', () {
+    final example = fixture('citizen-attachment-partial.json')['data'] as Map;
+    final notice = Notice.fromCitizen(
+      Map<String, dynamic>.from(example['notice'] as Map),
+      sources: example['sources'] as List,
+      snapshot: 's',
+      synthetic: true,
+    );
+    expect(notice.applyPurpose, '모집 기간');
+    expect((notice.applying, notice.dueLabel), (true, '모집 마감'));
+    // 이의신청은 신청 기간이 아니다.
+    final objection = Notice.fromCitizen(
+      Map<String, dynamic>.from(example['notice'] as Map)
+        ..['application_period'] = {
+          ...(example['notice'] as Map)['application_period'] as Map,
+          'purpose': '이의신청 기간',
+        },
+      sources: example['sources'] as List,
+      snapshot: 's',
+      synthetic: true,
+    );
+    expect((objection.applying, objection.dueLabel), (false, '이의신청 마감'));
   });
 
   testWidgets("시제품 모드의 모집 중 이름은 그대로다", (tester) async {

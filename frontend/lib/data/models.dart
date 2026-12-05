@@ -437,6 +437,8 @@ class Notice {
     final a = from;
     return !cancelled &&
         !uncertain &&
+        // 신청이 아닌 기간(의견서 제출·열람)은 '신청 기간 중'이 아니다.
+        applying &&
         // 원문이 밝힌 접수 마감·대기자 접수는 일반 접수 중이 아니다.
         applyState == null &&
         a != null &&
@@ -449,6 +451,21 @@ class Notice {
 
   /// 원문이 접수 마감을 밝혔는지([applyState]).
   bool get shut => applyState != null && _shutWord.hasMatch(applyState!);
+
+  /// 신청 기간 항목의 용도 원문('열람 및 의견서 제출 기간', '모집 기간'). 없으면 null(용도를 싣지 않은 공개본).
+  String? get applyPurpose => switch (api?['application_period']) {
+    {'purpose': final String p} when p.trim().isNotEmpty => p.trim(),
+    _ => null,
+  };
+
+  /// 이 기간이 신청(접수·모집·등록)인지. 용도가 다른 일(의견서 제출·열람·이의신청)이면 '신청 기간 중'에 넣지 않는다.
+  bool get applying =>
+      applyPurpose == null || _applyWord.hasMatch(applyPurpose!);
+
+  /// 마감을 부르는 이름. 용도가 있으면 그 이름('열람 및 의견서 제출 마감', '모집 마감'), 없으면 '신청 마감'이다.
+  String get dueLabel => applyPurpose == null
+      ? '신청 마감'
+      : '${applyPurpose!.replaceFirst(RegExp(r'\s*(?:기간|기한|일정)$'), '')} 마감';
 
   /// 신청이 시작되는 때. 시작 시각이 명시됐으면 그 시각, 아니면 시작일 0시다.
   DateTime? get from => _timed(applyStart) ?? dateOnly(applyStart);
@@ -573,6 +590,9 @@ class Notice {
 // 'YYYY-MM-DDTHH:MM'(시각이 명시된 신청 시작·마감)을 읽는다. 날짜만이면 null.
 DateTime? _timed(String? value) =>
     value?.length == 16 ? DateTime.tryParse('$value:00Z') : null;
+
+// 신청 기간의 용도가 신청인지 가르는 말. '이의신청'은 신청이 아니다.
+final _applyWord = RegExp(r'(?<!이의\s?)신청|접수|모집|응모|공모|등록');
 
 // 원문이 접수 상태를 한 낱말로 밝힌 값. '선착순 마감'·'마감될 수 있음' 같은 방식·조건 글은 상태가 아니다.
 final _shutWord = RegExp(r'^(?:접수|모집|신청)\s*마감$');

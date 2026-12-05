@@ -882,10 +882,10 @@ class _NoticeCardState extends State<NoticeCard> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             NoticeBadge(n, past: env.state.ended(n)),
-            // 날짜가 신청 마감인지 진행 일정인지 글자로 밝힌다.
+            // 날짜가 신청 마감인지 진행 일정인지 글자로 밝힌다(신청 기간의 용도가 있으면 그 이름).
             if (deadline != null)
               Text(
-                '신청 마감 ${deadline.month}월 ${deadline.day}일',
+                '${n.dueLabel} ${deadline.month}월 ${deadline.day}일',
                 style: type(11, weight: FontWeight.w600, color: Palette.ink),
               ),
           ],

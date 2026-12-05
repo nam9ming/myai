@@ -974,8 +974,8 @@ class _DueRow extends StatelessWidget {
     final meta = [
       if (!notice.isOpen(now)) notice.status(now),
       notice.deadline!.length == 16
-          ? '${notice.deadline!.substring(11)} 신청 마감'
-          : '신청 마감',
+          ? '${notice.deadline!.substring(11)} ${notice.dueLabel}'
+          : notice.dueLabel,
       ?categories[notice.category],
       notice.districtLabelFor(focus),
     ].join(' · ');

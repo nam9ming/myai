@@ -735,7 +735,8 @@ class _Card extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '신청 마감',
+                          // 신청 기간의 용도가 있으면 그 이름('열람 및 의견서 제출 마감').
+                          n.dueLabel,
                           style: type(
                             12,
                             color: Palette.accent,
