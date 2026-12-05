@@ -147,8 +147,11 @@ def write_index(files, out):
     runs = {}
     if (out / "runs.jsonl").exists():
         for line in (out / "runs.jsonl").read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                run = json.loads(line)
+            try:
+                run = json.loads(line) if line.strip() else None
+            except ValueError:
+                continue  # 쓰다 끊겨 잘린 줄: 기록이 없는 것으로 보고 다음 실행에서 다시 읽는다
+            if isinstance(run, dict) and "sha256" in run:
                 runs[run["sha256"]] = run  # 같은 파일을 다시 돌렸으면 마지막 실행
     rows, missing = [], 0
     for item in files.values():

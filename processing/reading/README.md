@@ -41,7 +41,7 @@ python3.13 -m processing.reading.batch --collected data/private/attachments-2026
 - 판독하지 않는 파일: 저장 파일의 실제 SHA-256이 manifest와 다르면(`sha_mismatch`), manifest의 `file`이 없거나 수집 폴더 밖을 가리키면(`file_missing`) 판독하지 않고 결과 파일도 만들지 않는다. 색인에는 `status`가 `not_read`(판독기 상태가 아님)인 줄로 남고, 결과가 없으므로 다음 실행에서 다시 확인한다. 판독기 밖 오류(작업자를 띄우지 못함 등)는 `failed`·`runner:<오류 종류>`로 기록만 하고 다음 실행에서 다시 읽는다.
 - 출력 폴더: 판독 작업 폴더와 같은 판정(`base.private_folder`)으로, 실제 경로가 이 저장소의 `data/private` 아래(그 자체는 아님)일 때만 받고 아니면 만들기 전에 멈춘다. worktree에서 실행하면 수집기가 쓰는 본 작업 트리의 `data/private`도 받는다. 같은 출력 폴더를 쓰는 다른 실행이 있으면(폴더 `flock`) 멈춘다.
 - 표준 출력에는 집계만 낸다: 판독기 커밋, 고유 파일·이번에 판독·건너뜀·판독하지 않음 건수, 걸린 시간, 상태×판독 형식·상태×수집 형식·사유×상태 표, `sha_match=false` 줄 수. 파일 이름·경로·주소·해시는 표준 오류(10개마다 진행 건수)에도 내지 않는다.
-- `<out>/runs.jsonl`(실행 기록, 실행마다 덧붙임): `sha256`, `started_at`, `seconds`(해시 확인과 판독에 걸린 시간), `status`, `reason`, `reader_version`, `reader_commit`(판독기 코드의 `git rev-parse HEAD`), `seconds_limit`.
+- `<out>/runs.jsonl`(실행 기록, 실행마다 덧붙임): `sha256`, `started_at`, `seconds`(해시 확인과 판독에 걸린 시간), `status`, `reason`, `reader_version`, `reader_commit`(판독기 코드의 `git rev-parse HEAD`), `seconds_limit`. 쓰다 끊겨 JSON으로 읽히지 않는 줄(과 그 줄에 이어 붙은 기록)은 건너뛴다. 결과 파일이 있으면 색인에는 그대로 남고(`seconds`·`reader_commit`만 비고), 없으면 다음 실행에서 다시 읽는다.
 - `<out>/index.jsonl`(색인, 실행마다 다시 씀): 파일마다 한 줄. 같은 파일의 실행 기록이 여럿이면 마지막 것을 쓴다.
 
 | 필드 | 뜻 |
