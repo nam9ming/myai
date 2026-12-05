@@ -82,21 +82,19 @@ def _html(head):
     return rest.startswith(b"<html") or (rest.startswith(b"<!doctype") and rest[9:].lstrip().startswith(b"html"))
 
 
-_JSON_SCALAR = rb"(?:-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|true|false|null)"
-
-
 def _json_like(head, data):
-    """JSON 모양. 파서는 돌리지 않는다(깊이 겹친 [ 에서 RecursionError). 첫 글자가 { 또는 [이고 다음 글자가 값의
-    시작({ [ " } ])이거나, 배열 첫 값이 숫자·불리언·null이고 뒤에 쉼표가 오거나("[1, 2]") 그 값 하나로 끝나는("[1]")
-    경우다. "[안성시 공고] … [끝]", "[1] 신청 방법"처럼 대괄호 제목·번호가 있는 평문은 JSON으로 보지 않는다."""
+    """JSON 모양. 파서는 돌리지 않는다(깊이 겹친 [ 에서 RecursionError). head는 BOM과 앞 공백을 뗀 머리다.
+    develop 규칙에서 배열 조건만 좁힌다: 다음 글자가 값의 시작({ [ " } ] 또는 빈 것)이면 JSON, 객체는 끝 글자가 }이면
+    JSON, 배열은 끝 글자가 ]이고 첫 값이 숫자·-·true·false·null 꼴일 때만 JSON이다("[1, 2]", "[true, null]", "[1]").
+    "[1, 2차] 접수 일정", "[1] 신청 방법", "[안성시 공고] … [끝]"은 평문이다."""
     if head[:1] not in (b"{", b"["):
         return False
     if head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b""):
         return True
-    if re.match(rb"\[\s*" + _JSON_SCALAR + rb"\s*,", head):
-        return True
-    rest = data.strip() if len(data) <= 4096 else b""
-    return bool(re.fullmatch(rb"\[\s*" + _JSON_SCALAR + rb"\s*\]", rest))
+    end = data.rstrip()[-1:]
+    if head[:1] == b"{":
+        return end == b"}"
+    return end == b"]" and bool(re.match(rb"\[\s*(?:-|\d|true|false|null)", head))
 
 
 def _is_text(data):
@@ -263,15 +261,16 @@ def _read_bundle(archive, doc, budget):
         sub = Doc(doc.deadline, None, prefix={"entry": name, "entry_index": index},
                   prior=len(doc.blocks) + sum(len(blocks) for blocks in accepted))
         sub.size = doc.size
-        stop = None
+        stop, data = None, None
         try:
             data = office.read_entry(archive, info.filename, budget)
         except Stop as error:
             if error.reason == "zip_malformed":
                 _reject(archive, doc, "zip_malformed")  # 앞 4바이트 검사 뒤 드러난 손상: 묶음은 검사 못 한 항목을 받지 않는다
-            raise
+            stop = error  # 크기·예산 상한 등은 그 항목의 결과로 남기고 다른 항목은 계속 읽는다
         try:
-            _read(None, data, sub, budget, nested=True)
+            if data is not None:
+                _read(None, data, sub, budget, nested=True)
         except Stop as error:
             stop = error
         except Exception as error:
@@ -326,13 +325,15 @@ def _finish(stop, doc):
     항목을 검사하지 못했거나(zip_entry_unverified), 그림 속 글자를 읽지 못했거나(picture_text_unread), OCR한 쪽·그림에서
     쓸 만한 줄을 얻지 못했으면(ocr_unusable) partial이고, 글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
     reason = stop.reason if stop else doc.reason
+    if not stop and doc.stats.get("tool_output_truncated"):
+        reason = "tool_output_limit"  # 도구 출력이 상한에서 잘렸다(뒤의 OCR 누락 사유가 덮지 않게. 누락 쪽은 unread_pages)
     if stop and stop.status:
         return stop.status, reason
     text = any(block["text"] for block in doc.blocks)
     unread = any(count for key, count in doc.stats.items() if key.startswith("pictures_unread_"))
     if not reason:
-        if text and doc.stats.get("zip_unreadable_entries"):
-            return "partial", "zip_entry_unverified"  # 문서 안에 검사하지 못한 항목이 있다
+        if doc.stats.get("zip_unreadable_entries"):  # 문서 안에 검사하지 못한 항목이 있다(글자가 없어도 no_text보다 먼저)
+            return ("partial" if text else "unsupported"), "zip_entry_unverified"
         if text and unread:
             return "partial", "picture_text_unread"
         if text and any(quality["nothing_usable"] for quality in doc.ocr_quality):

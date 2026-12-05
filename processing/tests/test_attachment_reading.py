@@ -1744,6 +1744,71 @@ class CodexFollowupTest(ReadingCase):
         self.assertEqual((cells.blocks[-1]["outline"], cells.blocks[-1].get("quoted")), ([], None))
 
 
+class FinalRoundTest(ReadingCase):
+    """마지막 회차(862e755 확인) 회귀·간단 2건의 회귀 시험(codex 재현 입력 그대로)."""
+
+    def test_json_rule_narrows_develop(self):
+        for data in (b"[1, 2]", b"[true, null]", b"[1]", b"\xef\xbb\xbf[1]", b"[1]" + b" " * 5000):
+            self.assertEqual(reading.sniff(data), "json", data[:12])
+        for text in ("[1, 2차] 접수 일정", "[1] 신청 방법", "[안성시 공고] 접수 안내\n[끝]"):
+            self.assertEqual(reading.sniff(text.encode()), "text", text)
+
+    def test_bundle_entry_over_size_limit_keeps_other_entries(self):
+        with mock.patch.object(base, "ENTRY_LIMIT", 8 * 1024):
+            bundle = self.read(_zip({"a.hwpx": _hwpx(), "b.bin": b"\0" * 16 * 1024, "c.hwpx": _hwpx()}), "a.zip")
+        self.assertEqual((bundle["status"], bundle["reason"]), ("partial", "entry_incomplete"))
+        self.assertEqual([(e["name"], e["status"], e["reason"]) for e in bundle["entries"]],
+                         [("a.hwpx", "ok", None), ("b.bin", "failed", "entry_size_limit"), ("c.hwpx", "ok", None)])
+        self.assertEqual(len(bundle["blocks"]), 2 * len(self.read(_hwpx(), "d.hwpx")["blocks"]))
+
+    def test_table_inside_caption_does_not_change_outline(self):
+        legend = ('<hp:tbl><hp:tr><hp:tc><hp:subList>' + _p("3. 도면 범례") + '</hp:subList><hp:cellAddr colAddr="0" '
+                  'rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc></hp:tr></hp:tbl>')
+        picture = (f'<hp:pic {HC}><hp:sz width="14400" height="7200"/><hc:img binaryItemIDRef="image1"/>'
+                   f'<hp:caption><hp:subList>{_p("", inner=legend)}</hp:subList></hp:caption></hp:pic>')
+        section = f"<hs:sec {HS}>" + _p("2. 사업 위치", inner=picture) + _p("○ 위치는 도면과 같음") + "</hs:sec>"
+        with mock.patch.object(pdf, "tessdata", return_value=None):
+            result = self.read(_hwpx(section=section), "a.hwpx")
+        self.block(result, "3. 도면 범례")  # 캡션 안 표 글자는 읽는다
+        self.assertEqual(self.block(result, "위치는 도면과 같음")["outline"], ["2."])
+
+    @unittest.skipUnless(TOOLS, "poppler가 없습니다")
+    def test_output_limit_reason_survives_missing_ocr(self):
+        original = pdf._bounded
+
+        def short_words(path, doc, limit=None):  # 단어 좌표 출력만 128바이트에서 자른다
+            return original(path, doc, 128 if path.name == "words.html" else limit)
+
+        with mock.patch.object(pdf, "_bounded", short_words), mock.patch.object(pdf, "tessdata", return_value=None):
+            result = self.read(_pdf([["First page body text"], ["Page 2"]]), "a.pdf")
+        self.assertEqual((result["status"], result["reason"], result["unread_pages"]), ("partial", "tool_output_limit", [2]))
+
+    def test_page_number_with_total_pages(self):
+        self.assertEqual([pdf._has_text(lines) for lines in (["Page 1 of 1"], ["Page 1/1"], ["page 2 of 10"])],
+                         [False, False, False])
+        if TOOLS:
+            with mock.patch.object(pdf, "tessdata", return_value=None):
+                result = self.read(_pdf([["Page 1 of 1"]]), "a.pdf")
+            self.assertEqual((result["status"], result["reason"], result["unread_pages"]), ("partial", "ocr_model_missing", [1]))
+            self.assertTrue(self.block(result, "Page 1")["page_furniture"])
+
+    def test_unchecked_entries_decide_status(self):
+        w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        visible = bytearray(_zip({"word/document.xml": f"<w:document {w}><w:body><w:p><w:r><w:t>보이는 본문</w:t></w:r>"
+                                                       "</w:p></w:body></w:document>", "Scripts/notes.txt": "메모" * 100}))
+        info = zipfile.ZipFile(io.BytesIO(bytes(visible))).getinfo("Scripts/notes.txt")
+        visible[info.header_offset + 30] = ord("s")  # 지역 머리 이름만 바꾼다(scripts/ 항목도 검사한다)
+        result = self.read(bytes(visible), "a.docx")
+        self.assertEqual((result["status"], result["reason"]), ("partial", "zip_entry_unverified"))
+        self.assertIn("zip_entry_unverified", result["flags"])
+        empty = bytearray(_zip({"word/document.xml": f"<w:document {w}><w:body/></w:document>",
+                                "word/media/note.bin": b"x" * 100}))
+        info = zipfile.ZipFile(io.BytesIO(bytes(empty))).getinfo("word/media/note.bin")
+        empty[info.header_offset + 30] = ord("W")
+        result = self.read(bytes(empty), "b.docx")
+        self.assertEqual((result["status"], result["reason"]), ("unsupported", "zip_entry_unverified"))  # no_text보다 먼저
+
+
 class CollectedAttachmentTest(unittest.TestCase):
     """수집 첨부(data/private/attachments-20261205, 파일 이름이 SHA-256) 실례. 없으면 건너뛴다."""
 

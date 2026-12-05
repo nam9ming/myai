@@ -18,8 +18,9 @@ _CROP = re.compile(rf"^Page\s+(\d+) CropBox:\s+({_NUMBER})\s+({_NUMBER})\s+({_NU
 _PAGE = re.compile(r'<page width="([\d.]+)" height="([\d.]+)">')
 _WORD = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)"')
 _TOKEN = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)</word>')
-# 쪽 번호 줄("- 3 -", "3/10", "3쪽", "3 페이지", "Page 3", "p. 3")
-_FURNITURE = re.compile(r"-\s*\d{1,3}\s*-|\d{1,3}\s*/\s*\d{1,3}|\d{1,3}\s*(?:쪽|페이지)|(?:[Pp]age|[Pp]\.)\s*\d{1,3}")
+# 쪽 번호 줄("- 3 -", "3/10", "3쪽", "3 페이지", "Page 3", "p. 3", "Page 3 of 10", "Page 3/10")
+_FURNITURE = re.compile(r"-\s*\d{1,3}\s*-|\d{1,3}\s*/\s*\d{1,3}|\d{1,3}\s*(?:쪽|페이지)"
+                        r"|(?:[Pp]age|[Pp]\.)\s*\d{1,3}(?:\s*(?:of|/)\s*\d{1,3})?")
 MAX_PICTURES = 20  # 문서 하나에서 OCR할 그림 수
 SHRINK_MAX_PIXELS = 200_000_000  # 줄여서 읽는 JPEG의 선언 화소 상한(디코더가 선언 크기만큼 메모리를 잡는다)
 _HANGUL4 = re.compile(r"[가-힣]")
@@ -223,6 +224,7 @@ def _extract(command, output, doc, limit=None):
         if error.reason != "tool_output_limit":
             raise
         doc.reason = "tool_output_limit"  # 다 읽은 줄은 쓰되 상한에 걸렸다는 사유는 남긴다(파일이 짧아도)
+        doc.stats["tool_output_truncated"] += 1
         code = 0
     return code
 
@@ -458,6 +460,7 @@ def _bounded(path, doc, limit=None):
         data = stream.read(limit + 1)
     if len(data) > limit:
         doc.reason = "tool_output_limit"
+        doc.stats["tool_output_truncated"] += 1  # 뒤의 OCR 누락 사유가 덮어써도 최종 사유에 남긴다
         data = data[:data.rfind(b"\n", 0, limit) + 1]  # 잘린 마지막 줄("금액 150…")은 버리고 다 읽은 줄까지만
     return data.decode("utf-8", "replace")
 

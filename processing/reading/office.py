@@ -84,7 +84,7 @@ def open_zip(data, doc, budget):
             doc.flags.add("macro")
         if _EXECUTABLE.match(lower) and not _default_script(archive, info, budget):
             doc.flags.add("embedded_executable")  # 이름만으로도 표시한다(읽지 못하는 항목이어도). 한글 빈 기본 스크립트는 아님
-        if not lower.startswith("scripts/") and not info.is_dir():
+        if not info.is_dir():
             # 선언 크기를 믿지 않고 앞 4바이트만 풀어 실행 파일 머리를 본다. zipfile은 한 번에
             # 최대 4KiB를 풀어 두므로 그만큼을 실제 판독과 같은 예산에서 뺀다.
             budget.take(4096)  # 선언 크기(file_size)는 믿지 않는다
@@ -255,8 +255,9 @@ def _hwpx_text(paragraph):
     return "".join(parts)
 
 
-def _hwpx_objects(element, anchor, doc, container=None, counts=None):
-    """문단(칸) 안의 표·글상자·머리말·각주. 같은 종류 컨테이너는 container_index로 구별한다."""
+def _hwpx_objects(element, anchor, doc, container=None, counts=None, heading=True):
+    """문단(칸) 안의 표·글상자·머리말·각주. 같은 종류 컨테이너는 container_index로 구별한다.
+    heading이 거짓이면(캡션 안) 표의 머리글 상자 판정으로 바깥 본문 번호를 바꾸지 않는다."""
     counts = Counter() if counts is None else counts
     for child in element:
         name = local(child.tag)
@@ -267,7 +268,7 @@ def _hwpx_objects(element, anchor, doc, container=None, counts=None):
                 ref for item in child.iter() if (ref := item.get("binaryItemIDRef")))
             continue
         if name == "tbl":
-            _hwpx_table(child, anchor, doc)
+            _hwpx_table(child, anchor, doc, heading)
         elif name == "pic":
             image = child.find(HC + "img")  # 그림 자신의 그림 참조만(캡션 등 하위 트리 안 그림은 따로)
             size = child.find(HP + "sz")
@@ -280,9 +281,9 @@ def _hwpx_objects(element, anchor, doc, container=None, counts=None):
             for index, paragraph in enumerate(child.findall(HP + "p"), 1):
                 location = {**anchor, "container": kind, "container_index": counts[kind], "container_paragraph": index}
                 doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
-                _hwpx_objects(paragraph, location, doc)
+                _hwpx_objects(paragraph, location, doc, heading=heading)
         else:
-            _hwpx_objects(child, anchor, doc, _CONTAINERS.get(name, container), counts)
+            _hwpx_objects(child, anchor, doc, _CONTAINERS.get(name, container), counts, heading)
 
 
 def _hwpx_caption(owner, anchor, doc):
@@ -294,7 +295,7 @@ def _hwpx_caption(owner, anchor, doc):
                 index += 1
                 location = {**anchor, "container": "caption", "container_paragraph": index}
                 doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
-                _hwpx_objects(paragraph, location, doc)
+                _hwpx_objects(paragraph, location, doc, heading=False)  # 캡션 안 표 제목은 본문 번호가 아니다
 
 
 def _number(value):
@@ -339,7 +340,7 @@ def _hwpx_picture(doc, location, reference, size, hidden=None):
     return pdf.picture(doc, location, href or reference, load, base.hwp_size(*size) if size else None, hidden)
 
 
-def _hwpx_table(table, anchor, doc):
+def _hwpx_table(table, anchor, doc, heading=True):
     doc.tables += 1
     number = doc.tables
     _hwpx_caption(table, {**anchor, "table": number}, doc)
@@ -358,14 +359,15 @@ def _hwpx_table(table, anchor, doc):
             paragraphs = [] if sub is None else sub.findall(HP + "p")
             cells.append((location, "\n".join(_hwpx_text(p).strip() for p in paragraphs), paragraphs,
                           (doc.media or {}).get("fills", {}).get(cell.get("borderFillIDRef"))))
-    box_heading(doc, [(loc["row"], loc["col"], text) for loc, text, _, _ in cells])
+    if heading:
+        box_heading(doc, [(loc["row"], loc["col"], text) for loc, text, _, _ in cells])
     for location, text, paragraphs, fill in cells:
         _cell(doc, text, location)
         if fill:  # 칸 배경 그림(도면·포스터 등). "크기에 맞추어"(TOTAL)가 아니면 일부만 보일 수 있다
             _hwpx_picture(doc, location, fill[0], None, None if fill[1] == "TOTAL" else "fill_mode")
         counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
         for paragraph in paragraphs:
-            _hwpx_objects(paragraph, location, doc, counts=counts)
+            _hwpx_objects(paragraph, location, doc, counts=counts, heading=heading)
 
 
 def _cell(doc, text, location):
