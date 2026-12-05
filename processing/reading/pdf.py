@@ -18,7 +18,8 @@ _CROP = re.compile(rf"^Page\s+(\d+) CropBox:\s+({_NUMBER})\s+({_NUMBER})\s+({_NU
 _PAGE = re.compile(r'<page width="([\d.]+)" height="([\d.]+)">')
 _WORD = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)"')
 _TOKEN = re.compile(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)</word>')
-_FURNITURE = re.compile(r"-\s*\d{1,3}\s*-|\d{1,3}\s*/\s*\d{1,3}|\d{1,3}\s*쪽")  # 쪽 번호 줄
+# 쪽 번호 줄("- 3 -", "3/10", "3쪽", "3 페이지", "Page 3", "p. 3")
+_FURNITURE = re.compile(r"-\s*\d{1,3}\s*-|\d{1,3}\s*/\s*\d{1,3}|\d{1,3}\s*(?:쪽|페이지)|(?:[Pp]age|[Pp]\.)\s*\d{1,3}")
 MAX_PICTURES = 20  # 문서 하나에서 OCR할 그림 수
 SHRINK_MAX_PIXELS = 200_000_000  # 줄여서 읽는 JPEG의 선언 화소 상한(디코더가 선언 크기만큼 메모리를 잡는다)
 _HANGUL4 = re.compile(r"[가-힣]")
@@ -80,13 +81,18 @@ def read_pdf(path, doc):
                     for number, line in enumerate(lines, 1):
                         location = {"page": page, "line": number, **({"column": column} if column else {})}
                         doc.add("line", line, location, bare=True, **_line_extra(line, finder))
-                    # 한글·영문이 하나도 없는 글자층(쪽 번호 "1"·"- 3 -"만 있는 스캔 쪽 등)은 읽은 것으로 치지 않고 OCR한다
-                    found = found or any(_LETTER.search(line) for line in lines)
+                    found = found or _has_text(lines)
                 if found or _ocr_pdf_page(path, page, sizes.get(page), folder, doc, seen):
                     done.add(page)
     finally:
         # 못 읽은 쪽(OCR 실패·모델 없음·시간 초과·쪽 상한 밖)을 남긴다
         doc.unread_pages = [page for page in range(1, pages + 1) if page not in done][:1000]
+
+
+def _has_text(lines):
+    """쪽 번호 줄을 뺀 글자층에 한글·영문이 있는지. 없으면("1", "1쪽", "- 3 -"만 있는 스캔 쪽 등) 읽은 것으로 치지 않고
+    OCR한다."""
+    return any(_LETTER.search(line) and not _FURNITURE.fullmatch(line) for line in lines)
 
 
 def page_tokens(text):
@@ -216,6 +222,7 @@ def _extract(command, output, doc, limit=None):
     except Stop as error:
         if error.reason != "tool_output_limit":
             raise
+        doc.reason = "tool_output_limit"  # 다 읽은 줄은 쓰되 상한에 걸렸다는 사유는 남긴다(파일이 짧아도)
         code = 0
     return code
 
@@ -383,7 +390,8 @@ def picture(doc, location, name, load, size=None, hidden=None):
             else:
                 doc.stats["pictures_ocr"] += 1
                 if ocr(image, None, Path(folder), doc, tessdata(), location=spot, track=False):
-                    done.add(name)  # 읽기에 성공한 그림만 같은 그림의 다른 자리에서 다시 쓴다
+                    if not doc.ocr_quality[-1]["nothing_usable"]:
+                        done.add(name)  # 쓸 줄을 얻은 그림만 같은 그림의 다른 자리에서 다시 쓴다
                 else:
                     reason = "failed"  # OCR 도구가 없거나 실패: 본문은 다 읽었으니 그 그림만 미판독
     if reason == "repeat":

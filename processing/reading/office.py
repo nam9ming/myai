@@ -82,8 +82,8 @@ def open_zip(data, doc, budget):
         lower = name.lower()
         if "vbaproject" in lower or lower in ("vba", "_vba_project_cur") or "macros" in lower:
             doc.flags.add("macro")
-        if _EXECUTABLE.match(lower):
-            doc.flags.add("embedded_executable")  # 이름만으로도 표시한다(읽지 못하는 항목이어도)
+        if _EXECUTABLE.match(lower) and not _default_script(archive, info, budget):
+            doc.flags.add("embedded_executable")  # 이름만으로도 표시한다(읽지 못하는 항목이어도). 한글 빈 기본 스크립트는 아님
         if not lower.startswith("scripts/") and not info.is_dir():
             # 선언 크기를 믿지 않고 앞 4바이트만 풀어 실행 파일 머리를 본다. zipfile은 한 번에
             # 최대 4KiB를 풀어 두므로 그만큼을 실제 판독과 같은 예산에서 뺀다.
@@ -97,6 +97,20 @@ def open_zip(data, doc, budget):
             if head[:2] == b"MZ" or head == b"\x7fELF":
                 doc.flags.add("embedded_executable")
     return archive, names, broken
+
+
+def _default_script(archive, info, budget):
+    """한글이 저장할 때 넣는 빈 기본 스크립트(Scripts/sourceScripts.js 등)인지. HWPX 판독의 빈 스크립트 판정과 같다.
+    64KiB를 넘거나 읽지 못하면 기본 스크립트가 아니다."""
+    if info.filename.lower() not in _SCRIPT_NAMES:
+        return False
+    budget.take(65537)
+    try:
+        with archive.open(info) as stream:
+            data = stream.read(65537)
+    except _ZIP_ERRORS:
+        return False
+    return not _hwpx_script_active(info.filename, data)
 
 
 def _raw_head(data, info):
@@ -259,10 +273,7 @@ def _hwpx_objects(element, anchor, doc, container=None, counts=None):
             size = child.find(HP + "sz")
             spot = _hwpx_picture(doc, anchor, None if image is None else image.get("binaryItemIDRef"),
                                  None if size is None else (size.get("width"), size.get("height")), _cropped(child))
-            for caption in child.findall(HP + "caption"):  # 그림 캡션은 그림 위치에 잇는다
-                for index, paragraph in enumerate(caption.iter(HP + "p"), 1):
-                    location = {**spot, "container": "caption", "container_paragraph": index}
-                    doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
+            _hwpx_caption(child, spot, doc)  # 그림 캡션은 그림 위치에 잇는다
         elif name == "subList":
             kind = container or "other"
             counts[kind] += 1
@@ -272,6 +283,18 @@ def _hwpx_objects(element, anchor, doc, container=None, counts=None):
                 _hwpx_objects(paragraph, location, doc)
         else:
             _hwpx_objects(child, anchor, doc, _CONTAINERS.get(name, container), counts)
+
+
+def _hwpx_caption(owner, anchor, doc):
+    """그림·표 캡션. 캡션 목록의 직속 문단만 읽고, 그 안 개체는 본문과 같이 다룬다(숨은 설명은 건너뜀)."""
+    index = 0
+    for caption in owner.findall(HP + "caption"):
+        for sub in caption.findall(HP + "subList"):
+            for paragraph in sub.findall(HP + "p"):
+                index += 1
+                location = {**anchor, "container": "caption", "container_paragraph": index}
+                doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
+                _hwpx_objects(paragraph, location, doc)
 
 
 def _number(value):
@@ -307,6 +330,10 @@ def _hwpx_picture(doc, location, reference, size, hidden=None):
         except Stop as error:
             if error.reason == "timeout":
                 raise
+            if error.reason == "zip_malformed":
+                doc.unreadable.add(href)  # 앞 4바이트 검사 뒤 전체를 읽다 드러난 손상(CRC·deflate)
+                doc.stats["zip_unreadable_entries"] = len(doc.unreadable)
+                doc.flags.add("zip_entry_unverified")
             return None  # 그림 하나가 깨지거나 크거나 그림 예산을 넘겨도 본문 판독은 계속한다
 
     return pdf.picture(doc, location, href or reference, load, base.hwp_size(*size) if size else None, hidden)
@@ -315,10 +342,7 @@ def _hwpx_picture(doc, location, reference, size, hidden=None):
 def _hwpx_table(table, anchor, doc):
     doc.tables += 1
     number = doc.tables
-    for caption in table.findall(HP + "caption"):
-        for index, paragraph in enumerate(caption.iter(HP + "p"), 1):
-            location = {**anchor, "table": number, "container": "caption", "container_paragraph": index}
-            doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
+    _hwpx_caption(table, {**anchor, "table": number}, doc)
     cells = []
     for row in table.findall(HP + "tr"):
         for cell in row.findall(HP + "tc"):
@@ -458,6 +482,9 @@ def _hidden(run, styles, paragraph_style):
 def _docx_table(table, anchor, doc, styles):
     doc.tables += 1
     number = doc.tables
+    style = table.find(f"{W}tblPr/{W}tblStyle")
+    if style is not None and _style_vanish(styles[0], style.get(W + "val")):
+        styles = (styles[0], styles[1], True)  # 표 스타일이 숨김이면 그 표 글자는 숨김(run에 직접 지정한 false만 보임)
     for row_no, row in enumerate(table.findall(W + "tr"), 1):
         before = row.find(f"{W}trPr/{W}gridBefore")
         col = 1 + max(0, (_number(before.get(W + "val")) or 0) if before is not None else 0)  # 행 앞 생략 열
@@ -505,10 +532,15 @@ def read_xlsx(archive, names, doc, budget):
         if path not in names:
             doc.reason = "xlsx_missing_sheet"
             continue
+        if sheet.get("state") in ("hidden", "veryHidden"):
+            doc.stats["hidden_sheets_skipped"] += 1  # 숨은 시트는 화면에 없으므로 내지 않는다
+            continue
         doc.stats["sheets"] += 1
         name = sheet.get("name")
-        hidden = sheet.get("state") in ("hidden", "veryHidden")
-        data = parse_xml(read_entry(archive, path, budget)).find(S + "sheetData")
+        root = parse_xml(read_entry(archive, path, budget))
+        data = root.find(S + "sheetData")
+        hidden_columns = [(_number(col.get("min")) or 0, _number(col.get("max")) or 0) for col in root.iter(S + "col")
+                          if col.get("hidden") in ("1", "true")]
         row_no, sure = 0, True
         for row in [] if data is None else data.findall(S + "row"):
             cells = row.findall(S + "c")
@@ -521,13 +553,20 @@ def read_xlsx(archive, names, doc, budget):
                 sure = False  # 같은 행 안의 명시 주소가 충돌한다: 주소 없는 칸의 위치를 비운다
             else:
                 row_no += 1  # 주소가 하나도 없으면 앞 행 다음(앞 행이 미정이면 이 행도 미정)
+            if row.get("hidden") in ("1", "true"):
+                doc.stats["hidden_cells_skipped"] += len(cells)  # 숨긴 행
+                continue
+            explicit = {match[0] for match in refs if match}
             col_no = 0
             for cell, match in zip(cells, refs):
                 col_no = _column(match[1]) if match else col_no + 1
+                if any(low <= col_no <= high for low, high in hidden_columns):
+                    doc.stats["hidden_cells_skipped"] += 1  # 숨긴 열
+                    continue
                 text, raw = _xlsx_value(cell, shared, dates, epoch)
-                location = {"sheet": name, "cell": match[0] if match else f"{_letters(col_no)}{row_no}" if sure else None}
-                if hidden:
-                    location["hidden"] = True
+                guess = f"{_letters(col_no)}{row_no}" if sure else None
+                # 추정 주소가 같은 행의 명시 주소와 겹치면 추정 칸의 위치만 비운다
+                location = {"sheet": name, "cell": match[0] if match else None if guess in explicit else guess}
                 if raw is None:
                     doc.add("sheet_cell", text, location, track=False)
                 else:

@@ -60,7 +60,7 @@ def sniff(data):
             return "markup"  # XML·SVG·스크립트·닫는 태그("</body>") 등 마크업은 평문으로 읽지 않는다("<안내> …"는 평문)
     if head.startswith(b"{\\rtf"):
         return "rtf"
-    if _json_like(head):
+    if _json_like(head, data):
         return "json"
     return "text" if _is_text(data) else "unknown"
 
@@ -82,10 +82,21 @@ def _html(head):
     return rest.startswith(b"<html") or (rest.startswith(b"<!doctype") and rest[9:].lstrip().startswith(b"html"))
 
 
-def _json_like(head):
-    """JSON 모양: 첫 글자가 { 또는 [이고 다음 글자가 값의 시작({ [ " } ])이다. 파서는 돌리지 않는다(깊이 겹친 [
-    에서 RecursionError). "[안성시 공고] … [끝]"처럼 대괄호 제목·끝 표시가 있는 평문은 JSON으로 보지 않는다."""
-    return head[:1] in (b"{", b"[") and head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b"")
+_JSON_SCALAR = rb"(?:-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|true|false|null)"
+
+
+def _json_like(head, data):
+    """JSON 모양. 파서는 돌리지 않는다(깊이 겹친 [ 에서 RecursionError). 첫 글자가 { 또는 [이고 다음 글자가 값의
+    시작({ [ " } ])이거나, 배열 첫 값이 숫자·불리언·null이고 뒤에 쉼표가 오거나("[1, 2]") 그 값 하나로 끝나는("[1]")
+    경우다. "[안성시 공고] … [끝]", "[1] 신청 방법"처럼 대괄호 제목·번호가 있는 평문은 JSON으로 보지 않는다."""
+    if head[:1] not in (b"{", b"["):
+        return False
+    if head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b""):
+        return True
+    if re.match(rb"\[\s*" + _JSON_SCALAR + rb"\s*,", head):
+        return True
+    rest = data.strip() if len(data) <= 4096 else b""
+    return bool(re.fullmatch(rb"\[\s*" + _JSON_SCALAR + rb"\s*\]", rest))
 
 
 def _is_text(data):
@@ -196,9 +207,10 @@ def _read(path, data, doc, budget, nested=False):
         archive, names, broken = office.open_zip(data, doc, budget)
         doc.format = office.zip_format(archive, names, budget)
         if broken and doc.format == "zip":
-            raise Stop("zip_malformed")  # 묶음은 읽지 못한 항목을 검사할 수 없어 거부한다(실행 파일일 수 있음)
+            _reject(archive, doc, "zip_malformed")  # 묶음은 읽지 못한 항목을 검사할 수 없어 거부한다(실행 파일일 수 있음)
         if broken:  # 문서 안 깨진 항목(그림 등): 읽을 때 그 항목만 실패. 내용을 검사하지 못했으므로 ok가 아니다
-            doc.stats["zip_unreadable_entries"] += len(broken)
+            doc.unreadable |= broken
+            doc.stats["zip_unreadable_entries"] = len(doc.unreadable)
             doc.flags.add("zip_entry_unverified")
         reader = {"hwpx": office.read_hwpx, "docx": office.read_docx, "xlsx": office.read_xlsx}.get(doc.format)
         if reader:
@@ -241,7 +253,7 @@ def _read_bundle(archive, doc, budget):
     해제 총량(Budget)·텍스트·블록 수 상한은 묶음 전체가 함께 쓴다.
     """
     if doc.flags & {"embedded_executable", "macro"}:
-        raise Stop("zip_executable")
+        _reject(archive, doc, "zip_executable")
     doc.entries, accepted = [], []  # 항목 블록은 묶음 판정(매크로·실행 파일)이 끝난 뒤에 채택·전송한다
     for index, info in enumerate(archive.infolist(), 1):
         if info.is_dir():
@@ -253,7 +265,13 @@ def _read_bundle(archive, doc, budget):
         sub.size = doc.size
         stop = None
         try:
-            _read(None, office.read_entry(archive, info.filename, budget), sub, budget, nested=True)
+            data = office.read_entry(archive, info.filename, budget)
+        except Stop as error:
+            if error.reason == "zip_malformed":
+                _reject(archive, doc, "zip_malformed")  # 앞 4바이트 검사 뒤 드러난 손상: 묶음은 검사 못 한 항목을 받지 않는다
+            raise
+        try:
+            _read(None, data, sub, budget, nested=True)
         except Stop as error:
             stop = error
         except Exception as error:
@@ -271,9 +289,7 @@ def _read_bundle(archive, doc, budget):
         doc.tools.update(sub.tools)
         doc.ocr_quality += [{**quality, "entry": name} for quality in sub.ocr_quality]
         if sub.flags & {"embedded_executable", "macro"}:
-            for entry in doc.entries:  # 어떤 항목의 블록도 내지 않으므로 항목 집계도 거부로 맞춘다
-                entry.update(status="failed", reason="zip_executable", blocks=0)
-            raise Stop("zip_executable")  # 묶음 안 문서의 매크로·실행 파일
+            _reject(archive, doc, "zip_executable")  # 묶음 안 문서의 매크로·실행 파일
         if stop and stop.reason in _BUNDLE_FATAL:
             _adopt(doc, accepted)  # 여기까지 읽은 항목은 각각 판정을 마쳤다
             raise stop
@@ -282,6 +298,19 @@ def _read_bundle(archive, doc, budget):
         raise Stop("zip_no_documents", "unsupported")  # 읽을 문서가 하나도 없는 묶음
     if any(entry["status"] != "ok" for entry in doc.entries):
         doc.reason = "entry_incomplete"
+
+
+def _reject(archive, doc, reason):
+    """묶음 전체를 거부한다. 어떤 항목의 블록도 내지 않으므로, 중앙 디렉터리의 모든 항목(아직 읽지 않은 것 포함)을
+    같은 상태·블록 0개로 적는다."""
+    known = {entry["index"]: entry for entry in doc.entries or []}
+    doc.entries = []
+    for index, info in enumerate(archive.infolist(), 1):
+        if not info.is_dir():
+            entry = known.get(index) or {"name": entry_name(info), "index": index, "format": None, "flags": [],
+                                         "unread_pages": None, "duplicate_pages": None}
+            doc.entries.append({**entry, "status": "failed", "reason": reason, "blocks": 0})
+    raise Stop(reason)
 
 
 def _adopt(doc, accepted):

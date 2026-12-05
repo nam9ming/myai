@@ -1041,7 +1041,8 @@ class PdfTest(ReadingCase):
         line = next(b for b in drawn["blocks"] if b["kind"] == "ocr_line" and "deadline" in b["text"])
         self.assertEqual(line["location"], {"section": 1, "paragraph": 1, "picture": 1, "line": 1})
         self.assertEqual(line["outline"], ["1."])  # 그림이 놓인 문단의 번호를 따른다
-        self.assertEqual((drawn["stats"]["pictures_ocr"], drawn["stats"]["pictures_repeated"]), (1, 1))  # 칸 배경에 다시 쓴 그림
+        # 영문뿐이라 쓸 줄(한글 4자 이상)이 없어, 칸 배경에 다시 쓴 같은 그림도 다시 읽는다
+        self.assertEqual((drawn["stats"]["pictures_ocr"], drawn["stats"].get("pictures_repeated")), (2, None))
 
     def test_missing_ocr_tool_keeps_other_pages(self):
         tools = self.folder / "bin"
@@ -1300,14 +1301,15 @@ class SecondReviewTest(ReadingCase):
         work, commands = _private_work(self), []
         original = pdf.run
 
-        def spy(command, seconds, env=None):
+        def spy(command, seconds, env=None, watch=()):
             commands.append((tempfile.gettempdir(), [str(part) for part in command]))
-            return original(command, seconds, env)
+            return original(command, seconds, env, watch)
 
         bundle = _zip({"a.pdf": _pdf([["1. Item"]]), "b.hwpx": _hwpx_pic(_png())})
         with mock.patch.dict(os.environ, {"MYAI_READING_WORK": str(work)}), mock.patch.object(pdf, "run", spy):
             result = self.read(bundle, "a.zip")
         self.assertEqual((result["status"], result["reason"]), ("partial", "entry_incomplete"))  # 흰 그림: 쓸 줄 없음
+        self.assertEqual([(e["name"], e["status"]) for e in result["entries"]][0], ("a.pdf", "ok"))  # PDF 항목 자체는 성공
         paths = [Path(part) for _, command in commands for part in command if part.startswith("/")]
         folders = [Path(folder) for folder, _ in commands]
         self.assertTrue(paths)
@@ -1575,6 +1577,171 @@ class FollowupReviewTest(ReadingCase):
         with self.assertRaises(base.Stop) as caught:
             base.run(writer, 5, watch=[(target, 1000)])
         self.assertEqual(caught.exception.reason, "tool_output_limit")
+
+
+def _ic(ref, text):
+    """XLSX 인라인 문자열 칸(ref가 None이면 주소 없음)."""
+    attribute = f' r="{ref}"' if ref else ""
+    return f'<c{attribute} t="inlineStr"><is><t>{text}</t></is></c>'
+
+
+def _xlsx(sheets):
+    """(이름, 상태, sheetData 안쪽, cols) 목록으로 만든 최소 XLSX."""
+    s = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    book = "".join(f'<sheet name="{name}" sheetId="{n}" r:id="rId{n}"' + (f' state="{state}"' if state else "") + "/>"
+                   for n, (name, state, _, _) in enumerate(sheets, 1))
+    rels = "".join(f'<Relationship Id="rId{n}" Target="worksheets/sheet{n}.xml"/>' for n in range(1, len(sheets) + 1))
+    entries = {"xl/workbook.xml": f"<workbook {s} {rel}><sheets>{book}</sheets></workbook>",
+               "xl/_rels/workbook.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                                             f'relationships">{rels}</Relationships>'}
+    for n, (_, _, rows, cols) in enumerate(sheets, 1):
+        entries[f"xl/worksheets/sheet{n}.xml"] = f"<worksheet {s}>{cols}<sheetData>{rows}</sheetData></worksheet>"
+    return _zip(entries)
+
+
+def _restored(data):
+    """같은 항목을 무압축(STORED)으로 다시 묶는다."""
+    source, buffer = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        for info in source.infolist():
+            archive.writestr(info.filename, source.read(info.filename))
+    return bytearray(buffer.getvalue())
+
+
+def _damaged(data, name):
+    """그 항목 자료의 101번째 바이트만 뒤집는다: 앞 4바이트 검사는 통과하고 전체를 읽을 때(CRC) 깨진다."""
+    info = zipfile.ZipFile(io.BytesIO(bytes(data))).getinfo(name)
+    data[info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + 100] ^= 0xFF
+    return bytes(data)
+
+
+class CodexFollowupTest(ReadingCase):
+    """b27c1d1 확인(codex)에서 나온 회귀·표시 문제의 회귀 시험(재현 입력 그대로)."""
+
+    def test_default_empty_script_does_not_reject_bundle(self):
+        empty = "function OnDocument_New()\n{\n}\n".encode("utf-16-le")  # 한글이 저장할 때 넣는 빈 기본 함수
+        bundle = self.read(_zip({"a.hwpx": _hwpx(extra={"Scripts/sourceScripts.js": empty}), "b.hwp": _hwp()}), "a.zip")
+        self.assertEqual((bundle["status"], bundle["reason"]), ("ok", None))
+        self.assertTrue(bundle["blocks"])
+        active = self.read(_hwpx(extra={"Scripts/sourceScripts.js": "alert(1)".encode("utf-16-le")}), "b.hwpx")
+        self.assertLessEqual({"active_script", "embedded_executable"}, set(active["flags"]))  # 빈 기본이 아니면 실행 파일
+
+    def test_rejected_bundle_lists_every_entry(self):
+        macro_doc = _zip({"word/document.xml": '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessing'
+                                               'ml/2006/main"><w:body/></w:document>', "word/vbaProject.bin": b"\0"})
+        bundle = self.read(_zip({"a.hwp": _hwp(), "b.docx": macro_doc, "c.hwp": _hwp()}), "a.zip")
+        self.assertEqual([(e["name"], e["status"], e["reason"], e["blocks"]) for e in bundle["entries"]],
+                         [(name, "failed", "zip_executable", 0) for name in ("a.hwp", "b.docx", "c.hwp")])
+
+    def test_scalar_json_arrays_are_json(self):
+        for data in (b"[1, 2]", b"[true, null]", b" [ -3.5e2 ] "):
+            self.assertEqual(reading.sniff(data), "json", data)
+        for text in ("[1] 신청 방법 안내", "[안성시 공고] 접수 안내\n[끝]"):
+            self.assertEqual(reading.sniff(text.encode()), "text", text)
+
+    def test_inferred_xlsx_cell_never_takes_an_explicit_address(self):
+        data = _xlsx([("표", None, f"<row>{_ic(None, '111')}{_ic('A7', '222')}</row>", "")])
+        self.assertEqual([b["location"]["cell"] for b in self.read(data, "a.xlsx")["blocks"]], [None, "A7"])
+
+    def test_page_number_pages_and_unusable_picture_reuse(self):
+        self.assertEqual([pdf._has_text(lines) for lines in (["1쪽"], ["- 2 -", "Page 3"], ["1. 신청 기간"])],
+                         [False, False, True])  # 쪽 번호 블록은 본문 유무에서 뺀다
+        if TOOLS:
+            with mock.patch.object(pdf, "tessdata", return_value=None):
+                page = self.read(_pdf([["Page 1"]]), "a.pdf")
+            self.assertEqual((page["status"], page["reason"], page["unread_pages"]), ("partial", "ocr_model_missing", [1]))
+
+        def empty_ocr(image, page, folder, doc, models, dpi=None, location=None, track=True):
+            doc.ocr_quality.append({"source": location, "lines": 0, "median_confidence": None, "usable_lines": 0,
+                                    "evidence_ready": False, "nothing_usable": True})
+            return True  # 정상 종료했지만 0줄
+
+        with mock.patch.object(pdf, "tessdata", return_value=self.folder), \
+                mock.patch.object(pdf, "ocr", side_effect=empty_ocr) as ocr:
+            twice = self.read(_hwpx_with_pictures(_png()), "b.hwpx")
+        self.assertEqual((ocr.call_count, twice["stats"].get("pictures_repeated")), (2, None))
+
+        def usable_ocr(image, page, folder, doc, models, dpi=None, location=None, track=True):
+            doc.ocr_quality.append({"source": location, "lines": 5, "median_confidence": 90.0, "usable_lines": 5,
+                                    "evidence_ready": True, "nothing_usable": False})
+            return True
+
+        with mock.patch.object(pdf, "tessdata", return_value=self.folder), \
+                mock.patch.object(pdf, "ocr", side_effect=usable_ocr) as ocr:
+            once = self.read(_hwpx_with_pictures(_png()), "c.hwpx")
+        self.assertEqual((ocr.call_count, once["stats"].get("pictures_repeated")), (1, 1))  # 쓸 줄을 얻은 그림만 재사용
+
+    def test_tool_output_limit_is_checked_after_exit_and_kept(self):
+        quick = [sys.executable, "-c", "import sys; sys.stderr.write('12345')"]
+        with mock.patch.object(base, "TOOL_OUTPUT_LIMIT", 4), self.assertRaises(base.Stop) as caught:
+            base.run(quick, 10)
+        self.assertEqual(caught.exception.reason, "tool_output_limit")
+        doc, out = base.Doc(time.monotonic() + 10), self.folder / "short.txt"
+        out.write_text("short line\n")
+        with mock.patch.object(pdf, "run", side_effect=base.Stop("tool_output_limit")):
+            self.assertEqual(pdf._extract(["pdftotext"], out, doc), 0)
+        self.assertEqual(doc.reason, "tool_output_limit")  # 살린 줄을 써도 상한 사유는 남는다
+
+    def test_hidden_xlsx_rows_columns_and_sheets_are_skipped(self):
+        rows = f'<row r="1">{_ic("A1", "보임")}{_ic("C1", "숨긴 열")}</row><row r="7" hidden="1">{_ic("B7", "숨긴 행")}</row>'
+        data = _xlsx([("표", None, rows, '<cols><col min="3" max="3" hidden="1"/></cols>'),
+                      ("숨김", "hidden", f'<row r="1">{_ic("A1", "숨은 시트")}</row>', "")])
+        self.assertEqual([b["text"] for b in self.read(data, "a.xlsx")["blocks"]], ["보임"])
+
+    def test_hidden_comments_in_captions_and_table_style_vanish(self):
+        hidden = "<hp:ctrl><hp:hiddenComment><hp:subList>" + _p("숨은 캡션 설명") + "</hp:subList></hp:hiddenComment></hp:ctrl>"
+        picture = (f'<hp:pic {HC}><hp:sz width="14400" height="7200"/><hc:img binaryItemIDRef="image1"/>'
+                   f'<hp:caption><hp:subList>{_p("그림 캡션", inner=hidden)}</hp:subList></hp:caption></hp:pic>')
+        table = (f'<hp:tbl><hp:caption><hp:subList>{_p("표 캡션", inner=hidden)}</hp:subList></hp:caption>'
+                 '<hp:tr><hp:tc><hp:subList>' + _p("칸") + '</hp:subList><hp:cellAddr colAddr="0" rowAddr="0"/>'
+                 '<hp:cellSpan colSpan="1" rowSpan="1"/></hp:tc></hp:tr></hp:tbl>')
+        section = f"<hs:sec {HS}>" + _p("1. 위치", inner=picture) + _p("", inner=table) + "</hs:sec>"
+        with mock.patch.object(pdf, "tessdata", return_value=None):
+            texts = [b["text"] for b in self.read(_hwpx(section=section), "a.hwpx")["blocks"]]
+        self.assertLessEqual({"그림 캡션", "표 캡션"}, set(texts))
+        self.assertFalse([text for text in texts if "숨은 캡션" in text])
+        w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        styles = f'<w:styles {w}><w:style w:type="table" w:styleId="Hidden"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>'
+        body = ('<w:p><w:r><w:t>본문</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblStyle w:val="Hidden"/></w:tblPr>'
+                '<w:tr><w:tc><w:p><w:r><w:t>숨긴 표</w:t></w:r></w:p></w:tc></w:tr></w:tbl>')
+        docx = self.read(_zip({"word/document.xml": f"<w:document {w}><w:body>{body}</w:body></w:document>",
+                               "word/styles.xml": styles}), "a.docx")
+        self.assertEqual([b["text"] for b in docx["blocks"]], ["본문"])
+
+    def test_late_zip_corruption_is_counted_and_rejects_bundles(self):
+        document = _damaged(_restored(_hwpx_pic(_png(noise=True))), "BinData/image1.png")
+        with mock.patch.object(pdf, "tessdata", return_value=self.folder):
+            result = self.read(document, "a.hwpx")
+        self.assertEqual((result["status"], result["reason"], result["stats"].get("zip_unreadable_entries")),
+                         ("partial", "zip_entry_unverified", 1))
+        self.assertIn("zip_entry_unverified", result["flags"])
+        self.block(result, "2. 신청 기간")
+        large = _hwp() + b"\0" * 10_000  # 4KiB보다 커야 앞부분 검사(한 번에 4KiB)에서 CRC가 드러나지 않는다
+        for early in (False, True):  # 앞부분 검사에서 드러난 손상, 항목을 끝까지 읽다 드러난 손상
+            bundle = self.read(_damaged(_restored(_zip({"a.hwp": _hwp(), "b.hwp": _hwp() if early else large})), "b.hwp"),
+                               "a.zip")
+            self.assertEqual((bundle["status"], bundle["reason"], bundle["blocks"]), ("failed", "zip_malformed", []), early)
+            self.assertEqual([(e["status"], e["blocks"]) for e in bundle["entries"]], [("failed", 0)] * 2, early)
+
+    def test_quote_counterexamples(self):
+        def run(*lines):
+            doc = base.Doc(time.monotonic() + 10)
+            for line in lines:
+                doc.add("paragraph", line, {"n": len(doc.blocks) + 1})
+            return doc
+        circled = run("① 신청자격", "① 「예시법」제8조(대상)", "② 다음 각 호의 어느 하나에 해당하는 자", "1. 학생")
+        self.assertEqual([b["outline"] for b in circled.blocks[2:]], [[], []])  # 법령의 ②를 공고 제②항으로 올리지 않는다
+        titled = run("2. 자격", "「국가공무원법」제33조(결격사유)")
+        base.box_heading(titled, [(1, 1, "3. 접수기간")])  # 한 칸짜리 표 제목
+        titled.add("table_cell", "3. 접수기간", {"n": 3, "row": 1, "col": 1}, track=False)
+        titled.add("paragraph", "신청 안내", {"n": 4})
+        self.assertEqual([(b["outline"], b.get("quoted")) for b in titled.blocks[2:]], [(["3."], None), (["3."], None)])
+        cells = run("2. 자격", "「국가공무원법」제33조(결격사유)")
+        for n in range(45):
+            cells.add("table_cell", f"칸 {n}", {"n": n}, track=False)  # 표 칸도 인용 길이로 센다
+        cells.add("paragraph", "이어지는 글", {"n": 99})
+        self.assertEqual((cells.blocks[-1]["outline"], cells.blocks[-1].get("quoted")), ([], None))
 
 
 class CollectedAttachmentTest(unittest.TestCase):

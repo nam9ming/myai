@@ -177,6 +177,7 @@ class Doc:
         self.duplicate_pages = []  # 앞 쪽과 그림이 같아 다시 읽지 않은 쪽 {"page", "same_as"}
         self.media = None  # 형식별 판독기가 그림 바이트를 꺼낼 때 쓰는 상태
         self.entries = None  # ZIP 묶음이면 안의 항목별 결과
+        self.unreadable = set()  # 내용을 검사하지 못한 ZIP 항목(앞 검사·전체 읽기에서 깨짐)
 
     def reset(self):
         """새 구역·문서·서식에서 번호 맥락과 서식 구간을 비운다."""
@@ -196,6 +197,11 @@ class Doc:
         if self.quote is None:
             return self.outline, False
         return ([], False) if self.unsure else (self.quote, True)
+
+    def _count_quote(self):
+        self.quote_lines += 1
+        if self.quote_lines > QUOTE_LINES:
+            self.unsure = True  # 너무 길게 이어지면 인용이 끝났는지 확정할 수 없다
 
     def _quote_step(self, marker, style, value, text, doubtful):
         """인용 구간 안의 줄 하나. 공고의 다음 항으로 확정되면 인용을 닫고, 법령의 호인지 공고의 다음 항인지 모르면
@@ -225,8 +231,12 @@ class Doc:
         """머리글 상자(한 행짜리 표의 "1 | 제목")처럼 블록이 아닌 곳에 있는 번호로 outline을 갱신한다.
         번호가 이어지지 않아 기각하면 앞 항을 물려받지 않게 outline을 비운다(틀린 항보다 빈 항)."""
         marker, style, value = numbering(text, bare=True)
-        if not marker or self.quote is not None or self.listing:
+        if not marker or self.listing:
             return False
+        if self.quote is not None:
+            self._quote_step(marker, style, value, text, False)  # 인용 중 표 제목도 일반 줄과 같은 종료·귀속 해제 판정
+            if self.quote is not None:
+                return False
         if _continues(self.outline, style, value):
             self._push(style, marker, value)
             return True
@@ -274,14 +284,15 @@ class Doc:
                 self.listing = False  # 목록 번호가 이어지지 않으면 목록은 이미 끝났다
         closing = track and self.listing and bool(_LIST_END.search(text))  # "끝."이 있는 줄까지 목록
         if track and self.quote is None and _citation_header(text):
-            # 인용 법령 시작: 공고 항 번호를 고정한다
-            self.quote, self.quote_lines, self.quote_law, self.unsure = list(self.outline), 0, [], False
+            # 인용 법령 시작: 공고 항 번호를 고정한다. 여는 줄의 번호("① 「…」제8조(대상)")는 첫 법령 번호다
+            self.quote, self.quote_lines, self.unsure = list(self.outline), 0, False
+            self.quote_law = [(style, value)] if marker else []
         elif track and self.quote is not None:
             self._quote_step(marker, style, value, text, doubtful)
+        if self.quote is not None:
+            self._count_quote()  # 표 칸·그림도 인용 길이로 센다
         if track and self.quote is not None:
-            self.quote_lines += 1  # 인용 구간의 번호는 법령의 것이라 outline에 쌓지 않는다
-            if self.quote_lines > QUOTE_LINES:
-                self.unsure = True  # 너무 길게 이어지면 인용이 끝났는지 확정할 수 없다
+            pass  # 인용 구간의 번호는 법령의 것이라 outline에 쌓지 않는다
         elif track and self.listing:
             pass  # 첨부 목록 "2. …"~"8. …"은 본문 항 번호가 아니다
         elif marker and style == "N" and track and self.outline and self.outline[0][0] != "N":
@@ -322,6 +333,8 @@ class Doc:
             raise Stop("block_limit")
         self.pictures += 1
         spot = {**location, "picture": self.pictures}
+        if self.quote is not None:
+            self._count_quote()
         shown, quoted = self.shown()
         block = {"kind": "picture", "text": "", "location": {**self.prefix, **spot}, "numbering": None,
                  "outline": [mark for _, mark, _ in shown], "binary": name, **({"quoted": True} if quoted else {})}
@@ -424,6 +437,10 @@ def run(command, seconds, env=None, watch=()):
             process.kill()  # 도구는 자식 프로세스를 만들지 않는다
             process.wait()
             raise
+        # 마지막으로 살핀 뒤에 도구가 끝났을 수 있으므로 끝난 직후에도 양쪽 스트림과 감시 파일을 다시 본다
+        if (max(os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size) > TOOL_OUTPUT_LIMIT
+                or any(_size(path) > limit for path, limit in watch)):
+            raise Stop("tool_output_limit")
         out.seek(0)
         err.seek(0)
         data = out.read(TOOL_OUTPUT_LIMIT + 1)
