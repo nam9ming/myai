@@ -214,9 +214,9 @@ class AppState extends ChangeNotifier {
   }
 
   /// 저장소의 관심정보를 다시 읽는다. 읽기가 막혀 확인할 수 없으면 지금 화면의 값을 그대로 둔다.
-  // 저장소에 쓰지 못한 이 탭의 관심정보 변경(공지 ID → 저장 항목, 해제는 null).
-  // 다시 읽을 때와 다음 쓰기 때 저장소의 최신 값에 얹는다(다른 탭이 바꾼 값은 덮어쓰지 않는다).
-  final Map<String, Map<String, dynamic>?> _unsaved = {};
+  // 저장소에 쓰지 못한 이 탭의 관심정보 변경: 공지 ID → (연산, 저장 항목). 연산은 저장·해제·갱신이다.
+  // 다시 읽을 때와 다음 쓰기 때 저장소의 최신 값에 연산별 조건으로 얹는다(_restoreSaved).
+  final Map<String, (_SavedChange, Map<String, dynamic>?)> _unsaved = {};
 
   /// 저장소의 관심정보를 다시 읽고 아직 쓰지 못한 이 탭의 변경을 얹는다.
   /// 읽기가 막혀 확인할 수 없으면 지금 화면의 값을 그대로 두고 false다.
@@ -248,9 +248,19 @@ class AppState extends ChangeNotifier {
           if (prototype.items.any((n) => n.id == id)) saved[id] = {};
         }
     }
-    _unsaved.forEach(
-      (id, entry) => entry == null ? saved.remove(id) : saved[id] = entry,
-    );
+    // 저장은 그대로 얹는다(이 탭에서 명시적으로 저장한 것). 해제·갱신은 저장소에 그 공지가 있을 때만 적용하고,
+    // 없으면 대기를 끝낸다: 해제는 이미 이뤄졌고(그 뒤 다른 탭이 다시 저장한 것을 지우지 않는다),
+    // 갱신은 다른 탭이 해제한 것이다(되살리지 않는다).
+    _unsaved.removeWhere((id, change) {
+      final (kind, entry) = change;
+      if (kind == _SavedChange.save) {
+        saved[id] = entry!;
+        return false;
+      }
+      if (!saved.containsKey(id)) return true;
+      kind == _SavedChange.remove ? saved.remove(id) : saved[id] = entry!;
+      return false;
+    });
     return true;
   }
 
@@ -425,12 +435,19 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// 관심정보 하나를 바꾼다([entry]가 null이면 해제). 다른 탭이 그 사이 저장·해제·전체 삭제한 것을 덮어쓰지 않도록,
+  /// 관심정보 하나를 바꾼다. 다른 탭이 그 사이 저장·해제·전체 삭제한 것을 덮어쓰지 않도록,
   /// 쓰기 직전에 저장소의 최신 값을 다시 읽어 이번 변경과 아직 쓰지 못한 변경만 얹는다(이 탭이 들고 있던 목록
   /// 전체를 쓰지 않는다). 쓰기에 실패하면 그 변경들을 보관해 다음 쓰기 때 다시 얹는다. 화면도 그 값으로 맞춰진다.
-  void _changeSaved(String id, Map<String, dynamic>? entry) {
-    _unsaved[id] = entry;
-    if (!_restoreSaved()) entry == null ? saved.remove(id) : saved[id] = entry;
+  void _changeSaved(
+    String id,
+    _SavedChange kind, [
+    Map<String, dynamic>? entry,
+  ]) {
+    _unsaved[id] = (kind, entry);
+    // 읽기가 막혔으면 화면 값에 바로 적용한다.
+    if (!_restoreSaved()) {
+      kind == _SavedChange.remove ? saved.remove(id) : saved[id] = entry!;
+    }
     savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
     if (!savedWriteFailed) _unsaved.clear();
     notifyListeners();
@@ -446,7 +463,9 @@ class AppState extends ChangeNotifier {
   /// 저장 단추. 저장할지 해제할지는 이 화면에 보인 상태로 정한다(누른 사람이 본 것).
   bool toggleSaved(Notice notice) {
     final adding = !saved.containsKey(notice.id);
-    _changeSaved(notice.id, adding ? _savedEntry(notice) : null);
+    adding
+        ? _changeSaved(notice.id, _SavedChange.save, _savedEntry(notice))
+        : _changeSaved(notice.id, _SavedChange.remove);
     return adding;
   }
 
@@ -464,7 +483,6 @@ class AppState extends ChangeNotifier {
   bool? clearSaved() {
     final shown = saved.keys.toList();
     saved = {};
-    _unsaved.clear();
     bool? cleared = true;
     // 예전 키(yeogi-saved-v1)는 시제품 모드만 읽어 옮긴다. 다른 모드에서 지우면 시제품의 관심정보가 사라진다.
     for (final key in [savedKey, if (isPrototype) _legacySavedKey]) {
@@ -479,11 +497,14 @@ class AppState extends ChangeNotifier {
         if (cleared == true) cleared = null;
       }
     }
-    if (cleared != true) {
+    if (cleared == true) {
+      _unsaved.clear();
+    } else {
       storageFailed = true;
-      // 지우지 못한 항목은 다시 읽어도 화면에 되살아나지 않게 하고, 다음에 쓸 수 있을 때 지운다.
+      // 지우지 못했으면 앞선 대기(해제 대기 포함)는 그대로 두고, 이번에 지우려던 공지는 저장·갱신 대기였어도
+      // 해제 대기로 바꾼다. 다시 읽어도 화면에 되살아나지 않고, 다음에 쓸 수 있을 때 지운다.
       for (final id in shown) {
-        _unsaved[id] = null;
+        _unsaved[id] = (_SavedChange.remove, null);
       }
     }
     savedWriteFailed = cleared != true;
@@ -510,7 +531,7 @@ class AppState extends ChangeNotifier {
     _restoreSaved();
     final kept = saved.containsKey(notice.id);
     if (kept) {
-      _changeSaved(notice.id, _savedEntry(notice));
+      _changeSaved(notice.id, _SavedChange.refresh, _savedEntry(notice));
     } else {
       notifyListeners();
     }
@@ -518,7 +539,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 지금 목록에 없어 Notice로 열 수 없는 저장 공지를 ID로 해제한다.
-  void removeSaved(String id) => _changeSaved(id, null);
+  void removeSaved(String id) => _changeSaved(id, _SavedChange.remove);
 
   Future<bool> requestLocation() async {
     if (locationBusy) return false;
@@ -535,3 +556,6 @@ class AppState extends ChangeNotifier {
     return allowed;
   }
 }
+
+/// 저장소에 쓰지 못한 관심정보 변경의 연산. 다시 읽은 저장소에 얹는 조건이 다르다([AppState] _restoreSaved).
+enum _SavedChange { save, remove, refresh }

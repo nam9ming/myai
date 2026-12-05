@@ -162,6 +162,78 @@ void main() {
     expect(b.saved.keys.toSet(), {y.id, z.id});
   });
 
+  group('쓰기에 실패한 뒤 같은 공지를 두 탭에서 바꾼다(API 모드)', () {
+    late FakeBrowser browser;
+    late AppState a, b;
+    Notice notice(String id, [String revision = 'r1']) => Notice(
+      id: id,
+      category: 'event',
+      title: id,
+      snapshotId: 's',
+      revisionId: revision,
+      synthetic: false,
+    );
+    Set<String> stored() =>
+        AppState(prototype(), browser, mode: 'api').saved.keys.toSet();
+    setUp(() {
+      browser = FakeBrowser();
+      a = AppState(prototype(), browser, mode: 'api');
+      b = AppState(prototype(), browser, mode: 'api');
+    });
+    tearDown(() {
+      a.dispose();
+      b.dispose();
+    });
+
+    test('(가) 실패한 갱신은 다른 탭이 해제한 공지를 되살리지 않는다', () {
+      a.toggleSaved(notice('x'));
+      b.syncSaved();
+      browser.failWrites = true;
+      expect(a.refreshSaved(notice('x', 'r2')), isTrue);
+      expect(a.savedWriteFailed, isTrue);
+      browser.failWrites = false;
+      b.toggleSaved(notice('x'));
+      expect(stored(), isEmpty);
+      a.toggleSaved(notice('y'));
+      expect(stored(), {'y'});
+      expect(a.saved.keys, ['y']);
+    });
+
+    test('(나) 실패한 해제는 저장소에서 이미 없어진 것을 본 뒤 끝나 다시 저장한 공지를 지우지 않는다', () {
+      a.toggleSaved(notice('x'));
+      b.syncSaved();
+      browser.failWrites = true;
+      a.toggleSaved(notice('x'));
+      expect(a.saved, isEmpty);
+      browser.failWrites = false;
+      b.toggleSaved(notice('x'));
+      a.syncSaved();
+      b.toggleSaved(notice('x'));
+      a.syncSaved();
+      expect(a.saved.keys, ['x']);
+      a.toggleSaved(notice('z'));
+      expect(stored(), {'x', 'z'});
+    });
+
+    test('(다) 실패한 전체 삭제는 앞서 실패한 해제 대기를 버리지 않는다', () {
+      a.toggleSaved(notice('x'));
+      a.toggleSaved(notice('y'));
+      b.syncSaved();
+      browser.failWrites = true;
+      a.toggleSaved(notice('x'));
+      expect(a.saved.keys, ['y']);
+      expect(a.clearSaved(), isFalse);
+      browser.failWrites = false;
+      b.toggleSaved(notice('z'));
+      expect(stored(), {'x', 'y', 'z'});
+      a.syncSaved();
+      expect(a.saved.keys, ['z']);
+      // 다음에 쓸 수 있을 때 x·y의 해제가 반영된다.
+      a.toggleSaved(notice('w'));
+      expect(stored(), {'z', 'w'});
+    });
+  });
+
   test('저장이 막힌 동안에는 이번 방문의 관심정보를 저장소 값으로 지우지 않는다', () async {
     final browser = FakeBrowser()..failWrites = true;
     final state = AppState(prototype(), browser);
