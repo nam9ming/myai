@@ -133,6 +133,35 @@ void main() {
     expect(stored(), {x.id});
   });
 
+  test('쓰기에 실패했던 탭도 다른 탭이 지운 관심정보를 다음 저장 때 되살리지 않는다', () async {
+    final browser = FakeBrowser();
+    final a = AppState(prototype(), browser),
+        b = AppState(prototype(), browser);
+    addTearDown(a.dispose);
+    addTearDown(b.dispose);
+    await a.reload();
+    await b.reload();
+    final [x, y, z, ...] = a.items;
+    Set<String> stored() => AppState(prototype(), browser).saved.keys.toSet();
+    a.toggleSaved(x);
+    browser.storageEvents.add(current);
+    await pumpEventQueue();
+    expect(b.saved.keys, [x.id]);
+    // ① 둘째 탭의 y 저장이 막힌다(화면에는 있다).
+    browser.failWrites = true;
+    b.toggleSaved(y);
+    expect(b.savedWriteFailed, isTrue);
+    expect(b.saved.keys.toSet(), {x.id, y.id});
+    // ② 첫 탭이 전체 삭제한다.
+    browser.failWrites = false;
+    expect(a.clearSaved(), isTrue);
+    // ③ 삭제 이벤트를 받기 전에 둘째 탭이 z를 저장한다. 막혔던 y와 z만 최신 값(빈 저장소)에 얹는다.
+    b.toggleSaved(z);
+    expect(b.savedWriteFailed, isFalse);
+    expect(stored(), {y.id, z.id});
+    expect(b.saved.keys.toSet(), {y.id, z.id});
+  });
+
   test('저장이 막힌 동안에는 이번 방문의 관심정보를 저장소 값으로 지우지 않는다', () async {
     final browser = FakeBrowser()..failWrites = true;
     final state = AppState(prototype(), browser);
@@ -306,6 +335,31 @@ void main() {
     await tapText(tester, '2건 모두 지우기');
     expect(browser.values[current], isNotNull);
     expect(state.saved.keys.toSet(), {'edu-pottery', 'evt-market'});
+    expect(find.textContaining('다른 창에서 관심정보가 바뀌었어요'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('쓰기에 실패한 뒤에도 전체 삭제는 저장소를 다시 읽어 확인한 공지와 같을 때만 지운다', (
+    tester,
+  ) async {
+    final browser = savedBrowser();
+    final state = await mount(tester, '/saved', 390, browser: browser);
+    // 이 탭의 저장 하나가 막혀 화면에만 있다.
+    browser.failWrites = true;
+    state.toggleSaved(
+      state.items.firstWhere((n) => !state.saved.containsKey(n.id)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('전체 3'), findsOneWidget);
+    browser.failWrites = false;
+    await tapText(tester, '전체 삭제');
+    // 다른 탭이 저장소를 다른 공지 하나로 바꿨다(이벤트는 아직 오지 않았다).
+    browser.values[current] = jsonEncode({
+      'version': 2,
+      'items': {'evt-market': {}},
+    });
+    await tapText(tester, '3건 모두 지우기');
+    expect(browser.values[current], contains('evt-market'));
     expect(find.textContaining('다른 창에서 관심정보가 바뀌었어요'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
   });
