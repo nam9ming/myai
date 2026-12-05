@@ -24,7 +24,7 @@
 - 판독한 첨부(`read`·`partial`)는 D03 문서 버전에 연결돼 있어야 하고, 읽지 못한 첨부에는 버전이 없어야 한다.
 - 공개 첨부에는 `public_file_name`이 있어야 한다. 제한 첨부의 문서 버전은 `restricted_document_version_ids`에 있어야 하고, 공개 첨부의 버전은 거기 없어야 한다.
 - 공개 사실값은 공개 근거만 쓴다. 제한 문서의 인용이나 빈 서식(`role=form`)의 인용을 사실 근거로 쓰면 거부한다. 서식 인용은 확인 상태(`known`·`ambiguous`·`not_stated`)와 무관하게 거부하고, `other_periods`도 같다. 제한 문서의 인용은 문서 연결(`document_links`)의 근거로만 남는다.
-- 첨부 문서의 역할은 부모 본문 문서의 역할과 같아야 하고, 첨부 문서의 `official_url`은 부모 본문 문서와 같아야 한다.
+- 첨부 문서의 역할은 부모 본문 문서의 역할과 같아야 하고, 첨부 문서의 `official_url`은 부모 본문 문서와 같아야 한다. 공개 제한 첨부도 같다. 제한 첨부는 공개본으로 투영하면 문서 버전이 지워지므로 이 대조를 검토 입력에서 따로 한다(`sources.official_url`, `document_links.role`).
 - 근거의 `locator.page`는 인용한 D03 블록의 쪽과 같아야 한다. 블록에 쪽이 없으면(`page: null`) 대조하지 않는다. 발행 전 원문 재검증도 같은 대조를 한다.
 - 후속 revision에서 `attachments`·`restricted_document_version_ids`·`other_periods`를 바꾸면 다른 사실과 같이 `human_overrides` 기록이 필요하다. 키가 없던 값은 `before: null`로 적는다.
 - 사실 안에 더하거나 뺀 하위 키(`purpose`·`check_note`·`place_purposes`)는 사실 전체(`application_period`)로 적어도 되고, 그 키의 경로(`application_period.purpose`)로 적어도 된다. 경로로 적을 때도 없던 값은 `before: null`, 뺀 값은 `after: null`이다.

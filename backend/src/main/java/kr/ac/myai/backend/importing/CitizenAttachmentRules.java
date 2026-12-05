@@ -79,6 +79,26 @@ public final class CitizenAttachmentRules {
     }
 
     /**
+     * 공개 제한 첨부도 부모 본문 문서와 공식 주소·문서 역할이 같아야 한다.
+     * 투영하면 제한 첨부의 문서 버전이 지워져 {@link #verify}가 이 대조를 하지 못하므로 검토 입력에서 본다.
+     * sources는 문서 버전 → document_id·official_url을 가진 입력 문서다.
+     */
+    public static void restrictedParents(JsonNode event, JsonNode revision, Map<String, JsonNode> sources, Check check) {
+        var roles = new HashMap<String, String>();
+        for (JsonNode link : event.path("document_links")) roles.put(link.path("document_id").asText(), link.path("role").asText());
+        for (JsonNode item : revision.path("attachments")) {
+            JsonNode version = item.path("document_version_id");
+            if (!version.isTextual() || "public".equals(item.path("disclosure").textValue())) continue;
+            JsonNode own = sources.get(version.textValue()), parent = sources.get(item.path("parent_document_version_id").asText());
+            check.check(own != null && parent != null, "attachments.parent_document_version_id");
+            if (own == null || parent == null) continue;
+            check.check(own.path("official_url").equals(parent.path("official_url")), "sources.official_url");
+            String role = roles.get(own.path("document_id").asText());
+            check.check(role != null && role.equals(roles.get(parent.path("document_id").asText())), "document_links.role");
+        }
+    }
+
+    /**
      * 검토본 revision을 공개 notice로 투영한다. 공개 제한 문서 버전과 그 인용, 공개 버전이 남지 않은 문서의 연결·관계는 뺀다.
      * 선택 키는 있을 때만 싣는다. 선택 키가 없는 revision은 예전과 같은 키·순서(같은 canonical bytes)를 낸다.
      */

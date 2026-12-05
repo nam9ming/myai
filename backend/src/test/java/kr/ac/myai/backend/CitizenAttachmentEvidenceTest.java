@@ -214,6 +214,7 @@ class CitizenAttachmentEvidenceTest {
             "partial,restricted_version_not_listed,attachments.disclosure", "partial,restricted_evidence_as_fact,field_value.evidence_ids",
             "forms,form_evidence_as_fact,field_value.evidence_ids", "conflict,role_differs_from_parent,document_links.role",
             "forms,form_evidence_as_unstated_fact,field_value.evidence_ids", "forms,form_evidence_as_period,field_value.evidence_ids",
+            "partial,restricted_url_differs_from_parent,sources.official_url", "partial,restricted_role_differs_from_parent,document_links.role",
             "namphung,period_without_purpose,other_periods", "namphung,period_not_stated,other_periods",
             "namphung,check_note_on_unknown,field_value.check_note", "partial,duplicate_position,attachments.position",
             "partial,status_reason_missing,attachments.status_reason", "partial,read_status_unknown,attachments.read_status",
@@ -252,6 +253,13 @@ class CitizenAttachmentEvidenceTest {
                     .put("reason", "서식에 빈칸만 있음").putArray("evidence_ids").add("att2-title");
             case "form_evidence_as_period" -> revision.putArray("other_periods").addObject().putNull("value").put("knowledge", "ambiguous")
                     .put("reason", "서식의 작성 예시와 본문이 다름").put("purpose", "작성 예시 기간").putArray("evidence_ids").add("att1-item1").add("att2-title");
+            // 공개 제한 첨부는 투영에서 문서 버전이 지워진다. 부모 본문 문서와의 주소·역할 대조는 입력에서 받는다.
+            case "restricted_url_differs_from_parent" -> input.path("documents").forEach(document -> {
+                if (document.path("document_version_id").asText().equals(RESTRICTED_VERSION)) ((ObjectNode) document).put("official_url", "https://example.org/another-notice");
+            });
+            case "restricted_role_differs_from_parent" -> input.path("events").get(0).path("document_links").forEach(link -> {
+                if (link.path("document_id").asText().equals(RESTRICTED_DOCUMENT)) ((ObjectNode) link).put("role", "correction");
+            });
             case "role_differs_from_parent" -> ((ObjectNode) input.path("events").get(0).path("document_links").get(3)).put("role", "original");
             case "period_without_purpose" -> ((ObjectNode) revision.path("other_periods").get(0)).remove("purpose");
             case "period_not_stated" -> ((ObjectNode) revision.path("other_periods").get(0)).putNull("value").put("knowledge", "not_stated")
