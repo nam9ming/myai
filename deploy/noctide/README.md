@@ -129,7 +129,7 @@ sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
 
 ## 한계
 
-- Cloudflare를 거친 응답에서는 `no-cache`로 낸 `flutter_bootstrap.js`도 `cache-control: max-age=14400`으로 바뀌어 있었다(2026-12-05 확인). Cloudflare의 Browser Cache TTL 설정으로 보인다. 이 값이면 이미 파일을 받은 브라우저에는 앱 자산이 최대 4시간 옛 것으로 남을 수 있다. 대시보드에서 Browser Cache TTL을 'Respect Existing Headers'로 두면 브라우저도 원본의 `no-cache`를 따른다. 설정을 바꾼 뒤 `curl -sI`로 `cache-control`과 `cf-cache-status`를 확인한다.
+- Cloudflare를 거친 응답에서는 `no-cache`로 낸 `flutter_bootstrap.js`도 `cache-control: max-age=14400`으로 바뀌어 있었다(2026-12-05 확인). Cloudflare의 Browser Cache TTL 설정으로 보인다. 이 값이면 이미 파일을 받은 브라우저에는 앱 자산이 최대 4시간 옛 것으로 남을 수 있다. 대시보드에서 Browser Cache TTL을 'Respect Existing Headers'로 두면 브라우저도 원본의 `no-cache`를 따른다. 따로 만든 Cache Rule이 있으면 그 규칙이 우선할 수 있다. 설정을 바꾼 뒤 `curl -sI`로 `cache-control`과 `cf-cache-status`를 확인하고, 같은 그림 주소로 받은 본문의 해시가 배포한 파일과 같은지 본다.
 - 원본 인증서는 자체 서명이고 Cloudflare SSL은 `Full` 모드다. Cloudflare와 맥미니 사이 구간에서 원본 서버의 신원을 검증하지 않으므로 그 구간의 중간자 공격은 막지 못한다. 소유자가 2026-12-02에 이 방식을 골랐다. 올릴 때는 Cloudflare Origin CA 인증서를 `certs/origin.*`에 넣고 SSL을 `Full (strict)`로 바꾼다.
 
 - 실제 공지 공개(검토·승인·`local-publication`)는 맥미니 DB에 대해 따로 실행한다. 자동 배포에 포함하지 않는다.
