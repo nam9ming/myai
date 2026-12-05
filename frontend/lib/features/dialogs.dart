@@ -240,7 +240,11 @@ class _FilterDialogState extends State<_FilterDialog> {
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              title: Text('모집 중', style: type(13)),
+              // api의 open=1은 '신청 기간 중'이다(목록의 같은 조건과 같은 이름).
+              title: Text(
+                widget.state.mode == 'api' ? '신청 기간 중' : '모집 중',
+                style: type(13),
+              ),
               value: draft.open,
               onChanged: (v) => setState(() => draft = draft.copyWith(open: v)),
             ),

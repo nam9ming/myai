@@ -116,7 +116,9 @@ class _NoticeListPageState extends State<NoticeListPage> {
         f.due.isEmpty &&
         f.category == 'all';
     // 시민 API(api 모드)는 5개 분야·글자 검색·지역을 받은 목록 안에서 처리한다.
-    // 모집 중·마감순·마감 조회(due)는 근거가 분명한 신청 기간만 읽은 값(citizenDeadline)으로 거르고 놓는다.
+    // 신청 기간 중·마감순·마감 조회(due)는 근거가 분명한 신청 기간만 읽은 값(citizenDeadline)으로 거르고 놓는다.
+    // open=1은 api에서 '신청 기간 중'이다. 기간 안이어도 접수 요일·시간·방법이 따로 있을 수 있어 '모집 중'이라 하지 않는다.
+    final openLabel = api ? '신청 기간 중' : '모집 중';
     // 무료·이번 주 진행은 비용·진행 일정 원문을 읽는 기준이 없어 아직 제공하지 않는다.
     // 지난 소식만 보기는 정렬을 쓰지 않으므로 주소에 남은 정렬로 막지 않는다(돌아갈 때를 위해 값은 둔다).
     final interpretive =
@@ -137,7 +139,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
         (categories[f.category]!, f.copyWith(category: 'all')),
       if (f.q.isNotEmpty) ('검색: ${f.q}', f.copyWith(q: '')),
       if (f.free) ('무료', f.copyWith(free: false)),
-      if (f.open) ('모집 중', f.copyWith(open: false)),
+      if (f.open) (openLabel, f.copyWith(open: false)),
       if (f.period != 'all')
         (f.period == 'week' ? '이번 주 진행' : '7일 내 마감', f.copyWith(period: 'all')),
       if (f.due.isNotEmpty)
@@ -273,7 +275,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
                 },
               ),
               UiButton(
-                '모집 중',
+                openLabel,
                 selected: f.open,
                 onTap: () => _apply(f.copyWith(open: !f.open)),
               ),
@@ -413,13 +415,17 @@ class _NoticeListPageState extends State<NoticeListPage> {
                           ),
                       ],
                     ),
-                  // 신청 기간은 근거가 분명한 것만 읽는다. 모집 중·마감 조회는 확인하지 못한 공지가 빠지고,
-                  // 마감순만 고르면 뒤로 간다는 것을 밝힌다.
+                  // 신청 기간은 근거가 분명한 것만 읽는다. 신청 기간 중·마감 조회는 확인하지 못한 공지가 빠지고,
+                  // 마감순만 고르면 뒤로 간다는 것을 밝힌다. 신청 기간 중이어도 접수 시간·방법은 원문에 있다.
                   if (api && !only)
-                    if (f.open || f.due.isNotEmpty
+                    if (f.open
+                            ? '신청 기간이 확인되고 지금 그 기간 안인 공지만 보여요(접수 예정·대기자 접수는 빠져요). '
+                                  '확인하지 못한 공지도 빠져 있어요. 접수 시간과 방법은 원문에서 확인해 주세요.'
+                            : f.due.isNotEmpty
                             ? '신청 기간을 확인한 공지만 보여요. 확인하지 못한 공지는 빠져 있어요.'
                             : sort == 'deadline'
-                            ? '아직 신청할 수 있는 공지를 마감이 가까운 순으로 먼저 보여요. 접수가 끝났거나 마감을 확인하지 못한 공지는 뒤에 있어요.'
+                            ? '마감이 지나지 않은 공지부터 마감이 가까운 순으로 보여요. '
+                                  '접수 예정, 대기자 접수·접수 종료, 마감을 확인하지 못한 공지는 그 뒤에 있어요.'
                             : null
                         case final text?)
                       Padding(

@@ -1,0 +1,137 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:yeogi_it/core/browser.dart';
+import 'package:yeogi_it/data/models.dart';
+
+import 'citizen_api_test.dart' show listNotice;
+import 'past_toggle_test.dart'
+    show browserTo, button, cardTitles, fact, listQuery;
+import 'screens_test.dart' show mount;
+import 'support.dart';
+
+// 시험의 지금은 2026-11-15(일) 12:00(한국 시각)이다.
+const prefix = '20000000-0000-4000-8000-00000000';
+const applying = [
+  // (id 끝자리, 제목, 신청 기간, 진행 일정, 모집 원문)
+  ('0301', '신청 중 내일 마감', '2026-11-10~2026-11-16', null, null),
+  ('0302', '신청 중 엿새 뒤 마감', '2026-11-10~2026-11-21', null, null),
+  (
+    '0303',
+    '방문 접수 시간 제한',
+    // 운영 원문처럼 접수 가능한 요일·시간이 따로 적힌 공지(토요일 정오에는 접수할 수 없다).
+    '2026. 11. 10.(화) ~ 11. 20.(금)\n평일 09:00~18:00(12:00~13:00 제외), 토·일 접수 불가, 방문 접수',
+    null,
+    null,
+  ),
+  ('0304', '접수 예정', '2026-11-20~2026-11-25', null, null),
+  ('0305', '대기자 접수', '2026-11-01~2026-11-17', null, '대기자접수중'),
+  ('0306', '접수 종료', '2026-11-01~2026-11-14', '2026-12-01', null),
+  ('0307', '원문 접수마감', '2026-11-10~2026-11-30', null, '접수마감'),
+  ('0308', '마감 미확인', null, '2026-12-05', null),
+];
+
+FakeBrowser applyBrowser([
+  List<(String, String, String?, String?, String?)> items = applying,
+]) {
+  final fallback = FakeBrowser();
+  return FakeBrowser()
+    ..responder = (url, method, body) async {
+      if (url.endsWith('/citizen/notices')) {
+        final json = fixture('citizen-list-response.json');
+        (json['data'] as Map)['notices'] = [
+          for (final (id, title, application, schedule, recruitment) in items)
+            listNotice()
+              ..['event_id'] = '$prefix$id'
+              ..['title'] = title
+              ..['application_period'] = fact(application)
+              ..['occurrences'] = fact(schedule)
+              ..['recruitment'] = fact(recruitment),
+        ];
+        return HttpResult(200, jsonEncode(json));
+      }
+      if (url.contains('/citizen/notices/places')) {
+        final json = fixture('citizen-places-response.json');
+        (json['data'] as Map)['notices'] = [
+          for (final (id, _, _, _, _) in items)
+            {
+              'event_id': '$prefix$id',
+              'scope': 'citywide',
+              'districts': [],
+              'places': [],
+            },
+        ];
+        return HttpResult(200, jsonEncode(json));
+      }
+      return fallback.request(url, method: method, body: body);
+    };
+}
+
+void main() {
+  testWidgets("API 모드의 open=1은 '신청 기간 중'이고 접수 시간·방법은 원문에서 확인하라고 안내한다", (
+    tester,
+  ) async {
+    await mount(tester, '/list', 1280, browser: applyBrowser(), mode: 'api');
+    // 신청 기간을 확인한 공지라도 접수 시간이 정해져 있을 수 있어 '모집 중'이라 부르지 않는다.
+    expect(button('모집 중'), findsNothing);
+    expect(button('신청 기간 중'), findsOneWidget);
+    await browserTo(tester, '/list?open=1&district=$citywide');
+    expect(listQuery(tester).open, isTrue);
+    // 접수 예정·대기자 접수·접수 종료·원문 접수마감·마감 미확인은 들지 않는다.
+    expect(cardTitles(tester).toSet(), {
+      '신청 중 내일 마감',
+      '신청 중 엿새 뒤 마감',
+      '방문 접수 시간 제한',
+    });
+    // 단추와 지우는 칩이 같은 이름이다.
+    expect(button('신청 기간 중'), findsNWidgets(2));
+    expect(find.textContaining('접수 시간과 방법은 원문에서 확인해 주세요'), findsOneWidget);
+    expect(find.textContaining('모집 중'), findsNothing);
+    // 필터 창의 같은 조건도 같은 이름이다.
+    await tester.tap(button('필터'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(CheckboxListTile, '신청 기간 중'), findsOneWidget);
+    expect(find.widgetWithText(CheckboxListTile, '모집 중'), findsNothing);
+  });
+
+  testWidgets('API 마감순은 신청 기간 중 → 접수 예정 → 대기자 접수·접수 종료 → 마감 미확인이다', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      '/list?sort=deadline&district=$citywide',
+      1280,
+      browser: applyBrowser(),
+      mode: 'api',
+    );
+    expect(cardTitles(tester), [
+      // 신청 기간 중: 마감이 가까운 순.
+      '신청 중 내일 마감',
+      '방문 접수 시간 제한',
+      '신청 중 엿새 뒤 마감',
+      // 접수 예정.
+      '접수 예정',
+      // 대기자 접수·접수 종료(원문이 밝힌 접수마감 포함): 최신순(여기서는 같은 게시일이라 ID순).
+      '대기자 접수',
+      '접수 종료',
+      '원문 접수마감',
+      // 마감을 확인하지 못한 공지.
+      '마감 미확인',
+    ]);
+    expect(
+      find.textContaining('마감이 지나지 않은 공지부터 마감이 가까운 순으로 보여요'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('아직 신청할 수 있는 공지'), findsNothing);
+  });
+
+  testWidgets("시제품 모드의 모집 중 이름은 그대로다", (tester) async {
+    await mount(tester, '/list', 1280);
+    expect(button('모집 중'), findsOneWidget);
+    expect(button('신청 기간 중'), findsNothing);
+    await tester.tap(button('필터'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(CheckboxListTile, '모집 중'), findsOneWidget);
+  });
+}

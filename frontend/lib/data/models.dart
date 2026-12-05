@@ -824,18 +824,22 @@ List<Notice> filterNotices(
     return a.id.compareTo(b.id);
   }
 
-  // 시민 공지의 마감순: 아직 신청할 수 있는 공지(마감이 가까운 순) → 접수가 끝난 공지 → 마감을 확인하지 못한 공지.
+  // 시민 공지의 마감순: 신청 기간 중(마감이 가까운 순) → 접수 예정(마감이 가까운 순)
+  // → 대기자 접수·접수 종료(원문이 밝힌 접수마감 포함) → 마감을 확인하지 못한 공지.
   // 마감일은 근거가 분명한 것만 읽은 값이라, 날짜순으로만 놓으면 이미 끝난 접수가 맨 앞에 온다.
-  int dueRank(Notice n) => n.until == null
-      ? 2
-      : n.closed(day)
-      ? 1
-      : 0;
+  // 시작을 확인하지 못한 공지('신청 기간 확인 필요')는 마감이 지나지 않았으므로 신청 기간 중과 함께 둔다.
+  int dueRank(Notice n) {
+    if (n.shut || n.closed(day)) return 2;
+    if (n.until == null) return 3;
+    if (n.applyState != null) return 2;
+    return n.from?.isAfter(day) ?? false ? 1 : 0;
+  }
+
   int nearest(Notice a, Notice b) {
     final x = dueRank(a), y = dueRank(b);
     return x != y
         ? x.compareTo(y)
-        : x == 0
+        : x <= 1
         ? a.until!.compareTo(b.until!)
         : 0;
   }
