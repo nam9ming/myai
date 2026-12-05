@@ -270,10 +270,31 @@ public final class CitizenAttachmentRules {
     }
 
     /**
+     * 검토 입력과 새 발행에만: 사실과 그 밖의 기간은 확인 상태와 무관하게 서식 문서를 인용하지 않는다.
+     * 조회 검증({@link #verify})은 확정한 사실만 본다. 이미 발행된 공개본과 복구본의 조회를 새로 막지 않기 위해서다.
+     */
+    public static void formFree(JsonNode notice, Check check) {
+        var forms = new HashSet<String>();
+        for (JsonNode item : notice.path("attachments")) {
+            if (item.path("role").asText().equals("form") && item.hasNonNull("document_version_id")) forms.add(item.path("document_version_id").asText());
+        }
+        if (forms.isEmpty()) return;
+        var cited = new HashMap<String, String>();
+        for (JsonNode item : notice.path("evidence")) cited.put(item.path("evidence_id").asText(), item.path("document_version_id").asText());
+        var facts = new ArrayList<JsonNode>();
+        for (String name : ReviewedImportReader.CITIZEN_FACT_NAMES.split(" ")) facts.add(notice.path(name));
+        notice.path("other_periods").forEach(facts::add);
+        for (JsonNode fact : facts) {
+            for (JsonNode id : fact.path("evidence_ids")) check.check(!forms.contains(cited.get(id.asText())), "field_value.evidence_ids");
+        }
+    }
+
+    /**
      * 새 발행 검증. 이번에 발행하는 notice에만 적용한다.
      * 과거 공개본·복구본을 읽는 조회 검증에는 넣지 않는다(이미 발행된 bytes는 고칠 수 없다).
      */
     public static void publish(JsonNode notice, Check check) {
+        formFree(notice, check);
         var evidence = new HashMap<String, JsonNode>();
         for (JsonNode item : notice.path("evidence")) evidence.put(item.path("evidence_id").asText(), item);
         var attached = new HashSet<String>();

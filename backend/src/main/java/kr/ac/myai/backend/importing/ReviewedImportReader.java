@@ -330,7 +330,10 @@ public class ReviewedImportReader {
             CitizenAttachmentRules.review(revision, this::check);
             Map<String, String> documentOf = new HashMap<>();
             for (String sourceId : sourceIds) documentOf.put(sourceId, sources.get(sourceId).path("document_id").asText());
-            CitizenAttachmentRules.verify(CitizenAttachmentRules.project(event, revision, evidence.values(), documentOf, this::check), sources, this::check);
+            var projected = CitizenAttachmentRules.project(event, revision, evidence.values(), documentOf, this::check);
+            CitizenAttachmentRules.verify(projected, sources, this::check);
+            // 새로 받는 검토본은 확인 상태와 무관하게 서식 인용을 사실 근거로 쓰지 않는다(조회 검증에는 넣지 않는다).
+            CitizenAttachmentRules.formFree(projected, this::check);
             check(expected != 0 || array(revision, "human_overrides", false).isEmpty(), "events.revision.human_overrides");
         } else {
             Set<String> locations = new HashSet<>();

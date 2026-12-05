@@ -254,7 +254,8 @@ def check_public_state(notice, sources, review, texts, legacy_keys, publish):
     check_places(notice["locations"], evidence, publish)
     forms = {version for version, item in attached.items() if item["role"] == "form"}
     for value in [notice[name] for name in CITIZEN_FACTS] + (periods or []):
-        if value["knowledge"] == "known":  # 빈 서식의 예시 날짜·빈칸은 사실값 근거가 아니다.
+        # 빈 서식의 예시 날짜·빈칸은 사실값 근거가 아니다. 새 발행은 확인 상태와 무관하게, 조회 검증은 확정한 사실만 본다.
+        if publish or value["knowledge"] == "known":
             assert not {evidence[i]["document_version_id"] for i in value["evidence_ids"]} & forms
     document_of = {version: texts[version]["document_id"] for version in refs}  # D03 고정본의 버전→문서 매핑
     public_documents = set(document_of.values())
@@ -528,6 +529,8 @@ NEGATIVE_CASES = [
     ("현재→과거 이력 순서", lambda d: _example(d, "namphung")["history"]["entries"].reverse(), "previous_time <= published"),
     ("표 칸 행 누락", lambda d: _notice(d, "partial")["evidence"][4]["locator"].__setitem__("row", None), "None not in cell"),
     ("서식 근거로 사실값", _set_fact("forms", "preparation", "참가 신청서", ["att2-title"]), "& forms"),
+    ("서식 근거로 미기재 사실(새 발행)", lambda d: _notice(d, "forms").__setitem__("preparation", {
+        "value": None, "knowledge": "not_stated", "evidence_ids": ["att2-title"], "reason": "서식에 빈칸만 있음"}), "& forms"),
     ("충돌 근거 한쪽만", lambda d: _notice(d, "conflict")["application_period"].__setitem__("evidence_ids", ["corr-body"]), ">= 2"),
     ("충돌의 옛 마감일 근거 빠짐", lambda d: _notice(d, "conflict")["application_period"].__setitem__(
         "evidence_ids", ["orig-body", "corr-body"]), "datetime(2026, 12, 19).date()} <= ends"),

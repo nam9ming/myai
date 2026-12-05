@@ -213,6 +213,7 @@ class CitizenAttachmentEvidenceTest {
             "partial,failed_with_version,attachments.document_version_id", "partial,public_without_approved_name,attachments.public_file_name",
             "partial,restricted_version_not_listed,attachments.disclosure", "partial,restricted_evidence_as_fact,field_value.evidence_ids",
             "forms,form_evidence_as_fact,field_value.evidence_ids", "conflict,role_differs_from_parent,document_links.role",
+            "forms,form_evidence_as_unstated_fact,field_value.evidence_ids", "forms,form_evidence_as_period,field_value.evidence_ids",
             "namphung,period_without_purpose,other_periods", "namphung,period_not_stated,other_periods",
             "namphung,check_note_on_unknown,field_value.check_note", "partial,duplicate_position,attachments.position",
             "partial,status_reason_missing,attachments.status_reason", "partial,read_status_unknown,attachments.read_status",
@@ -246,6 +247,11 @@ class CitizenAttachmentEvidenceTest {
                     .putArray("evidence_ids").add("private-" + RESTRICTED_VERSION);
             case "form_evidence_as_fact" -> revision.putObject("preparation").put("value", "참가 신청서").put("knowledge", "known").putNull("reason")
                     .putArray("evidence_ids").add("att2-title");
+            // 서식 인용은 확인 상태와 무관하게 사실 근거가 아니다(검토 입력과 새 발행).
+            case "form_evidence_as_unstated_fact" -> revision.putObject("preparation").putNull("value").put("knowledge", "not_stated")
+                    .put("reason", "서식에 빈칸만 있음").putArray("evidence_ids").add("att2-title");
+            case "form_evidence_as_period" -> revision.putArray("other_periods").addObject().putNull("value").put("knowledge", "ambiguous")
+                    .put("reason", "서식의 작성 예시와 본문이 다름").put("purpose", "작성 예시 기간").putArray("evidence_ids").add("att1-item1").add("att2-title");
             case "role_differs_from_parent" -> ((ObjectNode) input.path("events").get(0).path("document_links").get(3)).put("role", "original");
             case "period_without_purpose" -> ((ObjectNode) revision.path("other_periods").get(0)).remove("purpose");
             case "period_not_stated" -> ((ObjectNode) revision.path("other_periods").get(0)).putNull("value").put("knowledge", "not_stated")
@@ -364,6 +370,21 @@ class CitizenAttachmentEvidenceTest {
         var pairs = mapper.readTree(snapshot.canonical()).path("notices").get(0).path("locations").path("place_purposes");
         assertThat(pairs.get(1).path("evidence_ids").get(0).asText()).isEqualTo("att1-item2");
         assertThat(pairs).extracting(pair -> pair.path("code").asText()).containsExactly("event_venue", "event_venue");
+    }
+
+    @Test
+    void formCitationBanForEveryStateAppliesToNewPublicationOnly() throws Exception {
+        Instant at = Instant.parse("2026-12-05T00:00:00Z");
+        var original = snapshot(UUID.randomUUID().toString(), at, approved(examples.input(examples.example("forms"), "synthetic", 0)));
+        // 예전에 허용됐던 모습: 확정하지 않은 사실이 서식 인용을 근거로 든 공개본.
+        var old = altered(original, json -> ((ObjectNode) json.path("notices").get(0).path("preparation"))
+                .put("reason", "서식에 빈칸만 있음").putArray("evidence_ids").add("att2-title"));
+        // 조회 검증은 known만 본다. 이미 발행된 공개본과 복구본의 조회를 새로 막지 않는다.
+        assertThatCode(() -> content.verifySnapshot(old, CitizenPublicationContent.SCHEMA_VERSION, at)).doesNotThrowAnyException();
+        // 새 발행 검증은 확인 상태와 무관하게 거부한다.
+        var failed = new ArrayList<String>();
+        CitizenAttachmentRules.publish(mapper.readTree(old.canonical()).path("notices").get(0), (ok, field) -> { if (!ok) failed.add(field); });
+        assertThat(failed).containsExactly("field_value.evidence_ids");
     }
 
     @Test
