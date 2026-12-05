@@ -1,6 +1,7 @@
 """시민 공지 분야·세부 분류 그림(SVG)을 만든다.
 
-시제품 포스터(assets/posters/*.svg)와 같은 720×540 양식이다: 단색 배경, 영문 머리말, 한글 2줄 문구, 단순한 사물 그림.
+시제품 포스터(assets/posters/*.svg)와 같은 720×540 양식이다: 단색 배경, 한글 2줄 문구, 단순한 사물 그림.
+시민에게 뜻이 없는 영문 머리말(LEARNING 등)은 넣지 않는다(2026-12-05 배포 후 점검).
 특정 공지의 사실·진행 상태를 말하지 않는 중립 문구만 쓴다. '분류 그림' 표시는 앱이 그림 밖에 붙인다.
 분류 규칙은 lib/data/illustrations.dart가 원본이다. 여기 ID와 그쪽 ID가 같아야 한다(시험이 파일 존재를 확인).
 
@@ -329,50 +330,50 @@ def calendar(c):
             f'<rect x="450" y="300" width="210" height="22" fill="{a1}"/><rect x="490" y="250" width="14" height="40" rx="7" fill="{ink}"/><rect x="606" y="250" width="14" height="40" rx="7" fill="{ink}"/>{cells}')
 
 
-# id, 분야, 영문 머리말, 문구 2줄, 그림, 색 조합 2종
+# id, 분야, 세부 분류 이름(그림 제목에 쓴다), 문구 2줄, 그림, 색 조합 2종
 KINDS = [
-    ("edu-kids", "education", "어린이·가족", "FAMILY & KIDS", ("아이와 함께,", "배우는 시간."), kite, ("sky", "blush")),
-    ("edu-digital", "education", "AI·디지털", "DIGITAL LIFE", ("새로운 기술,", "천천히 같이."), phone, ("navy", "sky")),
-    ("edu-cooking", "education", "요리·베이킹", "KITCHEN CLASS", ("손으로 만드는", "맛있는 하루."), cake, ("mustard", "blush")),
-    ("edu-craft", "education", "공예·미술", "ART & CRAFT", ("내 손으로", "완성하는 작품."), palette, ("sand", "plum")),
-    ("edu-career", "education", "자격증·진로", "CAREER & SKILLS", ("다음 걸음을", "준비하는 배움."), cap, ("sage", "navy")),
-    ("edu-life", "education", "평생학습", "LIFELONG LEARNING", ("배움에는", "끝이 없어요."), bulb, ("charcoal", "sand")),
-    ("edu-nature", "education", "환경·농촌", "NATURE & FARM", ("자연에서", "배우는 하루."), sprout, ("forest", "sage")),
-    ("edu-talk", "education", "강연·인문", "TALKS & IDEAS", ("이야기를", "함께 듣는 자리."), mic, ("plum", "coral")),
-    ("edu-music", "education", "음악·운동", "MOVE & PLAY", ("몸과 소리로", "즐기는 배움."), guitar, ("coral", "mustard")),
-    ("education", "education", "교육·배움", "LEARNING", ("동네에서", "배우는 시간."), pencil, ("sky", "sage")),
-    ("cul-festival", "culture", "축제", "FESTIVAL", ("함께 모여", "즐기는 날."), bunting, ("plum", "mustard")),
-    ("cul-sports", "culture", "체육·대회", "SPORTS DAY", ("땀 흘리며", "함께 뛰어요."), ball, ("forest", "navy")),
-    ("cul-stage", "culture", "공연·음악", "ON STAGE", ("가까운 무대에서", "만나는 공연."), note, ("plum", "charcoal")),
-    ("cul-exhibit", "culture", "전시", "EXHIBITION", ("천천히", "머무는 전시."), frame, ("sand", "sky")),
-    ("cul-film", "culture", "영화", "CINEMA", ("함께 보는", "한 편의 영화."), clapper, ("mustard", "coral")),
-    ("cul-books", "culture", "도서관·책", "LIBRARY", ("책장 사이", "작은 즐거움."), books, ("forest", "blush")),
-    ("cul-hands", "culture", "체험·만들기", "HANDS-ON", ("직접 해 보는", "즐거운 체험."), scissors, ("sage", "mustard")),
-    ("cul-ceremony", "culture", "기념식·행사", "CELEBRATION", ("함께 축하하는", "우리 동네 날."), rosette, ("navy", "blush")),
-    ("cul-town", "culture", "마을·장터", "TOWN & MARKET", ("이웃과 함께,", "동네의 하루."), stall, ("mustard", "sand")),
-    ("culture", "culture", "행사·문화", "CULTURE", ("가까운 곳의", "문화 소식."), ticket, ("coral", "plum")),
-    ("ct-road", "construction_traffic", "도로·보도 공사", "ROAD WORKS", ("길과 보도의", "공사 소식."), cone, ("charcoal", "mustard")),
-    ("ct-traffic", "construction_traffic", "교통 통제", "TRAFFIC NOTICE", ("오가는 길의", "교통 소식."), signal, ("sky", "sand")),
-    ("ct-parking", "construction_traffic", "주정차", "PARKING", ("주차와 정차", "안내 소식."), parking, ("sand", "sky")),
-    ("ct-transit", "construction_traffic", "버스·셔틀", "BUS & SHUTTLE", ("버스와 셔틀", "운행 소식."), bus, ("sage", "navy")),
-    ("construction_traffic", "construction_traffic", "공사·교통", "STREETS", ("우리 동네", "길 소식."), roadsign, ("mustard", "charcoal")),
-    ("sup-youth", "support", "청년", "FOR YOUTH", ("청년의 내일을", "응원해요."), plane, ("navy", "coral")),
-    ("sup-housing", "support", "주거", "HOME", ("머물 곳을", "함께 살펴요."), house, ("blush", "sage")),
-    ("sup-giving", "support", "기부·나눔", "GIVING", ("나누면", "더 따뜻해요."), gift, ("coral", "plum")),
-    ("sup-work", "support", "일자리·창업", "WORK & START-UP", ("일과 도전을", "돕는 지원."), briefcase, ("sand", "navy")),
-    ("sup-care", "support", "복지·생활비", "CARE & SUPPORT", ("필요한 도움을", "함께 챙겨요."), heart, ("blush", "forest")),
-    ("sup-green", "support", "환경·차량", "GREEN LIFE", ("깨끗한 공기를", "위한 선택."), leaf, ("sage", "forest")),
-    ("support", "support", "지원·혜택", "SUPPORT", ("챙겨 두면", "좋은 지원."), coins, ("mustard", "sage")),
-    ("liv-library", "living", "도서관 운영", "LIBRARY NOTICE", ("도서관", "이용 안내."), library, ("forest", "sand")),
-    ("liv-clean", "living", "쓰레기·환경", "CLEAN TOWN", ("깨끗한 동네,", "함께 지켜요."), recycle, ("sage", "sky")),
-    ("liv-voice", "living", "주민 의견", "YOUR VOICE", ("주민 의견을", "묻는 소식."), bubbles, ("navy", "blush")),
-    ("liv-recruit", "living", "모집·채용", "RECRUITMENT NOTICE", ("함께할 사람", "모집 소식."), megaphone, ("coral", "charcoal")),
-    ("living", "living", "생활정보", "DAILY LIFE", ("알아 두면", "좋은 생활 소식."), calendar, ("sky", "mustard")),
+    ("edu-kids", "education", "어린이·가족", ("아이와 함께,", "배우는 시간."), kite, ("sky", "blush")),
+    ("edu-digital", "education", "AI·디지털", ("새로운 기술,", "천천히 같이."), phone, ("navy", "sky")),
+    ("edu-cooking", "education", "요리·베이킹", ("손으로 만드는", "맛있는 하루."), cake, ("mustard", "blush")),
+    ("edu-craft", "education", "공예·미술", ("내 손으로", "완성하는 작품."), palette, ("sand", "plum")),
+    ("edu-career", "education", "자격증·진로", ("다음 걸음을", "준비하는 배움."), cap, ("sage", "navy")),
+    ("edu-life", "education", "평생학습", ("배움에는", "끝이 없어요."), bulb, ("charcoal", "sand")),
+    ("edu-nature", "education", "환경·농촌", ("자연에서", "배우는 하루."), sprout, ("forest", "sage")),
+    ("edu-talk", "education", "강연·인문", ("이야기를", "함께 듣는 자리."), mic, ("plum", "coral")),
+    ("edu-music", "education", "음악·운동", ("몸과 소리로", "즐기는 배움."), guitar, ("coral", "mustard")),
+    ("education", "education", "교육·배움", ("동네에서", "배우는 시간."), pencil, ("sky", "sage")),
+    ("cul-festival", "culture", "축제", ("함께 모여", "즐기는 날."), bunting, ("plum", "mustard")),
+    ("cul-sports", "culture", "체육·대회", ("땀 흘리며", "함께 뛰어요."), ball, ("forest", "navy")),
+    ("cul-stage", "culture", "공연·음악", ("가까운 무대에서", "만나는 공연."), note, ("plum", "charcoal")),
+    ("cul-exhibit", "culture", "전시", ("천천히", "머무는 전시."), frame, ("sand", "sky")),
+    ("cul-film", "culture", "영화", ("함께 보는", "한 편의 영화."), clapper, ("mustard", "coral")),
+    ("cul-books", "culture", "도서관·책", ("책장 사이", "작은 즐거움."), books, ("forest", "blush")),
+    ("cul-hands", "culture", "체험·만들기", ("직접 해 보는", "즐거운 체험."), scissors, ("sage", "mustard")),
+    ("cul-ceremony", "culture", "기념식·행사", ("함께 축하하는", "우리 동네 날."), rosette, ("navy", "blush")),
+    ("cul-town", "culture", "마을·장터", ("이웃과 함께,", "동네의 하루."), stall, ("mustard", "sand")),
+    ("culture", "culture", "행사·문화", ("가까운 곳의", "문화 소식."), ticket, ("coral", "plum")),
+    ("ct-road", "construction_traffic", "도로·보도 공사", ("길과 보도의", "공사 소식."), cone, ("charcoal", "mustard")),
+    ("ct-traffic", "construction_traffic", "교통 통제", ("오가는 길의", "교통 소식."), signal, ("sky", "sand")),
+    ("ct-parking", "construction_traffic", "주정차", ("주차와 정차", "안내 소식."), parking, ("sand", "sky")),
+    ("ct-transit", "construction_traffic", "버스·셔틀", ("버스와 셔틀", "운행 소식."), bus, ("sage", "navy")),
+    ("construction_traffic", "construction_traffic", "공사·교통", ("우리 동네", "길 소식."), roadsign, ("mustard", "charcoal")),
+    ("sup-youth", "support", "청년", ("청년의 내일을", "응원해요."), plane, ("navy", "coral")),
+    ("sup-housing", "support", "주거", ("머물 곳을", "함께 살펴요."), house, ("blush", "sage")),
+    ("sup-giving", "support", "기부·나눔", ("나누면", "더 따뜻해요."), gift, ("coral", "plum")),
+    ("sup-work", "support", "일자리·창업", ("일과 도전을", "돕는 지원."), briefcase, ("sand", "navy")),
+    ("sup-care", "support", "복지·생활비", ("필요한 도움을", "함께 챙겨요."), heart, ("blush", "forest")),
+    ("sup-green", "support", "환경·차량", ("깨끗한 공기를", "위한 선택."), leaf, ("sage", "forest")),
+    ("support", "support", "지원·혜택", ("챙겨 두면", "좋은 지원."), coins, ("mustard", "sage")),
+    ("liv-library", "living", "도서관 운영", ("도서관", "이용 안내."), library, ("forest", "sand")),
+    ("liv-clean", "living", "쓰레기·환경", ("깨끗한 동네,", "함께 지켜요."), recycle, ("sage", "sky")),
+    ("liv-voice", "living", "주민 의견", ("주민 의견을", "묻는 소식."), bubbles, ("navy", "blush")),
+    ("liv-recruit", "living", "모집·채용", ("함께할 사람", "모집 소식."), megaphone, ("coral", "charcoal")),
+    ("living", "living", "생활정보", ("알아 두면", "좋은 생활 소식."), calendar, ("sky", "mustard")),
 ]
 
 
 def poster(kind, palette_name):
-    kid, category, name, kicker, (line1, line2), draw, _ = kind
+    kid, category, name, (line1, line2), draw, _ = kind
     c = PALETTES[palette_name]
     bg, ink = c[0], c[1]
     font = 'font-family="sans-serif"'
@@ -381,7 +382,6 @@ def poster(kind, palette_name):
         # 분류 표시는 앱이 그림 밖에 읽을 수 있는 크기로 붙인다. 파일에는 제목으로만 남긴다(시험이 규칙 이름과 대조).
         f'<title>{escape(CATEGORY_NAMES[category] + " · " + name)} · 여기:it 분류 그림(공지 원본 이미지 아님)</title>'
         f'<rect width="720" height="540" fill="{bg}"/>'
-        f'<text x="40" y="54" {font} font-size="17" letter-spacing="2" fill="{ink}" opacity=".75">{escape(kicker)}</text>'
         f'<text x="40" y="132" {font} font-size="54" font-weight="700" fill="{ink}">{escape(line1)}</text>'
         f'<text x="40" y="200" {font} font-size="54" font-weight="700" fill="{ink}">{escape(line2)}</text>'
         f'{draw(c)}'
@@ -393,7 +393,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     expected = set()
     for kind in KINDS:
-        for index, palette_name in enumerate(kind[6], start=1):
+        for index, palette_name in enumerate(kind[5], start=1):
             path = OUT / f"{kind[0]}-{index}.svg"
             path.write_text(poster(kind, palette_name), encoding="utf-8")
             expected.add(path.name)
