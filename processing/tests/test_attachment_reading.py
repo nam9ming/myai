@@ -1945,6 +1945,16 @@ class BatchTest(unittest.TestCase):
         self.assertIn("고유 파일 2개", out)
         self.assertIn("판독하지 않음(해시 불일치·파일 없음) 1개", out)
 
+    def test_truncated_run_record_does_not_block_indexing(self):
+        self.assertEqual(self.batch("--workers", "1")[0], 0)
+        read = self.collected / "read"
+        index = (read / "index.jsonl").read_bytes()
+        with (read / "runs.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write('{"sha256": "' + self.sha["hwpx"][:20])  # 기록을 쓰다 끊긴 마지막 줄
+        code, out, _ = self.batch("--index-only")
+        self.assertEqual((code, (read / "index.jsonl").read_bytes()), (0, index))
+        self.assertIn("색인 5줄", out)
+
     def test_output_must_stay_under_private(self):
         outside = Path(tempfile.mkdtemp())  # 시스템 임시 폴더
         self.addCleanup(shutil.rmtree, outside, True)
