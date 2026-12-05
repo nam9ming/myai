@@ -30,8 +30,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def work_root():
     """판독 작업 파일(묶음 속 PDF 사본·그림 원본 등)을 두는 폴더. 원문 사본이므로 Git 제외 data/private 아래에 둔다.
-    MYAI_READING_WORK로 바꿀 수 있다(격리 판독의 부모가 작업자에게 넘긴다)."""
-    folder = Path(os.environ.get("MYAI_READING_WORK") or ROOT / "data/private/reading-work")
+    MYAI_READING_WORK로 바꿀 수 있지만(격리 판독의 부모가 작업자에게 넘긴다) 실제 경로가 이 저장소의
+    data/private 아래가 아니면 만들기 전에 거부한다."""
+    private = Path(os.path.realpath(ROOT / "data/private"))
+    folder = Path(os.path.realpath(os.environ.get("MYAI_READING_WORK") or ROOT / "data/private/reading-work"))
+    if folder == private or not folder.is_relative_to(private):
+        raise ValueError("MYAI_READING_WORK는 저장소 data/private 아래 폴더여야 합니다")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     return folder
 
@@ -161,6 +165,8 @@ class Doc:
         self.prior = prior  # 같은 결과에 앞서 들어간 블록 수(블록 수 상한용)
         self.quote = None  # 인용 법령 영역이면 시작할 때의 outline(공고 항)
         self.quote_lines = 0
+        self.quote_law = []  # 인용 구간 법령 번호의 (형식, 값) 쌓기(공고 outline과 같은 규칙: 같은 형식이 다시 나오면 아래 단계를 닫는다)
+        self.unsure = False  # 인용 구간의 귀속을 확정할 수 없게 됐다(출력 outline을 비우고 번호도 쌓지 않는다)
         self.listing = False  # "붙임 1. …" 첨부 목록 구간이면 번호를 outline에 쌓지 않는다
         self.list_last = 0  # 첨부 목록의 마지막 번호
         self.form = None  # 서식 구간이면 그 서식 제목
@@ -181,7 +187,39 @@ class Doc:
         """번호 맥락만 비운다(서명란·자동 번호). 서식 구간은 서식 안이므로 유지한다."""
         self.outline.clear()
         self.quote = None
+        self.unsure = False
         self.listing = False
+
+    def shown(self):
+        """지금 블록에 실을 (outline, 인용 여부). 인용 구간이면 인용을 시작한 공고 항, 귀속을 확정할 수 없으면 빈 outline.
+        표 칸·그림처럼 번호 맥락을 바꾸지 않는 블록도 같은 상태를 따른다."""
+        if self.quote is None:
+            return self.outline, False
+        return ([], False) if self.unsure else (self.quote, True)
+
+    def _quote_step(self, marker, style, value, text, doubtful):
+        """인용 구간 안의 줄 하나. 공고의 다음 항으로 확정되면 인용을 닫고, 법령의 호인지 공고의 다음 항인지 모르면
+        귀속을 끊는다. 공고 항으로 확정하는 조건: 인용을 시작한 공고 항과 같은 형식의 직전+1이고, 인용 법령 번호의
+        다음 값으로는 설명되지 않으며, 짧은 제목이다. 법령 번호를 공고 항으로 올리지는 않는다."""
+        if doubtful:
+            self.unsure = True  # 저신뢰 OCR 번호: 무엇의 번호인지 모른다
+            return
+        if not marker:
+            return
+        anchor = next((seen for kind, _, seen in self.quote if kind == style), None)
+        last = next((seen for kind, seen in self.quote_law if kind == style), None)
+        notice = anchor is not None and value == anchor + 1
+        statute = value == (1 if last is None else last + 1)
+        if notice and not statute and _heading_like(text, marker):
+            self.outline, self.quote, self.unsure = list(self.quote), None, False
+            return
+        for index, (kind, _) in enumerate(self.quote_law):
+            if kind == style:
+                del self.quote_law[index:]  # "③"이 나오면 ② 아래 호 목록은 닫혔다
+                break
+        self.quote_law.append((style, value))
+        if notice:
+            self.unsure = True  # "3. 연구원"(법령 3호)인지 공고 제3항인지 모른다
 
     def heading(self, text):
         """머리글 상자(한 행짜리 표의 "1 | 제목")처럼 블록이 아닌 곳에 있는 번호로 outline을 갱신한다.
@@ -216,8 +254,9 @@ class Doc:
             raise Stop("block_limit")
         self.size += size
         marker, style, value = numbering(text, bare)
+        doubtful = False
         if marker and kind == "ocr_line" and (extra.get("confidence") or 0) < OCR_NUMBER_CONFIDENCE:
-            marker = None  # 잘못 읽었을 수 있는 OCR 줄의 번호는 쓰지 않는다
+            marker, doubtful = None, True  # 잘못 읽었을 수 있는 OCR 줄의 번호는 쓰지 않는다
             if track:
                 self.outline.clear()  # 새 항인지 확정 못 했으니 이 줄과 뒤 줄이 앞 항을 물려받지 않게 끊는다
         title_cell = kind == "table_cell" and location.get("row") == 1 and location.get("col") == 1
@@ -234,15 +273,15 @@ class Doc:
             else:
                 self.listing = False  # 목록 번호가 이어지지 않으면 목록은 이미 끝났다
         closing = track and self.listing and bool(_LIST_END.search(text))  # "끝."이 있는 줄까지 목록
-        quoted = uncertain = False
         if track and self.quote is None and _citation_header(text):
-            self.quote, self.quote_lines = list(self.outline), 0  # 인용 법령 시작: 공고 항 번호를 고정한다
-        elif track and self.quote is not None and marker and _ends_quote(self.quote, style, value, text, marker):
-            self.outline, self.quote = list(self.quote), None  # 같은 형식의 다음 공고 항이 짧은 제목으로 나왔다
+            # 인용 법령 시작: 공고 항 번호를 고정한다
+            self.quote, self.quote_lines, self.quote_law, self.unsure = list(self.outline), 0, [], False
+        elif track and self.quote is not None:
+            self._quote_step(marker, style, value, text, doubtful)
         if track and self.quote is not None:
-            self.quote_lines += 1
-            quoted = self.quote_lines <= QUOTE_LINES  # 번호는 인용 법령의 것이라 outline을 바꾸지 않는다
-            uncertain = not quoted  # 너무 길게 이어지면 인용이 끝났는지 확정할 수 없어 outline을 비운다
+            self.quote_lines += 1  # 인용 구간의 번호는 법령의 것이라 outline에 쌓지 않는다
+            if self.quote_lines > QUOTE_LINES:
+                self.unsure = True  # 너무 길게 이어지면 인용이 끝났는지 확정할 수 없다
         elif track and self.listing:
             pass  # 첨부 목록 "2. …"~"8. …"은 본문 항 번호가 아니다
         elif marker and style == "N" and track and self.outline and self.outline[0][0] != "N":
@@ -254,7 +293,7 @@ class Doc:
                 self.outline.clear()  # 번호가 불확실한 독립 항목은 앞 항을 물려받지 않는다
         elif marker and track:
             self._push(style, marker, value)
-        shown = self.quote if quoted else [] if uncertain else self.outline
+        shown, quoted = self.shown()
         block = {"kind": kind, "text": text, "location": {**self.prefix, **location}, "numbering": marker,
                  "outline": [mark for _, mark, _ in shown], **extra}
         if quoted:
@@ -283,8 +322,9 @@ class Doc:
             raise Stop("block_limit")
         self.pictures += 1
         spot = {**location, "picture": self.pictures}
+        shown, quoted = self.shown()
         block = {"kind": "picture", "text": "", "location": {**self.prefix, **spot}, "numbering": None,
-                 "outline": [mark for _, mark, _ in self.outline], "binary": name}
+                 "outline": [mark for _, mark, _ in shown], "binary": name, **({"quoted": True} if quoted else {})}
         if size:
             block["size_mm"] = size
         if self.form:
@@ -307,13 +347,6 @@ def _citation_header(text):
     """인용 법령 머리 줄: "「공직선거법」제60조(…)"처럼 짧은 조문 제목. "「…」제3조에 따라 … 공고합니다." 같은 문장은 아님."""
     compact = re.sub(r"\s+", "", text)
     return bool(_CITATION.match(text)) and len(compact) <= 60 and not compact.endswith(("다.", "다"))
-
-
-def _ends_quote(anchor, style, value, text, marker):
-    """인용 영역 끝: 인용을 시작한 공고 항과 같은 형식의 다음 값(직전+1)이 짧은 제목으로 나왔다.
-    시작 때 없던 형식의 첫 값("① …", "가. …")은 인용 법령의 것일 수 있어 끝으로 보지 않는다."""
-    previous = next((seen_value for seen, _, seen_value in anchor if seen == style), None)
-    return previous is not None and value == previous + 1 and _heading_like(text, marker)
 
 
 def local(tag):
@@ -358,9 +391,17 @@ def parse_xml(data):
         raise Stop("xml_malformed") from None
 
 
-def run(command, seconds, env=None):
+def _size(path):
+    try:
+        return os.stat(path).st_size
+    except OSError:
+        return 0
+
+
+def run(command, seconds, env=None, watch=()):
     """외부 도구를 판독 프로세스와 같은 프로세스 묶음에서 실행한다(부모가 묶음째 끌 수 있게).
-    표준 출력·오류는 메모리가 아니라 임시 파일로 받고 상한까지만 읽는다(넘치면 tool_output_limit)."""
+    표준 출력·오류는 메모리가 아니라 임시 파일로 받는다. 실행 중에도 그 크기와 watch로 준 (출력 파일, 상한)을
+    살펴 상한을 넘으면 도구를 끄고 tool_output_limit을 낸다(디스크에 끝없이 쓰지 않게)."""
     if seconds <= 0:
         raise Stop("timeout")
     env = {**(os.environ if env is None else env), "TMPDIR": tempfile.gettempdir()}  # 도구의 임시 파일도 작업 폴더에
@@ -369,12 +410,20 @@ def run(command, seconds, env=None):
             process = subprocess.Popen([str(part) for part in command], stdout=out, stderr=err, env=env)
         except OSError:
             raise Stop("tool_unavailable") from None
+        deadline, pause = time.monotonic() + seconds, 0.002
         try:
-            process.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
+            while process.poll() is None:
+                if (max(os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size) > TOOL_OUTPUT_LIMIT
+                        or any(_size(path) > limit for path, limit in watch)):
+                    raise Stop("tool_output_limit")
+                if time.monotonic() >= deadline:
+                    raise Stop("timeout")
+                time.sleep(pause)
+                pause = min(pause * 2, 0.05)
+        except Stop:
             process.kill()  # 도구는 자식 프로세스를 만들지 않는다
             process.wait()
-            raise Stop("timeout") from None
+            raise
         out.seek(0)
         err.seek(0)
         data = out.read(TOOL_OUTPUT_LIMIT + 1)

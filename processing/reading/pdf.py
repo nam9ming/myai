@@ -22,6 +22,7 @@ _FURNITURE = re.compile(r"-\s*\d{1,3}\s*-|\d{1,3}\s*/\s*\d{1,3}|\d{1,3}\s*쪽") 
 MAX_PICTURES = 20  # 문서 하나에서 OCR할 그림 수
 SHRINK_MAX_PIXELS = 200_000_000  # 줄여서 읽는 JPEG의 선언 화소 상한(디코더가 선언 크기만큼 메모리를 잡는다)
 _HANGUL4 = re.compile(r"[가-힣]")
+_LETTER = re.compile(r"[가-힣A-Za-z]")  # 쪽 번호·기호만 있는 글자층과 본문을 가른다
 
 
 def tessdata():
@@ -54,12 +55,12 @@ def read_pdf(path, doc):
         with tempfile.TemporaryDirectory(prefix="reading-") as folder:
             folder = Path(folder)
             output = folder / "text.txt"
-            code, _, _ = run(["pdftotext", "-layout", "-enc", "UTF-8", "-f", "1", "-l", last, path, output], doc.left())
+            code = _extract(["pdftotext", "-layout", "-enc", "UTF-8", "-f", "1", "-l", last, path, output], output, doc)
             if code != 0:
                 raise Stop("pdf_malformed")
             texts = _bounded(output, doc).split("\f")
             words = folder / "words.html"
-            code, _, _ = run(["pdftotext", "-bbox", "-f", "1", "-l", last, path, words], doc.left())
+            code = _extract(["pdftotext", "-bbox", "-f", "1", "-l", last, path, words], words, doc, 32 * 1024 * 1024)
             boxes = _bounded(words, doc, 32 * 1024 * 1024) if code == 0 else ""
             gaps, tokens = gutters(boxes), page_tokens(boxes)
             seen = {}
@@ -79,8 +80,8 @@ def read_pdf(path, doc):
                     for number, line in enumerate(lines, 1):
                         location = {"page": page, "line": number, **({"column": column} if column else {})}
                         doc.add("line", line, location, bare=True, **_line_extra(line, finder))
-                    # 쪽 번호("- 3 -")만 있는 글자층은 읽은 것으로 치지 않는다(스캔 쪽은 OCR한다)
-                    found = found or any(not _FURNITURE.fullmatch(line) for line in lines)
+                    # 한글·영문이 하나도 없는 글자층(쪽 번호 "1"·"- 3 -"만 있는 스캔 쪽 등)은 읽은 것으로 치지 않고 OCR한다
+                    found = found or any(_LETTER.search(line) for line in lines)
                 if found or _ocr_pdf_page(path, page, sizes.get(page), folder, doc, seen):
                     done.add(page)
     finally:
@@ -199,12 +200,24 @@ def _columns(path, page, gap, folder, doc):
     parts = []
     for column, left, upper, span, tall in boxes:
         output = folder / f"column-{page}-{column}.txt"
-        code, _, _ = run(["pdftotext", "-layout", "-enc", "UTF-8", "-f", page, "-l", page, "-x", left, "-y", upper,
-                          "-W", span, "-H", tall, path, output], doc.left())
+        code = _extract(["pdftotext", "-layout", "-enc", "UTF-8", "-f", page, "-l", page, "-x", left, "-y", upper,
+                         "-W", span, "-H", tall, path, output], output, doc)
         if code != 0:
             return None
         parts.append((column, _bounded(output, doc).replace("\f", "")))
     return parts
+
+
+def _extract(command, output, doc, limit=None):
+    """출력 파일을 쓰는 도구(pdftotext). 실행 중 출력이 상한을 넘으면 도구를 끄고, 잘린 파일은 _bounded가
+    상한까지(다 읽은 줄까지) 읽으며 tool_output_limit을 남긴다."""
+    try:
+        code, _, _ = run(command, doc.left(), watch=[(output, base.TEXT_LIMIT * 4 if limit is None else limit)])
+    except Stop as error:
+        if error.reason != "tool_output_limit":
+            raise
+        code = 0
+    return code
 
 
 def crop_sizes(info):
@@ -369,8 +382,9 @@ def picture(doc, location, name, load, size=None, hidden=None):
                 reason = "pixels"
             else:
                 doc.stats["pictures_ocr"] += 1
-                done.add(name)
-                if not ocr(image, None, Path(folder), doc, tessdata(), location=spot, track=False):
+                if ocr(image, None, Path(folder), doc, tessdata(), location=spot, track=False):
+                    done.add(name)  # 읽기에 성공한 그림만 같은 그림의 다른 자리에서 다시 쓴다
+                else:
                     reason = "failed"  # OCR 도구가 없거나 실패: 본문은 다 읽었으니 그 그림만 미판독
     if reason == "repeat":
         doc.stats["pictures_repeated"] += 1

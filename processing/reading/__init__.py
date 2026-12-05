@@ -56,11 +56,11 @@ def sniff(data):
             return "hwpml"  # 한글 XML 문서(.hml)
         if _html(head):
             return "html"  # 첨부 대신 받은 웹 화면(오류·로그인 안내 등)
-        if re.match(rb"<[A-Za-z?!]", head):
-            return "markup"  # XML·SVG·스크립트 등 마크업은 평문으로 읽지 않는다("<안내> …"는 평문)
+        if re.match(rb"</?[A-Za-z?!]", head):
+            return "markup"  # XML·SVG·스크립트·닫는 태그("</body>") 등 마크업은 평문으로 읽지 않는다("<안내> …"는 평문)
     if head.startswith(b"{\\rtf"):
         return "rtf"
-    if _json_like(head, data):
+    if _json_like(head):
         return "json"
     return "text" if _is_text(data) else "unknown"
 
@@ -82,12 +82,10 @@ def _html(head):
     return rest.startswith(b"<html") or (rest.startswith(b"<!doctype") and rest[9:].lstrip().startswith(b"html"))
 
 
-def _json_like(head, data):
-    """JSON 모양: 첫 글자가 { 또는 [이고 다음 글자가 값의 시작({ [ " } ])이거나 끝 글자가 } 또는 ]다.
-    파서는 돌리지 않는다(깊이 겹친 [ 에서 RecursionError). 평문으로 내지 않는 쪽이 안전하다."""
-    if head[:1] not in (b"{", b"["):
-        return False
-    return head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b"") or data.rstrip()[-1:] in (b"}", b"]")
+def _json_like(head):
+    """JSON 모양: 첫 글자가 { 또는 [이고 다음 글자가 값의 시작({ [ " } ])이다. 파서는 돌리지 않는다(깊이 겹친 [
+    에서 RecursionError). "[안성시 공고] … [끝]"처럼 대괄호 제목·끝 표시가 있는 평문은 JSON으로 보지 않는다."""
+    return head[:1] in (b"{", b"[") and head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b"")
 
 
 def _is_text(data):
@@ -195,8 +193,12 @@ def _read(path, data, doc, budget, nested=False):
     """머리로 형식을 정하고 판독한다. 정한 형식은 doc.format에 남긴다(ZIP·OLE는 안을 연 뒤에)."""
     kind = sniff(data)
     if kind == "zip":
-        archive, names = office.open_zip(data, doc, budget)
+        archive, names, broken = office.open_zip(data, doc, budget)
         doc.format = office.zip_format(archive, names, budget)
+        if broken and doc.format == "zip":
+            raise Stop("zip_malformed")  # 묶음은 읽지 못한 항목을 검사할 수 없어 거부한다(실행 파일일 수 있음)
+        if broken:
+            doc.stats["zip_unreadable_entries"] += len(broken)  # 문서 안 깨진 항목(그림 등): 읽을 때 그 항목만 실패
         reader = {"hwpx": office.read_hwpx, "docx": office.read_docx, "xlsx": office.read_xlsx}.get(doc.format)
         if reader:
             reader(archive, names, doc, budget)
@@ -268,7 +270,9 @@ def _read_bundle(archive, doc, budget):
         doc.tools.update(sub.tools)
         doc.ocr_quality += [{**quality, "entry": name} for quality in sub.ocr_quality]
         if sub.flags & {"embedded_executable", "macro"}:
-            raise Stop("zip_executable")  # 묶음 안 문서의 매크로·실행 파일: 어떤 항목의 블록도 내지 않는다
+            for entry in doc.entries:  # 어떤 항목의 블록도 내지 않으므로 항목 집계도 거부로 맞춘다
+                entry.update(status="failed", reason="zip_executable", blocks=0)
+            raise Stop("zip_executable")  # 묶음 안 문서의 매크로·실행 파일
         if stop and stop.reason in _BUNDLE_FATAL:
             _adopt(doc, accepted)  # 여기까지 읽은 항목은 각각 판정을 마쳤다
             raise stop
@@ -288,17 +292,24 @@ def _adopt(doc, accepted):
 
 
 def _finish(stop, doc):
-    """판독 결과의 (status, reason). 글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
+    """판독 결과의 (status, reason). ok는 모든 내용을 근거로 쓸 수 있는 글자로 읽었을 때만이다. 그림 속 글자를 읽지
+    못했거나(picture_text_unread) OCR한 쪽·그림에서 쓸 만한 줄을 얻지 못했으면(ocr_unusable) partial이고,
+    글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
     reason = stop.reason if stop else doc.reason
     if stop and stop.status:
         return stop.status, reason
     text = any(block["text"] for block in doc.blocks)
+    unread = any(count for key, count in doc.stats.items() if key.startswith("pictures_unread_"))
     if not reason:
+        if text and unread:
+            return "partial", "picture_text_unread"
+        if text and any(quality["nothing_usable"] for quality in doc.ocr_quality):
+            return "partial", "ocr_unusable"
         if text:
             return "ok", None
         if doc.stats.get("pictures_unread_model"):
             return "unsupported", "ocr_model_missing"  # 그림만 든 문서인데 OCR 모델이 없다
-        if any(count for key, count in doc.stats.items() if key.startswith("pictures_unread_")):
+        if unread:
             return "unsupported", "picture_text_unread"
         return "unsupported", "no_text"  # 읽었지만 글자가 없다
     if text:
@@ -316,8 +327,12 @@ def read_isolated(path, name=None, seconds=DEFAULT_SECONDS):
     command = [sys.executable, "-I", str(WORKER), str(path), name, str(seconds)]
     # 작업자·도구의 임시 파일은 부모가 data/private 아래 만든 작업 폴더에만 두고, 묶음을 끈 뒤 부모가 지운다
     job = tempfile.mkdtemp(prefix="reading-job-", dir=base.work_root())
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-                               env={**os.environ, "TMPDIR": job, "MYAI_READING_WORK": job})
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+                                   env={**os.environ, "TMPDIR": job, "MYAI_READING_WORK": job})
+    except BaseException:
+        shutil.rmtree(job, ignore_errors=True)  # 작업자를 띄우지 못해도 작업 폴더를 남기지 않는다
+        raise
     expired = threading.Event()
 
     def kill():
