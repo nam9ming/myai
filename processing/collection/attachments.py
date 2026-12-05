@@ -82,11 +82,11 @@ _KINDS = {
 def page_kind(url: str) -> str:
     """원문 주소의 게시판·페이지 종류. 안성시 누리집 밖은 호스트 이름을 쓴다.
 
-    게시판 종류와 같은 이름의 외부 호스트(`https://event-api/…`)는 그 종류로 보지 않는다(행사 보관본 연결 등은
-    공식 호스트와 경로가 맞을 때만).
+    게시판 종류와 같은 이름의 외부 호스트(`https://event-api/…`)는 그 종류로 보지 않는다. 행사 보관본 연결 등 공식
+    종류는 스킴·포트까지 공식 주소(https·기본 포트)일 때만 정한다.
     """
     parts = urlsplit(url)
-    if parts.hostname != "www.anseong.go.kr":
+    if parts.hostname != "www.anseong.go.kr" or parts.scheme != "https" or parts.netloc != parts.hostname:
         host = parts.hostname or "unknown"
         return "기타 호스트" if host in _KINDS.values() or host == "other" else host
     return _KINDS.get(parts.path, "other")
@@ -103,7 +103,7 @@ _OLE_END = 0xFFFFFFFA  # 이 값 이상은 끝·빈 섹터 표시다.
 _OLE_DIRECTORY_LIMIT = 256
 _OOXML = (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx"))
 # 첨부 대신 온 오류 응답으로 보는 형식과, 저장하되 형식을 확정하지 못한 것으로 남기는 형식
-FAILED_FORMATS = frozenset({"html", "json", "empty"})
+FAILED_FORMATS = frozenset({"html", "json", "json_unchecked", "empty"})
 UNVERIFIED_FORMATS = frozenset({"text", "xml", "unknown", "ole", "zip_broken"})
 _EXTENSION_ALIASES = {"jpg": "jpeg", "jpe": "jpeg", "tif": "tiff"}
 _SIZE_SUFFIX = re.compile(r"\s*\[[^\]]*\]\s*$")
@@ -173,12 +173,14 @@ def _ole_format(raw: bytes) -> str:
     return found[0] if len(found) == 1 else "ole"
 
 
-def _is_json(raw: bytes) -> bool:
-    """오류 응답은 작으므로 1MiB까지만 실제로 해석해 본다."""
+def _is_json(raw: bytes) -> bool | None:
+    """오류 응답인지 실제로 해석해 본다(정수는 변환하지 않음). 1MiB를 넘거나 너무 깊어 확인하지 못하면 None(판정 유보)."""
     if len(raw) > 1024 * 1024:
-        return False
+        return None
     try:
-        json.loads(raw.decode("utf-8-sig"), parse_constant=_reject_constant)
+        json.loads(raw.decode("utf-8-sig"), parse_int=str, parse_constant=_reject_constant)
+    except RecursionError:
+        return None
     except ValueError:  # UnicodeDecodeError·JSONDecodeError·비표준 상수
         return False
     return True
@@ -210,8 +212,8 @@ def detect_format(raw: bytes) -> str:
         return "hwpml" if b"<hwpml" in head else "xml"
     if head.startswith(b"<"):  # `<html` 표식 없는 HTML 조각·스크립트 오류 응답
         return "html"
-    if head.startswith((b"{", b"[")) and _is_json(raw):
-        return "json"
+    if head.startswith((b"{", b"[")) and (verdict := _is_json(raw)) is not False:
+        return "json" if verdict else "json_unchecked"
     try:
         codecs.getincrementaldecoder("utf-8")().decode(raw[:1024])  # 끝에서 잘린 글자는 허용한다.
     except UnicodeDecodeError:
@@ -292,9 +294,13 @@ def _declarations(style: str) -> list[str]:
     declarations, current, quote, index = [], [], None, 0
     while index < len(style):
         char = style[index]
+        if char == "\\":  # 문자열 안팎 모두 이스케이프는 다음 글자까지 한 덩어리다(`O\'Brien`의 `\'`는 문자열을 열지 않음).
+            current.append(style[index:index + 2])
+            index += 2
+            continue
         if quote is not None:
-            current.append(style[index:index + 2] if char == "\\" else char)
-            index += 2 if char == "\\" else 1
+            current.append(char)
+            index += 1
             quote = None if char == quote else quote
             continue
         if style.startswith("/*", index):
@@ -407,6 +413,8 @@ class _LinkParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
+        if self.skip is not None and tag == "a" and self.skip[0] == "a":
+            self.skip = None  # 숨긴 `<a>`도 새 `<a>`에서 닫힌다. 새 링크는 아래에서 다룬다.
         if self.skip is not None:
             self.skip[1] += tag == self.skip[0]
             return
@@ -446,6 +454,10 @@ class _LinkParser(HTMLParser):
             return
         if tag == "a":
             self._close_anchor()
+
+    def close(self) -> None:
+        super().close()
+        self._close_anchor()  # 문서가 열린 링크로 끝나도 그 링크를 후보로 둔다.
 
     def _close_anchor(self) -> None:
         if self.anchor is not None:
@@ -941,6 +953,7 @@ def _store(out: OutputDir, raw: bytes, result: dict) -> dict:
     fmt, status = _judge(raw, result)
     if status == "failed":
         result["reason"] = {"html": "첨부 대신 HTML 화면을 받았습니다.", "json": "첨부 대신 JSON 응답을 받았습니다.",
+                            "json_unchecked": "JSON처럼 시작하지만 1MiB를 넘거나 너무 깊어 확인하지 못했습니다(보완 대상).",
                             "empty": "빈 응답입니다."}[fmt]
         return result
     relative = f"{result['sha256']}.{fmt}"

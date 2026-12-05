@@ -242,6 +242,8 @@ class FormatTest(unittest.TestCase):
                               (b"\r\n\r\n\xec\x95\x88\xec\x84\xb1\xec\x8b\x9c text", "text"),
                               (b'[{"code": 404}]', "json"), ("[안내] 신청서 작성 요령".encode(), "text"),
                               (b"{not json", "text"), (b"[NaN]", "text"),
+                              # 너무 깊어 해석하지 못하는 JSON 모양은 오류로 멈추지 않고 판정을 유보한다(보완 대상).
+                              (b"[" * 100_000 + b"]" * 100_000, "json_unchecked"),
                               (b"\x00\x01\x02binary", "unknown")):
             with self.subTest(raw=raw[:20]):
                 self.assertEqual(detect_format(raw), expected)
@@ -428,6 +430,19 @@ class PageMediaTest(unittest.TestCase):
         _, items, _ = page_media(page, b'<a href="/a.pdf"/><a href="/b.pdf">B</a>')
         self.assertEqual([(item["source_url"], item["label"]) for item in items], [
             ("https://reservation.anseong.go.kr/a.pdf", None), ("https://reservation.anseong.go.kr/b.pdf", "B")])
+
+    def test_link_regressions_against_develop_are_fixed(self):
+        page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"
+        base = "https://reservation.anseong.go.kr"
+        cases = [
+            (b'<a href="/a.pdf"/>', [(f"{base}/a.pdf", None)]),  # 문서가 열린 링크로 끝남
+            (b'<a hidden href="/a.pdf"/><a href="/b.pdf">B</a>', [(f"{base}/b.pdf", "B")]),  # 숨긴 링크 뒤의 새 링크
+            ("<div style=\"font-family:O\\'Brien;display:none\"><a href='/a.pdf'>A</a></div>".encode(), []),
+        ]
+        for html, expected in cases:
+            with self.subTest(html=html):
+                _, items, _ = page_media(page, html)
+                self.assertEqual([(item["source_url"], item["label"]) for item in items], expected)
 
 def document(*sources) -> bytes:
     return json.dumps({"data": {
@@ -882,6 +897,27 @@ class CollectTest(unittest.TestCase):
         self.run_collect(web, (EVENT_API_URL, "v1"))
         [record] = attachments._read_jsonl(self.out, "pages.jsonl")
         self.assertEqual((record["status"], record["archive"]), ("archived", str(self.archive / "page-1.json")))
+
+    def test_json_error_bodies_stay_failed_for_browser_supplement(self):
+        long_integer = b'{"errorCode":' + b"1" * 4301 + b"}"  # 4,315바이트(정수 변환 한도를 넘는 정수)
+        large = b'{"error":"' + b"x" * (1024 * 1024 + 1 - 12) + b'"}'  # 1,048,577바이트(검사 한도를 넘음)
+        self.assertEqual((len(long_integer), len(large)), (4315, 1024 * 1024 + 1))
+        for body in (long_integer, large):
+            with self.subTest(size=len(body)):
+                web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(),
+                               CITY_FILE: (body, {"content-type": "application/json"})})
+                row = self.run_collect(web, (CITY_URL, "v1"), out=self.new_out(f"json-{len(body)}"))[1]
+                self.assertEqual((row["status"], row["file"]), ("failed", None))  # 저장 완료로 두지 않는다.
+                self.assertTrue(row["reason"])
+                self.assertEqual(_plan(row), ("browser", SMALL))  # complete가 브라우저로 보완한다.
+
+    def test_event_source_on_another_port_is_not_linked_to_the_archive(self):
+        ported = EVENT_API_URL.replace("www.anseong.go.kr", "www.anseong.go.kr:8443")
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, THUMBNAIL: JPEG})
+        rows = self.run_collect(web, (ported, "v1"))
+        self.assertNotEqual(rows[0]["page_status"], "archived")
+        self.assertEqual([row["status"] for row in rows], ["page_failed"])
+        self.assertNotIn(THUMBNAIL, web.calls)
 
     def test_gosi_without_preview_links_is_parse_failed_and_nothing_is_requested(self):
         files = (("다른공고.pdf", "other_1.pdf", "/up"),)
