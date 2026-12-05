@@ -23,6 +23,39 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 
 코드에서는 `read_isolated(path, name=None, seconds=300)`(하위 프로세스)과 `read_attachment(path, name=None, seconds=300)`(현재 프로세스, 시험용)을 쓴다. 운영 경로는 `read_isolated`를 쓴다.
 
+## 수집 폴더 일괄 판독·색인 (`processing.reading.batch`)
+
+수집기(`processing.collection.attachments collect`)가 만든 폴더 하나를 통째로 판독하고 색인을 만든다. 수집 → 전체 판독 → 색인을 저장소만으로 다시 돌릴 때 쓴다.
+
+```sh
+# 판독(결과가 있는 파일은 건너뜀) + 색인 + 집계. 기본 출력은 <수집 폴더>/read
+TESSDATA_PREFIX=data/private/tessdata python3.13 -m processing.reading.batch \
+  --collected data/private/attachments-20261205 [--out data/private/attachments-20261205/read] \
+  [--workers 2] [--seconds 300]
+# 판독 없이 있는 결과로 색인만 다시 만든다
+python3.13 -m processing.reading.batch --collected data/private/attachments-20261205 --index-only
+```
+
+- 입력: 수집 폴더의 `manifest.jsonl`. 저장된 줄(`saved`·`saved_unverified`)을 SHA-256으로 묶어 고유 파일 목록을 만든다(manifest 순서, 해시가 결과 파일 이름이 되므로 64자리 16진수가 아닌 줄은 뺀다). 같은 파일이 여러 공지에 붙었으면 이름·공지 ID·문서 버전 ID를 겹치지 않게 모으고 개인정보 의심은 하나라도 참이면 참이다. 스냅숏 형식과 옛 형식(병합 수집 시절의 `stale`·`absent_since`·`attempts`가 있는 줄)은 쓰는 필드가 같아 둘 다 읽는다. 수집 폴더의 파일은 읽기만 한다.
+- 판독: 파일마다 `read_isolated`로 읽어 결과를 고치지 않고 `<out>/<sha256>.json`에 저장한다(단일 파일 명령과 바이트까지 같은 JSON). 결과가 이미 있으면 건너뛰므로, OCR 모델·poppler·tesseract 없이 만든 결과도 다음 실행에서 그대로 쓰인다(도구가 없으면 표준 오류로 경고한다. 도구를 갖춘 뒤에는 다른 `--out`으로 다시 판독한다). 판독기 이름 대조에는 그 파일의 첫 이름(서버 파일 이름 > 첨부 표시 이름 > 저장 파일 이름)을 넘긴다. 정렬은 문서 먼저, 그림(OCR) 나중, 각각 작은 파일부터다.
+- 판독하지 않는 파일: 저장 파일의 실제 SHA-256이 manifest와 다르면(`sha_mismatch`), manifest의 `file`이 없거나 수집 폴더 밖을 가리키면(`file_missing`) 판독하지 않고 결과 파일도 만들지 않는다. 색인에는 `status`가 `not_read`(판독기 상태가 아님)인 줄로 남고, 결과가 없으므로 다음 실행에서 다시 확인한다. 판독기 밖 오류(작업자를 띄우지 못함 등)는 `failed`·`runner:<오류 종류>`로 기록만 하고 다음 실행에서 다시 읽는다.
+- 출력 폴더: 판독 작업 폴더와 같은 판정(`base.private_folder`)으로, 실제 경로가 이 저장소의 `data/private` 아래(그 자체는 아님)일 때만 받고 아니면 만들기 전에 멈춘다. worktree에서 실행하면 수집기가 쓰는 본 작업 트리의 `data/private`도 받는다. 같은 출력 폴더를 쓰는 다른 실행이 있으면(폴더 `flock`) 멈춘다.
+- 표준 출력에는 집계만 낸다: 판독기 커밋, 고유 파일·이번에 판독·건너뜀·판독하지 않음 건수, 걸린 시간, 상태×판독 형식·상태×수집 형식·사유×상태 표, `sha_match=false` 줄 수. 파일 이름·경로·주소·해시는 표준 오류(10개마다 진행 건수)에도 내지 않는다.
+- `<out>/runs.jsonl`(실행 기록, 실행마다 덧붙임): `sha256`, `started_at`, `seconds`(해시 확인과 판독에 걸린 시간), `status`, `reason`, `reader_version`, `reader_commit`(판독기 코드의 `git rev-parse HEAD`), `seconds_limit`.
+- `<out>/index.jsonl`(색인, 실행마다 다시 씀): 파일마다 한 줄. 같은 파일의 실행 기록이 여럿이면 마지막 것을 쓴다.
+
+| 필드 | 뜻 |
+| --- | --- |
+| `sha256`, `name`, `other_names` | 파일 해시, 첫 이름과 나머지 이름 |
+| `collected_format`, `extension_format`, `read_format` | 수집기가 머리로 정한 형식(`format_by_header`), 이름 확장자 형식(`format_by_extension`), 판독기가 정한 형식(`format`) |
+| `status`, `reason` | 판독 상태·사유(판독하지 않은 파일은 `not_read`·`sha_mismatch`/`file_missing`) |
+| `blocks`, `chars`, `chars_nospace` | 블록 수, 블록 글자 수, 공백을 뺀 글자 수 |
+| `ocr`, `ocr_lines`, `ocr_pages`, `ocr_confidence_median` | OCR 여부(OCR 줄이나 OCR 실행이 있음), OCR 줄 수, OCR 실행 수(PDF 쪽·그림, `stats.ocr_pages`), OCR 줄 신뢰도 중앙값 |
+| `pages`, `likely_blank_form`, `flags` | 쪽 수(PDF), 빈 서식 추정(`form.likely_blank`), 판독 표시 |
+| `seconds`, `bytes`, `sha_match` | 마지막 실행의 걸린 시간, 파일 크기, 결과의 파일 해시가 manifest와 같은지(판독하지 않았거나 시간 초과 등으로 판독기가 해시를 내지 못했으면 false) |
+| `personal_data_suspected`, `kinds`, `event_ids`, `document_version_ids` | 수집기의 개인정보 의심 표시, 첨부 종류, 공지 ID, 문서 버전 ID |
+| `reader_version`, `reader_commit` | 결과의 판독기 판, 마지막 실행의 판독기 커밋 |
+
 ## 출력
 
 ```json
@@ -105,7 +138,7 @@ python3.13 -m unittest discover -s processing/tests -p 'test_attachment_reading.
 - ZIP 항목은 STORED·DEFLATED만 받는다(`zip_compression`). zipfile은 bzip2·lzma의 출력 크기를 제한하지 못해 4바이트 읽기에도 항목 전체가 풀리기 때문이다(수집 첨부 49개는 두 방식만 씀). 항목은 64KiB씩 풀면서 항목 상한·총량을 먼저 센 뒤 모으고, 깨진 deflate(`zlib.error`)는 `zip_malformed`다. pdftotext·tesseract 출력 파일도 상한(8MiB, 단어 상자 32MiB)까지만 읽고, 한 바이트 더 읽어 잘렸으면 마지막으로 다 읽은 줄까지만 쓰고 `partial`·`tool_output_limit`으로 남긴다. 외부 도구의 표준 출력·오류는 메모리가 아니라 임시 파일로 받는다. 실행 중에도, 그리고 도구가 끝난 직후에도 그 크기(각 1MiB)와 pdftotext 출력 파일 크기를 살펴 상한을 넘으면 도구를 끄고(디스크에 끝없이 쓰지 않게), 표준 출력·오류는 `tool_output_limit`으로 멈추며 출력 파일은 상한까지(다 읽은 줄까지) 읽는다. 다 읽은 줄을 쓰더라도 `tool_output_limit` 사유는 남는다(출력 파일이 짧아도). 출력 상한이 한 번이라도 걸리면(`stats.tool_output_truncated`) 뒤에 OCR 누락 등 다른 사유가 생겨도 최종 사유는 `tool_output_limit`이고, 못 읽은 쪽은 `unread_pages`에 남는다. 오류 출력은 앞 64KiB만 쓴다.
 - HWP: 압축 본문은 전체 해제 총량과 스트림 하나 64MiB를 함께 지키고, DEFLATE가 끝까지 닫혔는지(`eof`)와 마지막 레코드가 스트림 끝에 정확히 맞는지 본다. OLE 사슬은 선언 크기에 필요한 섹터 다음 값이 사슬 끝(ENDOFCHAIN)이어야 한다.
 - PDF OCR: `pdfinfo -box`의 CropBox로 쪽 크기를 재고(지수 표기 허용) `pdftoppm -cropbox`로 같은 상자를 그린다. 출력 픽셀은 `-scale-to-x`·`-scale-to-y`로 직접 정해, 두 도구가 상자를 다르게 해석해도 4천만 화소를 넘지 않는다. tesseract에는 계산한 dpi를 `--dpi`로 넘긴다. 
-- 작업 파일: 묶음 속 PDF 사본, 문서에서 꺼낸 그림, 도구 출력은 원문 사본이므로 `data/private/reading-work/`(Git 제외) 아래 판독별 폴더에만 만든다. `MYAI_READING_WORK`로 바꿀 수 있지만 실제 경로(링크를 푼 경로)가 이 저장소의 `data/private` 아래가 아니면 폴더를 만들기 전에 `ValueError`로 거부한다. `data` 또는 `data/private` 자체를 링크로 두면(자료를 다른 디스크에 두는 구성) 그 실제 위치가 기준이 된다(로컬 폴더 구성은 신뢰하는 입력으로 본다). 판독 동안 `tempfile` 기본 폴더를 그 폴더로 고정하고 도구에도 `TMPDIR`로 넘겨 시스템 임시 폴더로 대체되지 않으며, 끝나면 지운다.
+- 작업 파일: 묶음 속 PDF 사본, 문서에서 꺼낸 그림, 도구 출력은 원문 사본이므로 `data/private/reading-work/`(Git 제외) 아래 판독별 폴더에만 만든다. `MYAI_READING_WORK`로 바꿀 수 있지만 실제 경로(링크를 푼 경로)가 이 저장소의 `data/private`(worktree면 본 작업 트리의 것도) 아래가 아니면 폴더를 만들기 전에 `ValueError`로 거부한다. 일괄 판독의 출력 폴더도 같은 판정이다. `data` 또는 `data/private` 자체를 링크로 두면(자료를 다른 디스크에 두는 구성) 그 실제 위치가 기준이 된다(로컬 폴더 구성은 신뢰하는 입력으로 본다). 판독 동안 `tempfile` 기본 폴더를 그 폴더로 고정하고 도구에도 `TMPDIR`로 넘겨 시스템 임시 폴더로 대체되지 않으며, 끝나면 지운다.
 - 그림 예산: 문서 안 그림은 본문 해제 총량과 따로 100MiB를 함께 쓴다. 반복(같은 BinData를 앞에서 OCR해 쓸 줄을 얻었을 때만. 실패했거나 쓸 줄이 없으면 다른 자리에서 다시 읽는다)·모델 없음·장수(20장)는 그림을 풀기 전에 판정하고, 그림 하나가 깨지거나 크거나 예산을 넘으면 그 그림만 `pictures_unread_missing`으로 두고 본문은 계속 읽는다.
 - 격리: `read_isolated`는 `data/private/reading-work/` 아래 작업별 폴더를 만들어 `TMPDIR`·`MYAI_READING_WORK`로 넘기고, 프로세스 묶음을 먼저 끈 뒤 기다리고(macOS가 좀비 묶음에 내는 `PermissionError`도 받아 넘김) 별도 `finally`에서 지운다. 작업자가 결과 없이 끝나도 부모는 해시·서식 신호를 다시 계산하지 않는다. `python -I` 하위 프로세스를 새 세션으로 띄우고 파일 크기 256MiB·CPU 시간(상한+10초)·(Linux) 주소 공간 4GiB를 제한한다. 외부 도구는 새 세션을 만들지 않고 작업자와 같은 프로세스 묶음에서 돈다. 판독기는 시간 상한(기본 300초)에 스스로 멈춰 `partial`을 내고, 부모는 5초를 더 기다린 뒤 프로세스 묶음(pdftoppm·tesseract 포함)을 끈다. 부모는 출력을 줄 단위로 읽으며 64MiB·블록 수 상한을 넘으면 묶음을 끄고 `output_limit`으로 남긴다. 블록은 JSON 줄로 흘려보내므로 강제 종료돼도 받은 블록은 남는다. OCR 도구가 없으면 그 쪽만 `ocr_failed`로 두고 다음 쪽을 읽는다.
 

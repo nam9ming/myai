@@ -1,4 +1,5 @@
 """첨부 판독 공통 부분: 상한값, 블록 모음, 원문 번호 체계, 안전한 XML 파싱, 하위 프로세스 실행."""
+import functools
 import os
 import re
 import subprocess
@@ -28,14 +29,32 @@ QUOTE_LINES = 40  # 인용 법령 영역이 이만큼 이어지도록 끝나지 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@functools.lru_cache(maxsize=1)
+def _main_private():
+    """worktree면 같은 저장소 본 작업 트리(Git 공용 디렉터리의 부모)의 data/private. 수집기가 쓰는 곳이다."""
+    try:
+        common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(os.path.realpath(Path(common).parent / "data/private")) if common else None
+
+
+def private_folder(path, what):
+    """path의 실제 경로(링크를 푼 경로)가 이 저장소의 data/private(worktree면 본 작업 트리의 것도) 아래 폴더면 그
+    경로를, 아니면 만들기 전에 ValueError를 낸다. 판독 작업 폴더와 일괄 판독 출력 폴더가 같은 판정을 쓴다."""
+    folder = Path(os.path.realpath(path))
+    inside = lambda root: root is not None and folder != root and folder.is_relative_to(root)  # noqa: E731
+    if not (inside(Path(os.path.realpath(ROOT / "data/private"))) or inside(_main_private())):  # git은 필요할 때만
+        raise ValueError(f"{what}는 저장소 data/private 아래 폴더여야 합니다")
+    return folder
+
+
 def work_root():
     """판독 작업 파일(묶음 속 PDF 사본·그림 원본 등)을 두는 폴더. 원문 사본이므로 Git 제외 data/private 아래에 둔다.
     MYAI_READING_WORK로 바꿀 수 있지만(격리 판독의 부모가 작업자에게 넘긴다) 실제 경로가 이 저장소의
-    data/private 아래가 아니면 만들기 전에 거부한다."""
-    private = Path(os.path.realpath(ROOT / "data/private"))
-    folder = Path(os.path.realpath(os.environ.get("MYAI_READING_WORK") or ROOT / "data/private/reading-work"))
-    if folder == private or not folder.is_relative_to(private):
-        raise ValueError("MYAI_READING_WORK는 저장소 data/private 아래 폴더여야 합니다")
+    data/private 아래가 아니면 만들기 전에 거부한다(private_folder)."""
+    folder = private_folder(os.environ.get("MYAI_READING_WORK") or ROOT / "data/private/reading-work", "MYAI_READING_WORK")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     return folder
 

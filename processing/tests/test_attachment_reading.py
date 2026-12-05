@@ -1,3 +1,5 @@
+import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -15,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from processing import reading
-from processing.reading import base, hwp, pdf, read_attachment, read_isolated
+from processing.reading import base, batch, hwp, pdf, read_attachment, read_isolated
 from processing.reading.base import boundary, form_signals, numbering
 from processing.reading.office import ALIASES
 
@@ -1810,6 +1812,147 @@ class FinalRoundTest(ReadingCase):
         empty[info.header_offset + 30] = ord("W")
         result = self.read(bytes(empty), "b.docx")
         self.assertEqual((result["status"], result["reason"]), ("unsupported", "zip_entry_unverified"))  # no_text보다 먼저
+
+
+def _manifest_row(status, data=None, file=None, **fields):
+    """수집기 manifest 첨부 줄(스냅숏 형식 필드). data가 있으면 그 바이트의 SHA-256·크기를 적는다."""
+    return {"origin": "public", "event_id": "e1", "notice_title": "합성 공지", "document_version_id": "v1",
+            "document_id": "d1", "board": "notice", "page_status": "fetched", "attachment_index": 1,
+            "kind": "attachment", "label": None, "source_url": "https://www.anseong.go.kr/synthetic", "status": status,
+            "reason": None, "fetch_method": "http", "file": file, "bytes": len(data) if data else None,
+            "sha256": hashlib.sha256(data).hexdigest() if data else None, "server_filename": None,
+            "format_by_extension": None, "format_by_header": None, "personal_data_suspected": False, **fields}
+
+
+class BatchTest(unittest.TestCase):
+    """수집 폴더 일괄 판독·색인(processing.reading.batch): 합성 수집 폴더로 결과·색인·건너뛰기·저장 경계를 본다."""
+
+    def setUp(self):
+        self.work = _private_work(self)  # data/private 아래(출력 폴더 경계 안)
+        self.collected = self.work / "collected"
+        (self.collected / "files").mkdir(parents=True)
+        claimed = "manifest가 기록한 원래 바이트".encode()
+        self.data = {"hwpx": _hwpx(), "text": "합성 안내문\n1. 신청 기간: 12월 1일부터".encode(), "png": _png(),
+                     "claimed": claimed, "outside": _hwpx(extra={"Contents/note.xml": "<a/>"})}
+        self.sha = {key: hashlib.sha256(data).hexdigest() for key, data in self.data.items()}
+        files = {key: f"files/{self.sha[key]}.{fmt}" for key, fmt in
+                 (("hwpx", "hwpx"), ("text", "text"), ("png", "png"), ("claimed", "hwpx"))}
+        for key in ("hwpx", "text", "png"):
+            (self.collected / files[key]).write_bytes(self.data[key])
+        (self.collected / files["claimed"]).write_bytes(b"PK\x03\x04 tampered")  # 저장 뒤 바뀐 파일
+        (self.work / "outside.hwpx").write_bytes(self.data["outside"])  # 해시는 맞지만 수집 폴더 밖
+        hwpx = {"format_by_header": "hwpx", "format_by_extension": "hwpx"}
+        rows = [_manifest_row("saved", self.data["hwpx"], files["hwpx"], label="공고문.hwpx", **hwpx),
+                _manifest_row("saved", self.data["hwpx"], files["hwpx"], label="공고문 사본.hwpx", event_id="e2",
+                              document_version_id="v2", personal_data_suspected=True, **hwpx),
+                _manifest_row("saved_unverified", self.data["text"], files["text"], label="안내", server_filename="안내.txt",
+                              format_by_header="text"),
+                # 옛 형식(병합 수집) 줄: stale·absent_since·attempts가 있어도 저장된 줄이면 읽는다
+                _manifest_row("saved", self.data["png"], files["png"], label="포스터.png", format_by_header="png",
+                              attempts=1, stale=True, absent_since="2026-12-04T00:00:00+09:00"),
+                _manifest_row("saved", claimed, files["claimed"], label="바뀐 파일.hwpx", **hwpx),
+                _manifest_row("saved", self.data["outside"], "../outside.hwpx", label="밖 파일.hwpx", **hwpx),
+                _manifest_row("saved", b"x", "files/x.hwpx", sha256="../../escape"),  # 결과 파일 이름이 될 해시가 경로
+                _manifest_row("no_attachments", attachment_index=None, kind=None),
+                _manifest_row("failed", b"<html>", None, format_by_header="html")]
+        (self.collected / "manifest.jsonl").write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows) + "\n", encoding="utf-8")
+
+    def batch(self, *arguments, collected=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = batch.main(["--collected", str(collected or self.collected), *arguments])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_reads_saved_files_once_and_indexes(self):
+        before = {path.name: path.read_bytes() for path in (self.collected / "files").iterdir()}
+        spy = mock.Mock(side_effect=read_isolated)
+        with mock.patch.object(batch, "read_isolated", spy):
+            code, out, err = self.batch("--workers", "1")
+        self.assertEqual(code, 0)
+        read = self.collected / "read"  # 기본 출력 폴더
+        # ⑤ 해시가 다르거나 수집 폴더 밖을 가리키는 파일은 판독하지 않는다
+        self.assertEqual(sorted(Path(call.args[0]).stem for call in spy.call_args_list),
+                         sorted(self.sha[key] for key in ("hwpx", "text", "png")))
+        self.assertEqual({path.name for path in read.glob("*.json")},
+                         {f"{self.sha[key]}.json" for key in ("hwpx", "text", "png")})
+        # ① 저장된 줄 7개 → 고유 파일 5개(같은 파일이 두 공지에 붙음). 저장되지 않은 줄·해시가 아닌 줄은 뺀다
+        index = (read / "index.jsonl").read_text(encoding="utf-8")
+        rows = {row["sha256"]: row for row in map(json.loads, index.splitlines())}
+        self.assertEqual(list(rows), [self.sha[key] for key in ("hwpx", "text", "png", "claimed", "outside")])
+        self.assertFalse(list(self.work.rglob("escape*")))
+        document = rows[self.sha["hwpx"]]
+        self.assertEqual((document["status"], document["read_format"], document["sha_match"], document["name"],
+                          document["other_names"], document["event_ids"], document["document_version_ids"],
+                          document["personal_data_suspected"]),
+                         ("ok", "hwpx", True, "공고문.hwpx", ["공고문 사본.hwpx"], ["e1", "e2"], ["v1", "v2"], True))
+        self.assertEqual((rows[self.sha["text"]]["name"], rows[self.sha["text"]]["read_format"]), ("안내.txt", "text"))
+        for key, reason in (("claimed", "sha_mismatch"), ("outside", "file_missing")):
+            row = rows[self.sha[key]]
+            self.assertEqual((row["status"], row["reason"], row["sha_match"], row["blocks"]), ("not_read", reason, False, 0))
+        runs = [json.loads(line) for line in (read / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(runs), 5)
+        self.assertTrue(all(run["reader_version"] == base.READER_VERSION and run["seconds"] >= 0 for run in runs))
+        # 결과는 고치지 않는다: 단일 파일 CLI 출력과 바이트까지 같다
+        cli = subprocess.run([sys.executable, "-m", "processing.reading", str(self.collected / f"files/{self.sha['hwpx']}.hwpx"),
+                              "--name", "공고문.hwpx"], cwd=ROOT, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        self.assertEqual(cli.stdout, (read / f"{self.sha['hwpx']}.json").read_bytes())
+        # 수집 폴더는 읽기만 한다(기본 출력 폴더 read/만 생긴다)
+        self.assertEqual({path.name: path.read_bytes() for path in (self.collected / "files").iterdir()}, before)
+        self.assertEqual(sorted(path.name for path in self.collected.iterdir()), ["files", "manifest.jsonl", "read"])
+        # ⑥ 표준 출력·오류에는 집계만: 이름·경로·주소·해시가 없다
+        self.assertIn("판독하지 않음(해시 불일치·파일 없음) 2개", out)
+        self.assertIn("[사유 × 상태]", out)
+        for text in (out, err):
+            for secret in (str(self.work), "files/", "https://", "공고문", "안내.txt", "포스터", "바뀐 파일", "밖 파일",
+                           *(sha[:8] for sha in self.sha.values())):
+                self.assertNotIn(secret, text)
+        # ② 다시 실행하면 결과가 있는 파일은 건너뛴다(판독하지 않은 파일은 해시만 다시 본다)
+        spy.reset_mock()
+        with mock.patch.object(batch, "read_isolated", spy):
+            code, out, _ = self.batch()
+        self.assertEqual(code, 0)
+        spy.assert_not_called()
+        self.assertIn("결과가 있어 건너뜀 3개", out)
+        again = [json.loads(line) for line in (read / "runs.jsonl").read_text(encoding="utf-8").splitlines()][5:]
+        self.assertEqual(sorted(run["reason"] for run in again), ["file_missing", "sha_mismatch"])
+        # ③ --index-only는 판독·기록 없이 있는 결과로 색인만 다시 만든다
+        index, history = (read / "index.jsonl").read_bytes(), (read / "runs.jsonl").read_bytes()
+        (read / "index.jsonl").unlink()
+        with mock.patch.object(batch, "read_isolated", spy), mock.patch.object(batch, "_digest", spy):
+            self.assertEqual(self.batch("--index-only")[0], 0)
+        spy.assert_not_called()
+        self.assertEqual(((read / "index.jsonl").read_bytes(), (read / "runs.jsonl").read_bytes()), (index, history))
+
+    def test_output_must_stay_under_private(self):
+        outside = Path(tempfile.mkdtemp())  # 시스템 임시 폴더
+        self.addCleanup(shutil.rmtree, outside, True)
+        link = self.work / "link"
+        link.symlink_to(outside, target_is_directory=True)
+        # ④ data/private 밖, data/private 안에서 밖을 가리키는 링크, data/private 자체는 만들기 전에 거부한다
+        for target in (outside / "read", link / "read", self.work.parents[1]):
+            code, _, err = self.batch("--out", str(target), "--index-only")
+            self.assertEqual(code, 1)
+            self.assertIn("data/private 아래", err)
+            self.assertNotIn(str(outside), err)
+        self.assertEqual(list(outside.iterdir()), [])
+        shutil.copytree(self.collected, outside / "collected")  # 기본값(<수집 폴더>/read)도 같은 판정
+        self.assertEqual(self.batch(collected=outside / "collected")[0], 1)
+        self.assertFalse((outside / "collected/read").exists())
+        # worktree면 본 작업 트리의 data/private(수집기가 쓰는 곳)도 받는다. 그 자체는 받지 않는다
+        main = Path(os.path.realpath(outside))
+        with mock.patch.object(base, "_main_private", return_value=main):
+            self.assertEqual(base.private_folder(outside / "read", "출력 폴더"), main / "read")
+            with self.assertRaises(ValueError):
+                base.private_folder(outside, "출력 폴더")
+        # 같은 출력 폴더를 쓰는 다른 실행이 있으면 멈춘다
+        read = self.collected / "read"
+        read.mkdir()
+        held = os.open(read, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code, _, err = self.batch("--index-only")
+        self.assertEqual((code, "다른 실행" in err, (read / "index.jsonl").exists()), (1, True, False))
 
 
 class CollectedAttachmentTest(unittest.TestCase):
