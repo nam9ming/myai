@@ -80,8 +80,9 @@ typedef CitizenDeadline = ({
 ///   '24:00'은 그날 끝(시각 없음). 시작 시각도 시작 날짜 바로 뒤에 적힌 것만 읽는다.
 /// - 오전·오후 없이 1~8시로 적힌 시각('6시', '5:30')과 따로 적힌 접수 시간('평일 09:00~18:00')은
 ///   마감 시각으로 쓰지 않고 timeUnsure로 알린다. '2시간'은 시각이 아니다.
-/// - 연도 없는 월·일은 원문이 따로 밝힌 연도('2027년 상반기'), 다음으로 게시일의 연도 가운데
-///   날짜가 게시일 가까이(60일 전~300일 뒤) 드는 해로 읽는다. 둘 다 아니면 읽지 않는다([_dueYear]).
+/// - 연도 없는 월·일은 접수 기간 자체에 붙은 연도('접수 기간(2027년)'), 다음으로 원문이 따로 밝힌 연도('2027년 상반기')와
+///   게시일의 연도 가운데 날짜가 게시일 가까이(60일 전~300일 뒤) 드는 해로 읽는다. 둘 다 아니면 읽지 않는다([_dueYear]).
+///   따로 밝힌 연도가 읽은 해보다 늦으면 사업명의 연도인지 기간의 연도인지 몰라 읽지 않는다([_read]).
 /// - 같은 기간을 다른 표기로 다시 적은 항목은 하나로 본다.
 ///
 /// null인 경우는 [citizenDeadlineOrReason]의 사유 글과 같다.
@@ -106,19 +107,8 @@ Object citizenDeadlineOrReason({
     return '주차·연도 수식어';
   }
   if (application.any(_openEnd.hasMatch)) return '열린 끝(마감 시·소진·선착순·상시·충원)';
-  // 원문이 연도를 하나만 따로 밝혔으면 연도 없는 월·일을 그 연도로 읽는다.
-  final stated = {
-    for (final t in application)
-      for (final m in _statedYear.allMatches(t)) int.parse(m[1]!),
-  };
   // 게시일이 없으면 연도 없는 월·일의 연도를 다른 글에서 빌려 오지 않는다.
-  final r = _read(
-    application,
-    published,
-    published != null,
-    strict: true,
-    stated: stated.length == 1 ? stated.single : null,
-  );
+  final r = _read(application, published, published != null, strict: true);
   if (r.unsure) return '연도를 정할 수 없거나 앞 날짜 없는 일';
   if (r.marks.isEmpty) return '날짜 없음';
   if (r.open) return '시작만 있음';
@@ -167,7 +157,11 @@ Object citizenDeadlineOrReason({
     }
     var end = m.date, timed = false;
     final clock = _endClock.firstMatch(m.rest);
-    final closes = clock == null ? null : _clockOf(clock);
+    // 시각 뒤에 읽지 못한 시각 표현이 이어지면('5시 반경', '17시 30') 마감 시각을 확정하지 않는다(timeUnsure).
+    final closes =
+        clock == null || _clockTail.hasMatch(m.rest.substring(clock.end))
+        ? null
+        : _clockOf(clock);
     if (closes != null) {
       final (hour, minute) = closes;
       // 0시 마감은 그날 시작인지 그날 끝인지 원문만으로 알 수 없다.
@@ -239,7 +233,10 @@ bool _sameDay(DateTime a, DateTime b) =>
   }
   if (half == '오후' && hour < 12) hour += 12;
   if (half == '오전' && hour == 12) hour = 0;
-  return (hour, int.parse(m.namedGroup('m') ?? m.namedGroup('n') ?? '0'));
+  final minute = m.namedGroup('half') != null
+      ? 30
+      : int.parse(m.namedGroup('m') ?? m.namedGroup('n') ?? '0');
+  return (hour, minute);
 }
 
 /// 원문에 적힌 날짜 하나. end면 끝 날짜(ranged면 바로 앞 '~'로 이어진 끝), month면 일 없이 월만,
@@ -265,13 +262,17 @@ bool _weekdayMatches(_Mark m) {
   return w == null || '월화수목금토일'.indexOf(w[1] ?? w[2]!) + 1 == m.date.weekday;
 }
 
-// 시각 하나: '18:00', '오후 6시 30분'. '2시간'의 '2시'는 시각이 아니다.
+// '시' 뒤의 '반'(30분). 바로 뒤에 '까지'·'부터'·범위 표시·구두점·공백이 와야 한다('반드시', '반경'은 아니다).
+const _half = r'\s*반(?=\s|$|까지|부터|[~∼〜\-,)/·])';
+// 시각 하나: '18:00', '오후 6시 30분', '오후 5시 반'. '2시간'의 '2시'는 시각이 아니다.
 const _clock =
-    r'(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?!간)(?:\s*\d{1,2}\s*분)?)';
+    '(?:오전|오후)?\\s*\\d{1,2}\\s*(?::\\s*\\d{2}|시(?!간)(?:\\s*\\d{1,2}\\s*분|$_half)?)';
 // 같은 시각을 오전·오후, 시, 분으로 나눠 읽는다([_clockOf]).
 const _clockParts =
-    r'(?<ap>오전|오후)?\s*(?<h>\d{1,2})\s*(?::\s*(?<m>\d{2})|시(?!간)(?:\s*(?<n>\d{1,2})\s*분)?)';
+    '(?<ap>오전|오후)?\\s*(?<h>\\d{1,2})\\s*(?::\\s*(?<m>\\d{2})|시(?!간)(?:\\s*(?<n>\\d{1,2})\\s*분|(?<half>$_half))?)';
 final _anyClock = RegExp(_clock);
+// 시각 바로 뒤에 이어진, 읽지 못한 시각 표현('반경', '경', '쯤', '무렵', 분 없이 적힌 숫자).
+final _clockTail = RegExp(r'^\s*(?:\d|반|경|쯤|무렵)');
 // 끝 날짜 바로 뒤의 마감 시각: '(금) 18:00까지', '. 18시', '(화) 09:00 ~ 18:00'·'09:00부터 18:00까지'(접수 시간대의 끝).
 // 바로 '까지'가 붙지 않았는데 뒤에 다른 시각이 더 있거나('09:00~12:00, 13:00~18:00')
 // 시작 표시가 붙으면 어느 것이 마감 시각인지 모르므로 읽지 않는다(timeUnsure).
@@ -290,12 +291,18 @@ final _startClock = RegExp(
 // '부터 … 까지'로 이은 두 날짜 사이에 올 수 있는 글: 요일·시각·'부터'·구두점.
 final _between = RegExp(
   r'^(?:[\s.,()~∼〜]|[월화수목금토일](?:요일)?|오전|오후'
-  r'|\d{1,2}\s*:\s*\d{2}|\d{1,2}\s*시(?:\s*\d{1,2}\s*분)?|부터)*$',
+  r'|\d{1,2}\s*:\s*\d{2}|\d{1,2}\s*시(?:\s*\d{1,2}\s*분|\s*반)?|부터)*$',
 );
 // 날짜 바로 앞에 적혀 그 날짜가 신청 기간이 아님을 알리는 말.
 final _otherEvent = RegExp(r'발표|통보|선정|추첨|합격|심사|면접');
-// 날짜에 붙지 않고 따로 적힌 연도('2026년 상반기'). '2026학년도'는 다음 해 초까지 걸쳐 쓰지 않는다.
-final _statedYear = RegExp(r'(?<!\d)(20\d\d)\s*년');
+// 날짜에 붙지 않고 따로 적힌 연도('2027년 사업', '2026년 상반기'). '2027년 12월'처럼 월이 이어지면 날짜다.
+// '2026학년도'는 다음 해 초까지 걸쳐 쓰므로 세지 않는다.
+final _bareYear = RegExp(r'(?<!\d)(20\d\d)\s*년(?!\s*\d{1,2}\s*(?:월|[./-]))');
+// 신청·접수 기간 자체에 붙은 연도: '접수 기간(2027년)', '모집 기간: 2027년,'.
+final _periodYear = RegExp(
+  r'(?:접수|신청|모집)\s*(?:기간|일정)?\s*'
+  r'(?:\(\s*(20\d\d)\s*년\s*\)|[:：]\s*(20\d\d)\s*년(?!\s*\d{1,2}\s*(?:월|[./-])))',
+);
 
 final _yearWord = RegExp(r'익년|내년|명년|이듬해|다음\s*해|차년도');
 final _recurring = RegExp(r'매주|매월|매일|매년|상시|상설|연중|수시');
@@ -305,7 +312,7 @@ final _openEnd = RegExp(r'마감\s*시|소진|선착순|상시|수시|연중|충
 final _rangeTail = RegExp(r'[~∼〜]\s*$');
 final _until = RegExp(
   r'^\.?\s*(?:\([^)]*\))?\s*'
-  r'(?:(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?:\s*\d{1,2}\s*분)?)\s*)?까지',
+  r'(?:(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?:\s*\d{1,2}\s*분?|\s*반)?)\s*(?:경|쯤|무렵)?\s*)?까지',
 );
 // 시작 표시: 날짜 바로 뒤의 '.(요일)부터'·'이후'·'~'('16:00부터'처럼 시각 뒤는 아니다).
 final _start = RegExp(r'^\.?\s*(?:\([^)]*\))?\s*(?:부터|이후|[~∼〜])');
@@ -341,15 +348,36 @@ final _token = RegExp(
 /// open이면 시작만 적힌 날짜 다음 날짜가 끝이 아니었다(언제 끝나는지 모른다).
 /// [dated]면 [published]가 원문 게시일이다(아니면 다른 글의 연도로 정한 대체값).
 /// marks는 원문에 적힌 날짜마다의 표식이다('N일간'으로 계산한 끝은 dates에만 있다).
-/// [strict]는 신청 마감용이다. 연도 없는 월·일을 [_dueYear]([stated]는 원문이 따로 밝힌 연도)로 읽는다.
+/// [strict]는 신청 마감용이다. 연도 없는 월·일을 [_dueYear]로 읽는다.
+///
+/// 항목 안에 날짜와 따로 적힌 연도가 있으면 연도 없는 월·일을 이렇게 읽는다.
+/// - 접수 기간 자체에 붙은 연도('접수 기간(2027년)')는 그대로 쓴다(게시 연도로 바꾸지 않는다).
+/// - 그 밖의 연도('2027년 사업 신청')가 읽은 해보다 늦으면 사업명의 연도인지 기간의 연도인지 몰라 읽지 않는다(unsure).
+///   앞당겨 읽으면 아직 안 끝난 기간을 지난 것으로 본다. 읽은 해보다 이른 연도('2025년 소득 기준')는 기간을 앞당기지 않는다.
 ({List<DateTime> dates, List<_Mark> marks, bool unsure, bool ended, bool open})
 _read(
   Iterable<String> texts,
   DateTime? published,
   bool dated, {
   bool strict = false,
-  int? stated,
 }) {
+  final attached = {
+    for (final t in texts)
+      for (final m in _periodYear.allMatches(t)) int.parse(m[1] ?? m[2]!),
+  };
+  final bare = {
+    for (final t in texts)
+      for (final m in _bareYear.allMatches(t)) int.parse(m[1]!),
+  };
+  int? yearOf(int month, int day) {
+    if (attached.isNotEmpty)
+      return attached.length == 1 ? attached.single : null;
+    final y = strict
+        ? _dueYear(published, bare.length == 1 ? bare.single : null, month, day)
+        : _inferYear(published, month, day);
+    return y == null || bare.any((b) => b > y) ? null : y;
+  }
+
   final dates = <DateTime>[];
   final marks = <_Mark>[];
   var unsure = false, ended = false, open = false;
@@ -424,11 +452,7 @@ _read(
       } else if (g('mm') != null || g('mo') != null) {
         final mo = int.parse(g('mm') ?? g('mo')!);
         final day = g('md') == null ? 1 : int.parse(g('md')!);
-        final y =
-            year ??
-            (strict
-                ? _dueYear(published, stated, mo, day)
-                : _inferYear(published, mo, day));
+        final y = year ?? yearOf(mo, day);
         if (y == null) {
           unsure = true;
           continue;
