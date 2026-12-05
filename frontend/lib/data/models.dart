@@ -781,6 +781,10 @@ class NoticeQuery {
   // 지난 소식 포함은 거르는 조건이 아니라 보기 방식이라 초기화해도 그대로 둔다.
   NoticeQuery resetConditions() =>
       NoticeQuery(category: category, q: q, past: past);
+
+  /// 목록과 필터 창의 '조건 초기화'. api의 빈 동네는 관심 동네로 다시 채워지므로 안성시 전체를 적는다.
+  NoticeQuery reset({required bool api}) =>
+      api ? resetConditions().copyWith(district: citywide) : resetConditions();
 }
 
 List<Notice> filterNotices(

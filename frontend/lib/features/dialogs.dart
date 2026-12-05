@@ -260,7 +260,10 @@ class _FilterDialogState extends State<_FilterDialog> {
               children: [
                 UiButton(
                   '초기화',
-                  onTap: () => setState(() => draft = draft.resetConditions()),
+                  // 목록의 '조건 초기화'와 같다(api는 안성시 전체를 명시해 관심 동네로 좁히지 않는다).
+                  onTap: () => setState(
+                    () => draft = draft.reset(api: widget.state.mode == 'api'),
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(

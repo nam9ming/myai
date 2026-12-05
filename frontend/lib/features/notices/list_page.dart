@@ -154,9 +154,7 @@ class _NoticeListPageState extends State<NoticeListPage> {
     ];
     // api의 빈 동네는 관심 동네로 다시 채워지므로 초기화는 안성시 전체를 명시한다.
     // 지난 소식 보기(past)는 보기 방식이라 초기화해도 남고, 마감 조회(due)·정렬은 풀린다(resetConditions).
-    final reset = api
-        ? f.resetConditions().copyWith(district: citywide)
-        : f.resetConditions();
+    final reset = f.reset(api: api);
     // api는 지금 조건이나 칩 하나를 누른 것과 같은 초기화를 숨긴다(바뀌지 않거나 겹친다).
     final showReset =
         chips.isNotEmpty &&

@@ -241,6 +241,29 @@ void main() {
     expect((objection.applying, objection.dueLabel), (false, '이의신청 마감'));
   });
 
+  testWidgets('필터 창의 초기화도 목록의 조건 초기화처럼 안성시 전체를 지킨다', (tester) async {
+    final state = await mount(
+      tester,
+      '/home',
+      1280,
+      browser: applyBrowser(),
+      mode: 'api',
+    );
+    // 관심 동네가 공도읍이고, 지금 주소는 안성시 전체다.
+    state.savePreferences(state.settings.copyWith(district: '공도읍'));
+    await browserTo(tester, '/list?district=$citywide&open=1&sort=deadline');
+    await tester.tap(button('필터'));
+    await tester.pumpAndSettle();
+    await tester.tap(button('초기화'));
+    await tester.pumpAndSettle();
+    await tester.tap(button('조건 적용'));
+    await tester.pumpAndSettle();
+    expect(listQuery(tester).district, citywide);
+    expect(listQuery(tester).open, isFalse);
+    expect(listQuery(tester).sort, 'latest');
+    expect(listQuery(tester).params, {'district': citywide});
+  });
+
   testWidgets("시제품 모드의 모집 중 이름은 그대로다", (tester) async {
     await mount(tester, '/list', 1280);
     expect(button('모집 중'), findsOneWidget);
