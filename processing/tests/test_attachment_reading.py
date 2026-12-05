@@ -1760,6 +1760,9 @@ class FinalRoundTest(ReadingCase):
         self.assertEqual([(e["name"], e["status"], e["reason"]) for e in bundle["entries"]],
                          [("a.hwpx", "ok", None), ("b.bin", "failed", "entry_size_limit"), ("c.hwpx", "ok", None)])
         self.assertEqual(len(bundle["blocks"]), 2 * len(self.read(_hwpx(), "d.hwpx")["blocks"]))
+        # 끝까지 읽지 못한 항목은 형식·매크로·중첩 ZIP 검사를 받지 못했다. 검사 통과로 치지 않고 표시한다.
+        self.assertIn("zip_entry_unverified", bundle["flags"])
+        self.assertEqual([("zip_entry_unverified" in e["flags"]) for e in bundle["entries"]], [False, True, False])
 
     def test_table_inside_caption_does_not_change_outline(self):
         legend = ('<hp:tbl><hp:tr><hp:tc><hp:subList>' + _p("3. 도면 범례") + '</hp:subList><hp:cellAddr colAddr="0" '

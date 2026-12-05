@@ -268,6 +268,8 @@ def _read_bundle(archive, doc, budget):
             if error.reason == "zip_malformed":
                 _reject(archive, doc, "zip_malformed")  # 앞 4바이트 검사 뒤 드러난 손상: 묶음은 검사 못 한 항목을 받지 않는다
             stop = error  # 크기·예산 상한 등은 그 항목의 결과로 남기고 다른 항목은 계속 읽는다
+            # 끝까지 읽지 못한 항목은 형식·매크로·중첩 ZIP 검사를 받지 못했다. 검사 통과로 치지 않고 표시한다(블록은 없다).
+            sub.flags.add("zip_entry_unverified")
         try:
             if data is not None:
                 _read(None, data, sub, budget, nested=True)
