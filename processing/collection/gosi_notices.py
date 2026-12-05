@@ -430,12 +430,12 @@ def parse_gosi_attachments(text: str, *, notice_id: str) -> list[dict]:
     """목록 행 대조 없이 상세의 첨부 후보만 읽는다(공개 공지 전체 첨부 수집용). 구조 검사는 상세 파서와 같다.
 
     `arguments`는 그 링크의 goDownload 인자다(주소를 만들지 못한 링크를 수집기가 같은 자리의 인자로 다시 만든다).
-    목록 행과 대조하지 않으므로 게시물 번호는 각 첨부의 바로 보기 링크로만 확인한다. 바로 보기가 없는 첨부가 있으면 다른
-    공고의 첨부일 수 있어 받지 않는다.
+    목록 행과 대조하지 않으므로 게시물 번호는 각 첨부의 바로 보기 링크로만 확인한다. 바로 보기가 없는 첨부가 있거나 첨부가
+    하나도 없으면 번호를 확인할 근거가 없어(다른 공고의 상세일 수 있음) 받지도 '첨부 없음'으로 적지도 않는다.
     """
     parser = _parsed_detail(text, notice_id)
-    if len(parser.previewed) != len(parser.attachments):
-        raise ValueError(f"{LABEL} 첨부의 바로 보기 링크가 없어 게시물 번호를 확인할 수 없습니다.")
+    if not parser.attachments or len(parser.previewed) != len(parser.attachments):
+        raise ValueError(f"{LABEL} 첨부의 바로 보기 링크가 없어 게시물 번호를 확인할 수 없습니다(첨부 없음 포함).")
     return [{**item, "arguments": arguments} for item, arguments in zip(parser.attachments, parser.downloads)]
 
 
