@@ -567,14 +567,15 @@ class Notice {
   String status(DateTime day) {
     if (cancelled) return '행사 취소';
     if (uncertain) return '확인 필요';
-    // 원문이 밝힌 접수 상태는 날짜로 읽은 상태보다 앞선다(원문 낱말 그대로 보인다).
-    if (shut) return applyState!;
+    // 원문이 밝힌 접수 상태는 날짜로 읽은 상태보다 앞선다. 원문 낱말을 그대로 쓰되 앱이 정한 말이 아님을 밝힌다
+    // ('원문 상태: 대기자접수중'). 마감일을 읽지 못했어도 보인다.
+    if (shut) return '원문 상태: $applyState';
     if (deadline != null) {
       final n = daysLeft(day);
       if (n == null) return '확인 필요';
       if (closed(day)) return '접수 종료';
       if (from?.isAfter(day) ?? false) return '접수 예정';
-      if (applyState != null) return applyState!;
+      if (applyState != null) return '원문 상태: $applyState';
       if (applyStart == null) return '신청 기간 확인 필요';
       return n == 0
           ? (dueTimeUnsure ? '오늘 마감(시각 확인 필요)' : '오늘 마감')
@@ -582,6 +583,7 @@ class Notice {
           ? '$n일 남음'
           : '접수 중';
     }
+    if (applyState != null) return '원문 상태: $applyState';
     if (dateOnly(start)?.isAfter(day) ?? false) return '진행 예정';
     return '안내';
   }
@@ -852,10 +854,10 @@ List<Notice> filterNotices(
   // → 대기자 접수·접수 종료(원문이 밝힌 접수마감 포함) → 마감을 확인하지 못한 공지.
   // 마감일은 근거가 분명한 것만 읽은 값이라, 날짜순으로만 놓으면 이미 끝난 접수가 맨 앞에 온다.
   // 시작을 확인하지 못한 공지('신청 기간 확인 필요')는 마감이 지나지 않았으므로 신청 기간 중과 함께 둔다.
+  // 원문이 밝힌 접수 상태(대기자 접수·접수마감)는 마감일을 읽지 못했어도 그 상태로 놓는다(마감 미확인보다 앞).
   int dueRank(Notice n) {
-    if (n.shut || n.closed(day)) return 2;
+    if (n.applyState != null || n.closed(day)) return 2;
     if (n.until == null) return 3;
-    if (n.applyState != null) return 2;
     return n.from?.isAfter(day) ?? false ? 1 : 0;
   }
 

@@ -422,6 +422,31 @@ void main() {
       expect(closing([vague], kst(2026, 12, 3, 17)), ['2026-12-03']);
     });
 
+    test('마감을 읽지 못해도 원문이 밝힌 접수 상태를 출처와 함께 보이고 마감순에서 마감 미확인보다 앞에 둔다', () {
+      // 운영 원문: 내 삶의 터닝포인트, 사주명리학. 신청 기간 밖의 날짜가 섞여 마감을 읽지 못하고, 진행 항목은 '대기자접수중'이다.
+      final at = kst(2026, 12, 5, 12);
+      final wait = citizen([
+        '2026-11-24 09:00 ~ 2026-12-02 17:00',
+        '2026. 11. 23.(월)',
+      ], lifecycle: '대기자접수중');
+      // ID(e-원문)가 앞서는 마감 미확인 공지. 같은 묶음이면 ID순으로 이것이 먼저 온다.
+      final unknown = citizen('(가) 수시 접수');
+      expect(unknown.id.compareTo(wait.id), isNegative);
+      expect((wait.deadline, wait.applyState), (null, '대기자접수중'));
+      expect(wait.status(at), '원문 상태: 대기자접수중');
+      expect(wait.isOpen(at), isFalse);
+      expect(unknown.status(at), '안내');
+      expect(
+        filterNotices(
+          [unknown, wait],
+          const NoticeQuery(sort: 'deadline'),
+          const Preferences(),
+          at,
+        ),
+        [wait, unknown],
+      );
+    });
+
     test('원문이 밝힌 접수 마감·대기자 접수는 날짜로 읽은 상태보다 앞선다', () {
       // 운영 원문: 영어독서수준진단프로그램. 정원이 차 '접수마감'인데 신청 기간이 12월 31일까지라 '접수 중'으로 보였다.
       const period = '2026-07-01 09:00 ~ 2026-12-31 23:59';
@@ -442,9 +467,9 @@ void main() {
         citizen(period, recruitment: ['참여자 모집', '모집마감']),
       ]) {
         expect(n.applyState, endsWith('마감'));
-        // 날짜로 읽은 마감을 쓰지 않는다: 배지는 원문 낱말, 모집 중·마감 집계에서 빠진다.
+        // 날짜로 읽은 마감을 쓰지 않는다: 배지는 출처를 밝힌 원문 낱말, 모집 중·마감 집계에서 빠진다.
         expect((n.applyStart, n.deadline), (null, null));
-        expect(n.status(at), n.applyState);
+        expect(n.status(at), '원문 상태: ${n.applyState}');
         expect(n.isOpen(at), isFalse);
         expect(due([n]), isEmpty);
         expect(closing([n], at), isEmpty);
@@ -458,7 +483,7 @@ void main() {
         recruitment: ['6명', '(0/2)', '대기자접수중'],
       );
       expect(wait.deadline, '2026-12-07T23:50');
-      expect(wait.status(kst(2026, 12, 5, 13)), '대기자접수중');
+      expect(wait.status(kst(2026, 12, 5, 13)), '원문 상태: 대기자접수중');
       expect(wait.isOpen(kst(2026, 12, 5, 13)), isFalse);
       expect(closing([wait], kst(2026, 12, 5, 13)), ['2026-12-07T23:50']);
       expect(closing([wait], kst(2026, 12, 5, 13), open: true), isEmpty);

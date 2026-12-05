@@ -408,11 +408,11 @@ void main() {
       ],
     );
     await open(tester, '/shorts?ids=$a', browser: browser);
-    // 배지는 원문 낱말이고, 큰 글자의 신청 마감 칸은 만들지 않는다. 신청 기간 원문은 그대로 보인다.
+    // 배지는 출처를 밝힌 원문 낱말이고, 큰 글자의 신청 마감 칸은 만들지 않는다. 신청 기간 원문은 그대로 보인다.
     expect(
       find.descendant(
         of: find.byType(NoticeBadge),
-        matching: find.text('접수마감'),
+        matching: find.text('원문 상태: 접수마감'),
       ),
       findsOneWidget,
     );
@@ -424,7 +424,7 @@ void main() {
     await tester.pumpAndSettle();
     final card = find.widgetWithText(NoticeCard, titleA);
     expect(
-      find.descendant(of: card, matching: find.text('접수마감')),
+      find.descendant(of: card, matching: find.text('원문 상태: 접수마감')),
       findsOneWidget,
     );
     expect(find.text('접수 중'), findsNothing);

@@ -139,6 +139,25 @@ void main() {
     expect(find.widgetWithText(CheckboxListTile, '모집 중'), findsNothing);
   });
 
+  testWidgets('원문 상태 배지는 좁은 화면·큰 글자에서도 넘치지 않고 출처와 함께 보인다', (tester) async {
+    await mount(
+      tester,
+      '/list?sort=deadline&district=$citywide',
+      360,
+      scale: 2,
+      browser: applyBrowser(),
+      mode: 'api',
+    );
+    final card = find.widgetWithText(NoticeCard, '대기자 접수');
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: card, matching: find.text('원문 상태: 대기자접수중')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('API 마감순은 신청 기간 중 → 접수 예정 → 대기자 접수·접수 종료 → 마감 미확인이다', (
     tester,
   ) async {
