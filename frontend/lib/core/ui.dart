@@ -568,45 +568,62 @@ class SectionHeading extends StatelessWidget {
     this.onTap,
   });
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 18),
-    child: Row(
+  Widget build(BuildContext context) {
+    // 글자가 크면(200% 등) 옆 단추가 제목 폭을 좁혀 '우리 동 / 네 소식'처럼 낱말 중간에서 끊기므로 단추를 제목 아래로 내린다.
+    final stacked =
+        action != null && MediaQuery.textScalerOf(context).scale(16) > 21;
+    final heading = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 화면 읽기가 구역 제목 단위로 건너뛸 수 있게 한다.
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: type(
-                    prominent
-                        ? (mobile(context) ? 24 : 29)
-                        : mobile(context)
-                        ? 18
-                        : 21,
-                    color: Palette.ink,
-                    height: prominent ? 1.3 : 1.6,
-                    weight: prominent ? FontWeight.w700 : FontWeight.w600,
-                    spacing: -.7,
-                  ),
-                ),
-              ),
-              if (description != null) ...[
-                const SizedBox(height: 4),
-                Text(description!, style: type(12, color: Palette.sub)),
-              ],
-            ],
+        // 화면 읽기가 구역 제목 단위로 건너뛸 수 있게 한다.
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: type(
+              prominent
+                  ? (mobile(context) ? 24 : 29)
+                  : mobile(context)
+                  ? 18
+                  : 21,
+              color: Palette.ink,
+              height: prominent ? 1.3 : 1.6,
+              weight: prominent ? FontWeight.w700 : FontWeight.w600,
+              spacing: -.7,
+            ),
           ),
         ),
-        if (action != null)
-          UiButton(action!, quiet: true, onTap: onTap, icon: 'chevron'),
+        if (description != null) ...[
+          const SizedBox(height: 4),
+          Text(description!, style: type(12, color: Palette.sub)),
+        ],
       ],
-    ),
-  );
+    );
+    final button = action == null
+        ? null
+        : UiButton(
+            action!,
+            quiet: true,
+            leftAligned: stacked,
+            onTap: onTap,
+            icon: 'chevron',
+          );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [heading, button!],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: heading),
+                ?button,
+              ],
+            ),
+    );
+  }
 }
 
 /// 홈 첫 줄의 큰 제목. 로딩 자리 표시(FeedSkeleton)가 같은 위젯을 보이지 않게 두어 높이를 맞춘다.
@@ -1067,7 +1084,11 @@ class _NoticeGridState extends State<NoticeGrid> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
+      // 글자가 크면(200% 등) 좁은 열에서 제목·기관이 낱말마다 끊기므로 열을 줄인다(휴대폰 1열, 넓은 화면 2열).
+      final large = MediaQuery.textScalerOf(context).scale(16) > 21;
       final count = mobile(context)
+          ? (large ? 1 : 2)
+          : large
           ? 2
           : widget.home
           ? 4

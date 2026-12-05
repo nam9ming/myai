@@ -129,7 +129,8 @@ class _AppShellState extends State<AppShell> {
                                     ? '백엔드 합성 자료 · 계약의 고정 예시 조건으로 조회합니다'
                                     : '공개 자료 조회 · 제공 범위와 원문을 확인해주세요',
                                 textAlign: TextAlign.center,
-                                style: type(10, color: const Color(0xff71805d)),
+                                // 10px 글자라 띠 바탕과 대비 4.5:1 이상인 팔레트 초록을 쓴다(예전 색은 3.9:1).
+                                style: type(10, color: Palette.green),
                               ),
                             ),
                           _header(context, onboard),
@@ -320,7 +321,9 @@ class _AppShellState extends State<AppShell> {
                     child: Pressable(
                       label: '관심 지역 변경',
                       onTap: () => unawaited(env.region()),
-                      child: Padding(
+                      // 글자가 작아도 누르기 영역이 44px 이상이 되게 한다.
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,

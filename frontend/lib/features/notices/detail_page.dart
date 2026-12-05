@@ -1247,10 +1247,9 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
     ].join(' ');
   }
 
-  // 근거 단추 줄. 번호 순으로 한 번씩만 둔다.
+  // 근거 단추 줄. 번호 순으로 한 번씩만 둔다. 단추마다 위아래 8px 누르기 여백이 있어 줄 간격은 따로 두지 않는다.
   Widget _chips(Iterable<String> ids, CitizenDetail d) => Wrap(
     spacing: 6,
-    runSpacing: 6,
     children: [
       for (final id in ids)
         _EvidenceChip(
@@ -1288,8 +1287,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
           if (row.lineEvidence != null)
             Padding(
               padding: EdgeInsets.only(
-                top: 6,
-                bottom: index == row.lines.length - 1 ? 0 : 12,
+                bottom: index == row.lines.length - 1 ? 0 : 4,
               ),
               child: _chips(numbered(row.lineEvidence![index]), d),
             ),
@@ -1326,10 +1324,7 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
         if (sides.length > 1)
           _conflict(sides, d)
         else if (ids.isNotEmpty && row.lineEvidence == null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: _chips(ids, d),
-          ),
+          _chips(ids, d),
       ],
     );
     final names = [
@@ -1436,7 +1431,6 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                       evidenceText(side.key),
                       style: type(14, height: 1.7),
                     ),
-                    const SizedBox(height: 8),
                     _chips(side.value, d),
                   ],
                 ),
@@ -2013,31 +2007,35 @@ class _EvidenceChip extends StatelessWidget {
       label: '근거 $number 보기${tail == null ? '' : ', $tail'}',
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
+      // 보이는 알약은 28px 그대로 두고 위아래 투명 여백으로 누르기 영역을 44px로 넓힌다.
       child: ExcludeSemantics(
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 28),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: Palette.soft,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: tail == null
-              ? Text('근거 $number', style: style)
-              : Text.rich(
-                  TextSpan(
-                    text: '근거 $number · ',
-                    children: [
-                      TextSpan(
-                        text: tail,
-                        style: const TextStyle(
-                          color: Palette.ink,
-                          fontWeight: FontWeight.w500,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 28),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Palette.soft,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: tail == null
+                ? Text('근거 $number', style: style)
+                : Text.rich(
+                    TextSpan(
+                      text: '근거 $number · ',
+                      children: [
+                        TextSpan(
+                          text: tail,
+                          style: const TextStyle(
+                            color: Palette.ink,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                    style: style,
                   ),
-                  style: style,
-                ),
+          ),
         ),
       ),
     );

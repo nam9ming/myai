@@ -261,11 +261,23 @@ class _SavedChangeState extends State<_SavedChange> {
               'id': n.id,
               if (n.snapshotId != null) 'snapshot_id': n.snapshotId!,
             }),
-            // 짧은 제목도 누르기 영역이 44px 이상이 되게 한다.
+            // 짧은 제목도 누르기 영역이 44px 이상이 되게 한다. 아래 안내가 상세를 보라고 하므로
+            // 홈 일정표 줄처럼 화살표를 붙여 누르면 상세가 열린다는 것을 보인다.
             child: Container(
               constraints: const BoxConstraints(minHeight: 44),
               alignment: Alignment.centerLeft,
-              child: Text(n.title, style: type(15, weight: FontWeight.w600)),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      n.title,
+                      style: type(15, weight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const UiIcon('chevron', size: 16, color: Palette.sub),
+                ],
+              ),
             ),
           ),
           // 다시 시도를 누르면 기다리는 동안 버튼이 사라진다. 초점은 이 구역이 지킨다(keepFocus).
