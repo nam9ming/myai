@@ -480,15 +480,16 @@ class Notice {
       ? '신청 마감'
       : '${applyPurpose!.replaceFirst(RegExp(r'\s*(?:기간|기한|일정)$'), '')} 마감';
 
-  /// 막대로 그릴 진행 기간(시작일, 끝일). 진행 일정 조각 가운데 'YYYY-MM-DD ~ YYYY-MM-DD'가
-  /// 꼭 하나일 때만 읽는다. 그 밖의 표현은 추정하지 않고 글로만 보인다.
+  /// 막대로 그릴 진행 기간(시작일, 끝일). 진행 일정이 'YYYY-MM-DD ~ YYYY-MM-DD' 하나일 때만 읽는다
+  /// (작업 시간 'HH:MM ~ HH:MM'은 함께 적혀 있어도 된다). 다른 일정 글이 하나라도 섞이면
+  /// 한 기간만 있는 것처럼 보이지 않게 읽지 않고, 글로만 보인다.
   (DateTime, DateTime)? get period {
-    final found = [
+    final parts = [
       for (final part in (scheduleText ?? '').split(' · '))
-        ?_isoRange.firstMatch(part.trim()),
+        if (!_clockRange.hasMatch(part.trim())) part.trim(),
     ];
-    if (found.length != 1) return null;
-    final start = dateOnly(found.single[1]), end = dateOnly(found.single[2]);
+    final range = parts.length == 1 ? _isoRange.firstMatch(parts.single) : null;
+    final start = dateOnly(range?[1]), end = dateOnly(range?[2]);
     return start == null || end == null || end.isBefore(start)
         ? null
         : (start, end);
@@ -634,6 +635,7 @@ final _parallel = RegExp(r'^\s*(?:및|또는|혹은|와|과|[·,，/])\s*$');
 
 // 원문이 접수 상태를 한 낱말로 밝힌 값. '선착순 마감'·'마감될 수 있음' 같은 방식·조건 글은 상태가 아니다.
 final _isoRange = RegExp(r'^(\d{4}-\d{2}-\d{2})\s*~\s*(\d{4}-\d{2}-\d{2})$');
+final _clockRange = RegExp(r'^\d{1,2}:\d{2}\s*~\s*\d{1,2}:\d{2}$');
 final _shutWord = RegExp(r'^(?:접수|모집|신청)\s*마감$');
 final _waitWord = RegExp(r'^대기자?\s*접수\s*중$');
 

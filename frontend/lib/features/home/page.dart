@@ -659,6 +659,8 @@ class PeriodBar extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, c) {
           final w = c.maxWidth;
+          // 막대를 그릴 폭이 없으면 그리지 않는다(아래 최소 폭 계산이 성립하지 않는다).
+          if (w < 12) return const SizedBox.shrink();
           // 하루짜리 공사도 보이게 최소 폭을 둔다.
           final width = (w * (at(end) - at(start))).clamp(6.0, w);
           final left = (w * at(start)).clamp(0.0, w - width);
