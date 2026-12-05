@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yeogi_it/app/app_state.dart';
 import 'package:yeogi_it/core/browser.dart';
 import 'package:yeogi_it/core/ui.dart';
+import 'package:yeogi_it/data/changes.dart';
 import 'package:yeogi_it/data/citizen_detail.dart';
 import 'package:yeogi_it/data/models.dart';
 import 'package:yeogi_it/data/repositories.dart';
@@ -1019,6 +1020,67 @@ void main() {
         ),
       );
     });
+
+    test(
+      '공개 이력의 예전 판에 공개하지 않는 첨부 연결이 남은 응답도 거부하고 그 인용을 저장 후 변경에 싣지 않는다',
+      () async {
+        final response = example('partial');
+        final current = noticeOf(response);
+        // 현재 판은 정상이다. 예전 판에만 공개하지 않는 첨부의 문서 연결이 남았고, 그 문서의 인용이 신청 기간의 근거다.
+        final before = jsonDecode(jsonEncode(current)) as Map<String, dynamic>
+          ..['revision_id'] = '40000000-0000-4000-8000-0000000000aa'
+          ..['application_period'] = {
+            ...current['application_period'] as Map,
+            'value': '2026. 12. 1.(화) ~ 12. 4.(금)',
+          };
+        ((before['attachments'] as List).first as Map)['disclosure'] =
+            'restricted';
+        final history = {
+          ...(response['data'] as Map)['history'] as Map,
+          'entries': [
+            {
+              'kind': 'changed',
+              'snapshot_id': response['snapshot_id'],
+              'published_at': '2026-12-02T00:00:00Z',
+              'action': 'publish',
+              'before': {'notice': before, 'sources': []},
+              'after': {'notice': current, 'sources': []},
+            },
+          ],
+        };
+        (response['data'] as Map)['history'] = history;
+        final browser = FakeBrowser()
+          ..responder = (url, method, body) async =>
+              HttpResult(200, jsonEncode(response));
+        await expectLater(
+          CitizenNoticeRepository(
+            browser,
+            baseUrl: 'http://api.test/api/v1',
+          ).detail(
+            current['event_id'] as String,
+            snapshot: response['snapshot_id'] as String,
+          ),
+          throwsA(
+            isA<ApiFailure>().having((e) => e.code, 'code', 'PROTOCOL_ERROR'),
+          ),
+        );
+        // 저장소를 거치지 않은 자료가 와도 저장 후 변경은 그 판의 인용을 싣지 않는다(비교할 수 없음).
+        expect(
+          savedFactChanges({
+            ...current,
+            'citizen_history': history,
+          }, before['revision_id'] as String),
+          isNull,
+        );
+        // 예전 판이 정상이면 같은 이력으로 전후를 보인다(검사가 이력 비교 자체를 막지 않는다).
+        ((before['attachments'] as List).first as Map)['disclosure'] = 'public';
+        final changes = savedFactChanges({
+          ...current,
+          'citizen_history': history,
+        }, before['revision_id'] as String)!;
+        expect(changes.single.before, '2026. 12. 1.(화) ~ 12. 4.(금)');
+      },
+    );
 
     testWidgets("근거 ID가 'att:0'이어도 첨부 머리와 따로 옮겨 가고 강조한다", (tester) async {
       await openDetail(

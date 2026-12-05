@@ -71,6 +71,10 @@ List<FactChange>? savedFactChanges(
     }
   }
   if (saved == null) return null;
+  // 공개하지 않는 첨부의 문서 연결이 남은 판은 그 문서의 인용이 섞일 수 있어 비교하지 않는다(저장소도 거부한다).
+  if (restrictedAttachmentLinked(saved['attachments']) ||
+      restrictedAttachmentLinked(current['attachments']))
+    return null;
   List<String> quotes(Map notice, String key) {
     // 그 밖의 기간은 기간 목록이라 기간마다의 근거를 모은다.
     final ids = [
