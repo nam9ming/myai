@@ -215,6 +215,7 @@ class CitizenAttachmentEvidenceTest {
             "forms,form_evidence_as_fact,field_value.evidence_ids", "conflict,role_differs_from_parent,document_links.role",
             "forms,form_evidence_as_unstated_fact,field_value.evidence_ids", "forms,form_evidence_as_period,field_value.evidence_ids",
             "partial,restricted_url_differs_from_parent,sources.official_url", "partial,restricted_role_differs_from_parent,document_links.role",
+            "partial,restricted_versions_shared,attachments.document_version_id",
             "namphung,period_without_purpose,other_periods", "namphung,period_not_stated,other_periods",
             "namphung,check_note_on_unknown,field_value.check_note", "partial,duplicate_position,attachments.position",
             "partial,status_reason_missing,attachments.status_reason", "partial,read_status_unknown,attachments.read_status",
@@ -260,6 +261,9 @@ class CitizenAttachmentEvidenceTest {
             case "restricted_role_differs_from_parent" -> input.path("events").get(0).path("document_links").forEach(link -> {
                 if (link.path("document_id").asText().equals(RESTRICTED_DOCUMENT)) ((ObjectNode) link).put("role", "correction");
             });
+            // 서로 다른 제한 첨부가 같은 D03 버전을 쓸 수 없다. 투영하면 제한 첨부의 버전이 지워져 조회 검증의 중복 검사가 보지 못한다.
+            case "restricted_versions_shared" -> attachment(attachments, 1).put("read_status", "read").put("disclosure", "restricted")
+                    .put("role", "form").put("status_reason", "합성 비공개 자료").put("document_version_id", RESTRICTED_VERSION);
             case "role_differs_from_parent" -> ((ObjectNode) input.path("events").get(0).path("document_links").get(3)).put("role", "original");
             case "period_without_purpose" -> ((ObjectNode) revision.path("other_periods").get(0)).remove("purpose");
             case "period_not_stated" -> ((ObjectNode) revision.path("other_periods").get(0)).putNull("value").put("knowledge", "not_stated")

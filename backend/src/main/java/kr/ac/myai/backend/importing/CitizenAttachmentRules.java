@@ -63,6 +63,7 @@ public final class CitizenAttachmentRules {
         check.check(attachments.isMissingNode() || attachments.isNull() || attachments.isArray(), "attachments");
         var keys = new HashSet<>(ATTACHMENT_KEYS);
         keys.add("public_file_name");
+        var versions = new HashSet<String>();
         for (JsonNode item : attachments) {
             check.check(item.isObject() && names(item).equals(keys), "attachments");
             // file_name은 비공개 원래 이름이고, 공개본에는 승인한 public_file_name만 나간다.
@@ -70,8 +71,9 @@ public final class CitizenAttachmentRules {
             JsonNode version = item.path("document_version_id");
             boolean open = "public".equals(item.path("disclosure").textValue());
             // 판독한 첨부는 공개 제한이어도 D03 버전에 연결한다. 읽지 못한 첨부에는 버전이 없다.
+            // 첨부마다 D03 버전이 따로 있다. 제한 첨부는 투영에서 버전이 지워지므로 같은 버전을 두 번 쓰는지 여기서 본다.
             if (Set.of("read", "partial").contains(item.path("read_status").asText())) {
-                check.check(version.isTextual() && sources.contains(version.textValue()), "attachments.document_version_id");
+                check.check(version.isTextual() && sources.contains(version.textValue()) && versions.add(version.textValue()), "attachments.document_version_id");
             } else check.check(version.isNull(), "attachments.document_version_id");
             check.check(!open || !item.path("public_file_name").isNull(), "attachments.public_file_name");
             check.check(version.isNull() || restricted.contains(version.textValue()) != open, "attachments.disclosure");
