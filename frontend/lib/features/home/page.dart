@@ -443,9 +443,16 @@ class _HomePageState extends State<HomePage> {
       (n) => n.allCategories.any(const ['education', 'event'].contains),
       4,
     );
+    // 이달에 걸친 공사 기간을 막대로 그릴 수 있는 공지를 먼저 보이고, 모자라면 다른 공사·교통 공지로 채운다.
+    final limit = mobile(context) ? 2 : 4;
     final traffic = pick(
-      (n) => n.allCategories.contains('traffic'),
-      mobile(context) ? 2 : 4,
+      (n) =>
+          n.allCategories.contains('traffic') &&
+          PeriodBar.shows(n.period, today),
+      limit,
+    );
+    traffic.addAll(
+      pick((n) => n.allCategories.contains('traffic'), limit - traffic.length),
     );
     final rest = pick((n) => true, 12);
     // 장소를 못 받아 관심 동네의 공지를 고를 수 없는 상태(안내는 FeedGate가 한다).
@@ -539,7 +546,7 @@ class _HomePageState extends State<HomePage> {
               action: '공사·교통 더보기',
               onTap: () => list(area.copyWith(category: 'traffic')),
             ),
-            _TrafficRows(traffic),
+            _TrafficRows(traffic, today: today),
             const SizedBox(height: 40),
           ],
           // 장소를 못 받아 고를 공지가 없으면 빈 구역의 제목만 남기지 않는다.
@@ -584,21 +591,132 @@ class _HomePageState extends State<HomePage> {
 /// 공사·교통 행. 넓은 화면은 2열, 좁은 화면은 1열이다.
 class _TrafficRows extends StatelessWidget {
   final List<Notice> notices;
-  const _TrafficRows(this.notices);
+  // 오늘(한국 날짜). 주면 이달에 걸친 공사 기간을 막대로 함께 보인다(시민 API 홈).
+  final DateTime? today;
+  const _TrafficRows(this.notices, {this.today});
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, c) => Wrap(
-      spacing: 18,
-      runSpacing: 12,
-      children: [
-        for (final n in notices)
-          SizedBox(
-            width: mobile(context) ? c.maxWidth : (c.maxWidth - 18) / 2,
-            child: SupportRow(n, traffic: true),
+  Widget build(BuildContext context) {
+    final day = today;
+    final legend =
+        day == null || !notices.any((n) => PeriodBar.shows(n.period, day))
+        ? null
+        : '막대는 ${day.month}월 한 달 가운데 공사 기간이에요. '
+              '세로선이 오늘(${day.day}일)이고, 끝이 곧은 쪽은 이달 밖으로 이어져요.';
+    return LayoutBuilder(
+      builder: (context, c) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 18,
+            runSpacing: 12,
+            children: [
+              for (final n in notices)
+                SizedBox(
+                  width: mobile(context) ? c.maxWidth : (c.maxWidth - 18) / 2,
+                  child: SupportRow(n, traffic: true, today: today),
+                ),
+            ],
           ),
-      ],
-    ),
-  );
+          // 막대를 읽는 법. 막대와 함께 화면 읽기에서는 뺀다(기간은 각 줄의 글에 있다).
+          if (legend != null)
+            ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(legend, style: type(11, color: Palette.sub)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 공사 기간 막대. 오늘이 든 달 한 달을 눈금으로 삼아 그 달에 걸친 기간을 채운다.
+/// 기간은 바로 위 글에 원문 그대로 있으므로 화면 읽기에서는 뺀다.
+class PeriodBar extends StatelessWidget {
+  final (DateTime, DateTime) period;
+  final DateTime today;
+  const PeriodBar(this.period, this.today, {super.key});
+
+  /// 이달에 걸친 기간만 그린다.
+  static bool shows((DateTime, DateTime)? period, DateTime today) =>
+      period != null &&
+      !period.$2.isBefore(DateTime.utc(today.year, today.month)) &&
+      !period.$1.isAfter(DateTime.utc(today.year, today.month + 1, 0));
+
+  @override
+  Widget build(BuildContext context) {
+    final first = DateTime.utc(today.year, today.month);
+    final last = DateTime.utc(today.year, today.month + 1, 0);
+    double at(DateTime d) => d.isBefore(first)
+        ? 0
+        : d.isAfter(last)
+        ? 1
+        : (d.day - 1) / (last.day - 1);
+    final (start, end) = period;
+    Radius edge(bool open) => open ? Radius.zero : const Radius.circular(5);
+    return ExcludeSemantics(
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final w = c.maxWidth;
+          // 하루짜리 공사도 보이게 최소 폭을 둔다.
+          final width = (w * (at(end) - at(start))).clamp(6.0, w);
+          final left = (w * at(start)).clamp(0.0, w - width);
+          final mark = (w * at(today)).clamp(2.0, w - 2);
+          return SizedBox(
+            height: 20,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Palette.paper,
+                      borderRadius: BorderRadius.all(Radius.circular(5)),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: left,
+                  width: width,
+                  top: 3,
+                  bottom: 3,
+                  child: DecoratedBox(
+                    key: const ValueKey('period-bar'),
+                    decoration: BoxDecoration(
+                      color: Palette.green,
+                      borderRadius: BorderRadius.horizontal(
+                        left: edge(start.isBefore(first)),
+                        right: edge(end.isAfter(last)),
+                      ),
+                    ),
+                  ),
+                ),
+                // 오늘 선은 색에 기대지 않게 흰 테두리를 두른 짙은 선으로 그린다(막대 위에서도 보인다).
+                Positioned(
+                  left: mark - 2,
+                  width: 4,
+                  top: -3,
+                  bottom: -3,
+                  child: const ColoredBox(color: Palette.paper),
+                ),
+                Positioned(
+                  left: mark - 1,
+                  width: 2,
+                  top: -3,
+                  bottom: -3,
+                  child: const ColoredBox(
+                    key: ValueKey('period-today'),
+                    color: Palette.ink,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
@@ -1297,10 +1415,13 @@ class _ChangeValues extends StatelessWidget {
 class SupportRow extends StatelessWidget {
   final Notice notice;
   final bool traffic;
-  const SupportRow(this.notice, {super.key, this.traffic = false});
+  // 오늘(한국 날짜). 공사·교통 줄에 주면 이달에 걸친 진행 기간을 막대로 보인다.
+  final DateTime? today;
+  const SupportRow(this.notice, {super.key, this.traffic = false, this.today});
   @override
   Widget build(BuildContext context) {
     final env = AppContext.of(context);
+    final day = today, period = notice.period;
     return Container(
       decoration: BoxDecoration(
         color: traffic ? Palette.greenBackground : null,
@@ -1354,6 +1475,13 @@ class SupportRow extends StatelessWidget {
                     ),
                     if (traffic && notice.hours != null)
                       Text(notice.hours!, style: type(11, color: Palette.sub)),
+                    if (traffic &&
+                        day != null &&
+                        period != null &&
+                        PeriodBar.shows(period, day)) ...[
+                      const SizedBox(height: 10),
+                      PeriodBar(period, day),
+                    ],
                   ],
                 ),
               ),

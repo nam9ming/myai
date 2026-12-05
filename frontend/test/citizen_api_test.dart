@@ -97,6 +97,38 @@ void main() {
     );
   });
 
+  test('막대로 그릴 진행 기간은 ISO 범위가 꼭 하나일 때만 읽는다', () {
+    final list = fixture('citizen-list-response.json');
+    (DateTime, DateTime)? period(Object? value) => Notice.fromCitizen(
+      listNotice()
+        ..['occurrences'] = {
+          'knowledge': 'known',
+          'value': value,
+          'evidence_ids': [],
+          'reason': null,
+        },
+      sources: list['data']['sources'],
+      snapshot: list['snapshot_id'],
+      synthetic: true,
+    ).period;
+    final range = (DateTime.utc(2026, 10, 29), DateTime.utc(2026, 12, 30));
+    expect(period('2026-10-29 ~ 2026-12-30'), range);
+    expect(period('2026-10-29~2026-12-30'), range);
+    // 작업 시간이 함께 적힌 일정도 기간은 하나다.
+    expect(period(['2026-10-29 ~ 2026-12-30', '09:00 ~ 17:00']), range);
+    // 기간이 둘이거나, 범위가 아니거나, 글로 적혔거나, 없는 날짜·거꾸로 된 범위면 추정하지 않는다.
+    for (final value in [
+      ['2026-10-29 ~ 2026-11-30', '2026-12-05 ~ 2026-12-30'],
+      ['2023-12-15', '2028-06-20'],
+      '10월 1일(목) 16:00부터 22:00까지',
+      '2026-10-29 ~ 2026-12-30 (야간)',
+      '2026-02-30 ~ 2026-03-10',
+      '2026-12-30 ~ 2026-10-29',
+    ]) {
+      expect(period(value), isNull, reason: '$value');
+    }
+  });
+
   test('knowledge별 문구는 미기재·모호·해당 없음을 구별한다', () {
     Map<String, dynamic> f(String k, [dynamic v]) => {
       'value': v,

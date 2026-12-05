@@ -637,6 +637,95 @@ void main() {
     expect(dayCounts(tester), [0, 4, 0, 0, 0, 0, 1]);
   });
 
+  testWidgets('공사·교통 줄은 이달에 걸친 기간을 막대로 보이고 읽지 못한 일정은 글만 남긴다', (tester) async {
+    // 시험 시계의 오늘은 2026년 11월 15일(30일까지 있는 달)이다. 앞의 세 건은 상단 띠에 나온다.
+    await home(
+      tester,
+      1280,
+      browser: homeBrowser([
+        for (final id in ['0291', '0292', '0293'])
+          (id, '생활 안내 $id', 'living', null, null, null),
+        // 목록에서는 맨 앞이지만 막대를 그릴 수 없어 구역에서는 뒤로 간다.
+        ('0300', '글로 적힌 공사', 'construction_traffic', null, '11월 중 야간', null),
+        (
+          '0301',
+          '달 안 공사',
+          'construction_traffic',
+          null,
+          '2026-11-10 ~ 2026-11-20',
+          null,
+        ),
+        (
+          '0302',
+          '걸친 공사',
+          'construction_traffic',
+          null,
+          '2026-10-01~2026-12-31',
+          null,
+        ),
+        (
+          '0303',
+          '다음 달 공사',
+          'construction_traffic',
+          null,
+          '2026-12-01 ~ 2026-12-31',
+          null,
+        ),
+      ]),
+    );
+    // 막대를 그릴 수 있는 공사가 먼저 나오고, 남는 자리를 다른 공사·교통 공지가 채운다.
+    expect(
+      tester
+          .widgetList<SupportRow>(find.byType(SupportRow))
+          .map((r) => r.notice.title),
+      ['달 안 공사', '걸친 공사', '글로 적힌 공사', '다음 달 공사'],
+    );
+    Finder inRow(String title, Finder what) => find.descendant(
+      of: find.widgetWithText(SupportRow, title),
+      matching: what,
+    );
+    const bar = ValueKey('period-bar'), mark = ValueKey('period-today');
+    // 다음 달에 시작하는 공사와 글로 적힌 일정은 막대 없이 글만 보인다.
+    expect(find.byType(PeriodBar), findsNWidgets(2));
+    expect(inRow('다음 달 공사', find.byType(PeriodBar)), findsNothing);
+    expect(inRow('글로 적힌 공사', find.byType(PeriodBar)), findsNothing);
+    expect(find.textContaining('진행 일정 11월 중 야간'), findsOneWidget);
+
+    // 달 안 공사: 10일~20일이 한 달 눈금(1일=왼쪽 끝, 30일=오른쪽 끝) 위에 놓이고 양 끝이 둥글다.
+    final track = tester.getRect(inRow('달 안 공사', find.byType(PeriodBar)));
+    final inside = tester.getRect(inRow('달 안 공사', find.byKey(bar)));
+    expect(inside.left, closeTo(track.left + track.width * 9 / 29, .5));
+    expect(inside.right, closeTo(track.left + track.width * 19 / 29, .5));
+    final today = tester.getRect(inRow('달 안 공사', find.byKey(mark)));
+    expect(today.center.dx, closeTo(track.left + track.width * 14 / 29, .5));
+    BorderRadius radius(String title) =>
+        (tester.widget<DecoratedBox>(inRow(title, find.byKey(bar))).decoration
+                    as BoxDecoration)
+                .borderRadius!
+            as BorderRadius;
+    expect(radius('달 안 공사').topLeft, isNot(Radius.zero));
+    expect(radius('달 안 공사').topRight, isNot(Radius.zero));
+
+    // 걸친 공사: 이달 앞뒤로 이어지므로 눈금 전체를 채우고 양 끝이 곧다.
+    final wide = tester.getRect(inRow('걸친 공사', find.byType(PeriodBar)));
+    final across = tester.getRect(inRow('걸친 공사', find.byKey(bar)));
+    expect(across.left, closeTo(wide.left, .5));
+    expect(across.right, closeTo(wide.right, .5));
+    expect(radius('걸친 공사').topLeft, Radius.zero);
+    expect(radius('걸친 공사').topRight, Radius.zero);
+
+    // 읽는 법을 한 번 알리고, 막대와 설명은 화면 읽기에서 뺀다(기간은 줄의 글에 있다).
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    expect(find.textContaining('막대는 11월 한 달 가운데 공사 기간'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('막대는')), findsNothing);
+    expect(
+      find.bySemanticsLabel(RegExp('진행 일정 2026-11-10 ~ 2026-11-20')),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
   testWidgets('구역 순서는 일정표·달라진 소식·교육 행사·공사 교통·공개된 소식이다', (tester) async {
     final state = await home(tester, 390);
     final past = button('지난 소식 1건 보기');
