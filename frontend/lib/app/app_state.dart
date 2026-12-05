@@ -443,6 +443,11 @@ class AppState extends ChangeNotifier {
     _SavedChange kind, [
     Map<String, dynamic>? entry,
   ]) {
+    // 아직 저장소에 없는(저장 대기) 공지의 갱신은 저장 대기로 남긴다. 갱신으로 바꾸면 저장소에 없다는 이유로
+    // 대기가 끝나 화면에서 사라진다.
+    if (kind == _SavedChange.refresh && _unsaved[id]?.$1 == _SavedChange.save) {
+      kind = _SavedChange.save;
+    }
     _unsaved[id] = (kind, entry);
     // 읽기가 막혔으면 화면 값에 바로 적용한다.
     if (!_restoreSaved()) {

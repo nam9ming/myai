@@ -232,6 +232,23 @@ void main() {
       a.toggleSaved(notice('w'));
       expect(stored(), {'z', 'w'});
     });
+
+    test('(라) 저장에 실패한 공지를 갱신해도 저장 대기로 남아 화면에서 사라지지 않는다', () {
+      browser.failWrites = true;
+      a.toggleSaved(notice('x'));
+      expect(a.saved.keys, ['x']);
+      expect(a.refreshSaved(notice('x', 'r2')), isTrue);
+      expect(a.saved.keys, ['x']);
+      expect(a.saved['x']!['revision_id'], 'r2');
+      // 쓸 수 있게 되면 갱신한 값으로 저장된다.
+      browser.failWrites = false;
+      a.toggleSaved(notice('y'));
+      expect(stored(), {'x', 'y'});
+      expect(
+        AppState(prototype(), browser, mode: 'api').saved['x']!['revision_id'],
+        'r2',
+      );
+    });
   });
 
   test('저장이 막힌 동안에는 이번 방문의 관심정보를 저장소 값으로 지우지 않는다', () async {
