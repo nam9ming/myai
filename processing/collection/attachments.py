@@ -59,6 +59,7 @@ BROWSER_INTERVAL = 1.5  # 브라우저 요청 사이 최소 간격(초). 브라�
 RETRIES = 2
 MAX_ATTEMPTS = 3  # 일시 실패(연결·브라우저 오류)를 보완 단계에서 다시 시도하는 전체 횟수
 MAX_BYTES = DETAIL_MAX_BYTES  # 기존 매체 보관 한도(파일당 8MiB)를 따른다.
+ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024  # 보관 묶음 하나를 메모리에 올리는 총량 한도(실제 묶음은 수 MiB다)
 ZIP_ENTRY_LIMIT = 500  # manifest에 남길 ZIP 항목 이름 수 한도
 LARGE_MAX_BYTES = 50 * 1024 * 1024  # 8MiB를 넘은 첨부만 보완 단계에서 이 한도로 다시 받는다(2026-12-05 지시).
 SAVED = ("saved", "saved_unverified")
@@ -1060,7 +1061,14 @@ def _read_archive(directory: Path | None, pattern: str) -> dict[str, bytes] | No
     함께 쓰므로 읽는 사이에 파일이 바뀌어도 서로 어긋나지 않는다(상한을 넘은 파일은 넘은 상태로 고정된다)."""
     if directory is None:
         return None
-    return {path.name: _bounded(path) for path in sorted(directory.glob(pattern))}
+    files, total = {}, 0
+    for path in sorted(directory.glob(pattern)):
+        files[path.name] = _bounded(path)
+        total += len(files[path.name])
+        # 묶음 전체를 메모리에 두므로 파일별 상한과 별도로 총량에도 한도를 둔다. 넘으면 쓰기 전에 멈춘다.
+        if total > ARCHIVE_TOTAL_BYTES:
+            raise ValueError(f"보관 묶음 {directory.name}이 허용 총량을 초과했습니다.")
+    return files
 
 
 def _event_archive(files: dict[str, bytes]) -> tuple[dict[str, bytes], list[dict]]:

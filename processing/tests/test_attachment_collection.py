@@ -768,6 +768,24 @@ class CollectTest(unittest.TestCase):
                         sleep=lambda _: None)
         self.assertEqual(list((self.root / "fresh").iterdir()), [])
 
+    def test_archive_total_size_is_bounded_before_anything_is_written(self):
+        # 보관 묶음은 한 번 읽어 메모리에 두므로 파일별 상한과 별도로 묶음 총량에도 한도를 둔다.
+        welfare = "https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=WLF00000915"
+        archive = self.root.parent.parent / "welfare"
+        archive.mkdir()
+        for number in range(3):
+            (archive / f"detail-WLF0000091{number}.xml").write_bytes(detail_xml(f"WLF0000091{number}", "<basfrmList/>" * 50))
+        size = sum(path.stat().st_size for path in archive.iterdir())
+        with patch.object(attachments, "ARCHIVE_TOTAL_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "허용 총량을 초과"):
+                collect(self.out, lambda: document((welfare, "v1")), event_archive=self.archive, welfare_archive=archive,
+                        fetch=FakeWeb({}), sleep=lambda _: None)
+        self.assertEqual(list((self.root / "out").iterdir()), [])
+        with patch.object(attachments, "ARCHIVE_TOTAL_BYTES", size):
+            collect(self.out, lambda: document((welfare, "v1")), event_archive=self.archive, welfare_archive=archive,
+                    fetch=FakeWeb({}), sleep=lambda _: None)
+        self.assertEqual(len(read_manifest(self.out)), 1)
+
     def test_archive_bytes_are_read_once_for_title_matching_and_the_snapshot_hash(self):
         # 원문 쪽(page-1)에는 제목이 없고 다른 쪽(page-2)에서 제목으로 첨부를 찾는다.
         (self.archive / "page-1.json").write_bytes(event_page({"IDX": 1, "TITLE": "관계없는 행사", "ATTACH_ID": None}))
