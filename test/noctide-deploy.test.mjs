@@ -233,6 +233,14 @@ test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔�
   assert.match(readFileSync(`${dir}/run-backend.sh`, "utf8"), /--server\.address=127\.0\.0\.1 --server\.port=8080/);
 });
 
+test("주소가 바뀌지 않는 진입 파일과 앱 자산은 받을 때마다 원본에 다시 확인하게 낸다", () => {
+  const caddy = readFileSync(`${dir}/Caddyfile.noctide`, "utf8");
+  // 앱 자산(/assets/*: 분류 그림·글꼴)은 내용이 바뀌어도 주소가 같다. 이 머리가 없으면 Cloudflare가 옛 파일을 계속 내어 준다.
+  const recheck = caddy.match(/@entry path ([^\n]+)\n\s*header @entry Cache-Control "no-cache"/);
+  assert.ok(recheck, "다시 확인할 경로와 no-cache 머리가 함께 있어야 한다");
+  assert.deepEqual(recheck[1].split(" "), ["/", "/index.html", "/flutter_bootstrap.js", "/flutter_service_worker.js", "/version.json", "/assets/*"]);
+});
+
 test("백엔드를 다시 띄우는 동안만 업데이트 중 표시를 두고, 끝나면(성공·실패 모두) 지운다", () => {
   const work = mkdtempSync(join(tmpdir(), "noctide-"));
   const root = join(work, "root");

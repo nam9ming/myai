@@ -25,7 +25,9 @@ noctide.dev {
 		}
 		handle {
 			root * __ROOT__/current/web
-			@entry path / /index.html /flutter_bootstrap.js /flutter_service_worker.js /version.json
+			# 주소가 바뀌지 않는 파일은 받을 때마다 원본에 다시 확인하게 한다(배포 직후 옛 파일 방지).
+			# 앱 자산(/assets/*: 분류 그림·글꼴)은 내용이 바뀌어도 주소가 같다. 앱 코드는 내용 해시 주소로 불린다.
+			@entry path / /index.html /flutter_bootstrap.js /flutter_service_worker.js /version.json /assets/*
 			header @entry Cache-Control "no-cache"
 			encode zstd gzip
 			try_files {path} /index.html
