@@ -328,6 +328,7 @@ public class ReviewedImportReader {
             for (JsonNode period : revision.path("other_periods")) fieldValue(period, allowedEvidence, false, false, "purpose check_note");
             // 첨부·공개 제한은 검토본 규칙으로 보고, 나머지 선택 키는 공개될 모습으로 투영해 조회 검증과 같은 규칙으로 본다.
             CitizenAttachmentRules.review(revision, this::check);
+            CitizenAttachmentRules.restrictedParents(event, revision, sources, this::check);
             Map<String, String> documentOf = new HashMap<>();
             for (String sourceId : sourceIds) documentOf.put(sourceId, sources.get(sourceId).path("document_id").asText());
             var projected = CitizenAttachmentRules.project(event, revision, evidence.values(), documentOf, this::check);

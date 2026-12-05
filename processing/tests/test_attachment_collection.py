@@ -1,4 +1,6 @@
 import base64
+import contextlib
+from collections import Counter
 import hashlib
 from io import BytesIO
 import json
@@ -238,6 +240,10 @@ class FormatTest(unittest.TestCase):
         for raw, expected in ((b"<script>alert('session');history.back();</script>", "html"),
                               (b"<body><h1>error</h1></body>", "html"), (b'{"error":"file not found"}', "json"),
                               (b"\r\n\r\n\xec\x95\x88\xec\x84\xb1\xec\x8b\x9c text", "text"),
+                              (b'[{"code": 404}]', "json"), ("[안내] 신청서 작성 요령".encode(), "text"),
+                              (b"{not json", "text"), (b"[NaN]", "text"),
+                              # 너무 깊어 해석하지 못하는 JSON 모양은 오류로 멈추지 않고 판정을 유보한다(보완 대상).
+                              (b"[" * 100_000 + b"]" * 100_000, "json_unchecked"),
                               (b"\x00\x01\x02binary", "unknown")):
             with self.subTest(raw=raw[:20]):
                 self.assertEqual(detect_format(raw), expected)
@@ -408,11 +414,35 @@ class PageMediaTest(unittest.TestCase):
                 "<template><a href='/data/upload/inner.pdf'>서식 내부</a></template>"
                 "<div style='display: none'><img src='/data/upload/hidden.jpg' alt='숨김'></div>"
                 "<p aria-hidden='true'><a href='/data/upload/aria.hwp'>보조</a></p><img hidden src='/data/upload/h.png'>"
+                "<div style='display: /* 설명 */ none'><a href='/data/upload/comment.pdf'>주석</a></div>"
+                "<template/><a href='/data/upload/selfclosed.pdf'>자체 닫힘</a></template>"
+                "<div style='--display:none'><a href='/data/upload/visible.hwp'>보임</a></div>"
+                "<div style=\"--x:'/*';display:none;--y:'*/'\"><a href='/data/upload/quoted.pdf'>따옴표</a></div>"
                 "<a href='/data/upload/b.hwp'>붙임<script>var 비밀 = 1;</script></a></div>").encode()
         _, items, _ = page_media(page, html)
         self.assertEqual([(item["source_url"], item["label"]) for item in items], [
             ("https://reservation.anseong.go.kr/data/upload/a.pdf", "공개.pdf"),
+            ("https://reservation.anseong.go.kr/data/upload/visible.hwp", "보임"),
             ("https://reservation.anseong.go.kr/data/upload/b.hwp", "붙임")])
+
+    def test_a_new_link_closes_a_self_closed_link_like_a_browser(self):
+        page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"
+        _, items, _ = page_media(page, b'<a href="/a.pdf"/><a href="/b.pdf">B</a>')
+        self.assertEqual([(item["source_url"], item["label"]) for item in items], [
+            ("https://reservation.anseong.go.kr/a.pdf", None), ("https://reservation.anseong.go.kr/b.pdf", "B")])
+
+    def test_link_regressions_against_develop_are_fixed(self):
+        page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"
+        base = "https://reservation.anseong.go.kr"
+        cases = [
+            (b'<a href="/a.pdf"/>', [(f"{base}/a.pdf", None)]),  # 문서가 열린 링크로 끝남
+            (b'<a hidden href="/a.pdf"/><a href="/b.pdf">B</a>', [(f"{base}/b.pdf", "B")]),  # 숨긴 링크 뒤의 새 링크
+            ("<div style=\"font-family:O\\'Brien;display:none\"><a href='/a.pdf'>A</a></div>".encode(), []),
+        ]
+        for html, expected in cases:
+            with self.subTest(html=html):
+                _, items, _ = page_media(page, html)
+                self.assertEqual([(item["source_url"], item["label"]) for item in items], expected)
 
 def document(*sources) -> bytes:
     return json.dumps({"data": {
@@ -544,7 +574,8 @@ class CollectTest(unittest.TestCase):
         folder = self.root / "out"
 
         def state(path):
-            return {item.relative_to(path): item.read_bytes() for item in sorted(path.rglob("*")) if item.is_file()}
+            return {item.relative_to(path): item.read_bytes() if item.is_file() else None
+                    for item in sorted(path.rglob("*"))}
 
         before = state(folder)
         for extra, message in ((["https://www.anseong.go.kr/x.do"], "이미 끝난"), ([], "다른 --extra-url")):
@@ -640,6 +671,272 @@ class CollectTest(unittest.TestCase):
         rows = read_manifest(self.out)
         self.assertEqual([row["status"] for row in rows], ["failed", "skipped_robots", "saved"])
 
+    def test_page_saved_before_its_index_entry_is_used_on_resume(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
+        real = attachments._write_jsonl
+
+        def stop_before_index(out, name, rows):
+            if name == "pages.jsonl":
+                raise KeyboardInterrupt  # 원문 바이트는 pages/에 있고 색인은 아직 쓰지 않았다.
+            real(out, name, rows)
+
+        with patch.object(attachments, "_write_jsonl", side_effect=stop_before_index), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_collect(web, (CITY_URL, "v1"))
+        # 이어 받기: 지금 주소가 다른 원문(다른 첨부)을 줘도 그 주소의 처음 바이트를 쓰고 색인을 되살린다.
+        web.responses[CITY_URL] = city_notice().replace(ATTACH_ID.encode(), b"f" * 64)
+        web.calls.clear()
+        rows = self.run_collect(web, (CITY_URL, "v1"))
+        self.assertNotIn(CITY_URL, web.calls)
+        self.assertEqual([row["source_url"] for row in rows], [CITY_IMAGE, CITY_FILE])
+        self.assertEqual([(record["official_url"], record["status"], record["sha256"])
+                          for record in attachments._read_jsonl(self.out, "pages.jsonl")],
+                         [(CITY_URL, "fetched", hashlib.sha256(city_notice()).hexdigest())])
+
+    def test_pages_are_named_by_address_so_equal_content_hashes_never_share_a_file(self):
+        city2 = board_detail_url("city", "203044")
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(),
+                       city2: city_notice("203044"), CITY_FILE: JPEG})
+        real = hashlib.sha256
+
+        def same_for_pages(data=b"", *args, **kwargs):  # 두 원문의 내용 해시가 같다고 가정한다(주소는 실제 해시).
+            return real(b"same" if bytes(data).startswith(b"<form") else data, *args, **kwargs)
+
+        with patch.object(attachments.hashlib, "sha256", side_effect=same_for_pages):
+            self.run_collect(web, (CITY_URL, "v1"), (city2, "v2"))
+            records = attachments._read_jsonl(self.out, "pages.jsonl")
+            self.assertEqual(len({record["file"] for record in records}), 2)
+            self.assertEqual([attachments._fixed_page(self.out, record)["raw"] for record in records],
+                             [city_notice(), city_notice("203044")])
+
+    def test_archive_content_and_absolute_path_are_fixed_at_the_first_run(self):
+        (self.archive / "page-2.json").write_bytes(event_page({"IDX": 8, "TITLE": "다른 행사", "ATTACH_ID": None}))
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: KeyboardInterrupt()})
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_collect(web, (EVENT_API_URL, "v1"), (CITY_URL, "v2"))
+        snapshot = json.loads((self.root / "out" / "snapshot.json").read_bytes())
+        self.assertEqual(snapshot["event_archive"], str(self.archive))
+        folder = self.root / "out"
+        before = {path: path.read_bytes() if path.is_file() else None for path in folder.rglob("*")}
+        web.responses[CITY_URL] = city_notice()
+        # 제목 대조에 쓰는 다른 보관 쪽이 바뀌면 쓰기 전에 멈춘다.
+        (self.archive / "page-2.json").write_bytes(event_page({"IDX": 8, "TITLE": "합성 행사", "ATTACH_ID": "X"}))
+        with self.assertRaisesRegex(ValueError, "보관 묶음"):
+            self.run_collect(web, (EVENT_API_URL, "v1"), (CITY_URL, "v2"))
+        (self.archive / "page-2.json").write_bytes(event_page({"IDX": 8, "TITLE": "다른 행사", "ATTACH_ID": None}))
+        # 같은 내용이라도 다른 곳을 가리키는 상대 경로는 받지 않는다(절대 경로로 고정해 대조).
+        elsewhere = self.root.parent.parent / "elsewhere"
+        shutil.copytree(self.archive, elsewhere / self.archive.name)
+        with contextlib.chdir(elsewhere), self.assertRaisesRegex(ValueError, "보관 묶음"):
+            collect(self.out, lambda: self.fail("목록을 다시 요청했습니다."), event_archive=Path(self.archive.name),
+                    fetch=web, sleep=lambda _: None)
+        self.assertEqual({path: path.read_bytes() if path.is_file() else None for path in folder.rglob("*")}, before)
+        with contextlib.chdir(self.archive.parent):  # 같은 곳이면 상대 경로로도 이어 받는다.
+            collect(self.out, lambda: self.fail("목록을 다시 요청했습니다."), event_archive=Path(self.archive.name),
+                    fetch=web, sleep=lambda _: None)
+        self.assertEqual({row["official_url"] for row in read_manifest(self.out)}, {EVENT_API_URL, CITY_URL})
+
+    def test_first_run_without_notices_ends_with_an_empty_manifest(self):
+        self.assertEqual(self.run_collect(FakeWeb({})), [])
+        self.assertEqual((self.root / "out" / "manifest.jsonl").read_bytes(), b"")
+        self.assertFalse((self.root / "out" / "collect.json").exists())  # 실행 요약은 표준 출력으로만 낸다.
+        with self.assertRaisesRegex(ValueError, "이미 끝난"):
+            self.run_collect(FakeWeb({}))
+
+    def test_unreadable_source_address_is_a_page_failure_and_the_run_continues(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
+        rows = self.run_collect(web, ("https://[", "v1"), (CITY_URL, "v2"))
+        self.assertEqual([(row["official_url"], row["status"]) for row in rows],
+                         [("https://[", "page_failed"), (CITY_URL, "skipped_robots"), (CITY_URL, "saved")])
+        self.assertIn("해석할 수 없습니다", rows[0]["reason"])
+
+    def test_archived_sources_are_read_only_up_to_the_limit(self):
+        welfare = "https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=WLF00000915"
+        archive = self.root.parent.parent / "welfare"
+        archive.mkdir()
+        (archive / "detail-WLF00000915.xml").write_bytes(detail_xml("WLF00000915", "<basfrmList/>" * 500))
+        with patch.object(attachments, "MAX_BYTES", 4096):
+            collect(self.out, lambda: document((welfare, "v1")), event_archive=self.archive, welfare_archive=archive,
+                    fetch=FakeWeb({}), sleep=lambda _: None)
+            row = read_manifest(self.out)[0]
+            self.assertEqual((row["status"], row["reason"]), ("page_failed", "보관 원본이 허용 크기를 초과했습니다."))
+            # 행사 보관 쪽은 제목 대조에 모두 쓰이므로 상한을 넘는 쪽이 있으면 쓰기 전에 멈춘다.
+            (self.archive / "page-2.json").write_bytes(event_page({"IDX": 9, "TITLE": "가" * 4096}))
+            fresh = self.new_out("fresh")
+            with self.assertRaisesRegex(ValueError, "허용 크기를 초과"):
+                collect(fresh, lambda: document((CITY_URL, "v1")), event_archive=self.archive, fetch=FakeWeb({}),
+                        sleep=lambda _: None)
+        self.assertEqual(list((self.root / "fresh").iterdir()), [])
+
+    def test_archive_total_size_is_bounded_before_anything_is_written(self):
+        # 보관 묶음은 한 번 읽어 메모리에 두므로 파일별 상한과 별도로 묶음 총량에도 한도를 둔다.
+        welfare = "https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=WLF00000915"
+        archive = self.root.parent.parent / "welfare"
+        archive.mkdir()
+        for number in range(3):
+            (archive / f"detail-WLF0000091{number}.xml").write_bytes(detail_xml(f"WLF0000091{number}", "<basfrmList/>" * 50))
+        size = sum(path.stat().st_size for path in archive.iterdir())
+        with patch.object(attachments, "ARCHIVE_TOTAL_BYTES", size - 1):
+            with self.assertRaisesRegex(ValueError, "허용 총량을 초과"):
+                collect(self.out, lambda: document((welfare, "v1")), event_archive=self.archive, welfare_archive=archive,
+                        fetch=FakeWeb({}), sleep=lambda _: None)
+        self.assertEqual(list((self.root / "out").iterdir()), [])
+        with patch.object(attachments, "ARCHIVE_TOTAL_BYTES", size):
+            collect(self.out, lambda: document((welfare, "v1")), event_archive=self.archive, welfare_archive=archive,
+                    fetch=FakeWeb({}), sleep=lambda _: None)
+        self.assertEqual(len(read_manifest(self.out)), 1)
+
+    def test_archive_bytes_are_read_once_for_title_matching_and_the_snapshot_hash(self):
+        # 원문 쪽(page-1)에는 제목이 없고 다른 쪽(page-2)에서 제목으로 첨부를 찾는다.
+        (self.archive / "page-1.json").write_bytes(event_page({"IDX": 1, "TITLE": "관계없는 행사", "ATTACH_ID": None}))
+        (self.archive / "page-2.json").write_bytes(event_page(
+            {"IDX": 7, "TITLE": "합성 행사", "ATTACH_ID": "FILE_1", "THUMBNAIL": THUMBNAIL}))
+        thumbnail_b = THUMBNAIL.replace("FILE_1", "FILE_2")
+        real = attachments._bounded
+
+        def swap_after_reading(path):  # 제목 판독 직후 page-2를 A에서 B로 바꾼다.
+            raw = real(path)
+            if path.name == "page-2.json" and b"FILE_2" not in path.read_bytes():
+                path.write_bytes(event_page({"IDX": 7, "TITLE": "합성 행사", "ATTACH_ID": "FILE_2",
+                                             "THUMBNAIL": thumbnail_b}))
+            return raw
+
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, THUMBNAIL: JPEG, thumbnail_b: PNG,
+                       CITY_URL: KeyboardInterrupt()})
+        sources = ((EVENT_API_URL, "v1"), (CITY_URL, "v2"), (EVENT_API_URL, "v3"))
+        with patch.object(attachments, "_bounded", side_effect=swap_after_reading), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_collect(web, *sources)
+        self.assertEqual([row["source_url"] for row in read_manifest(self.out)], [THUMBNAIL])  # A로 확정
+        # 스냅숏은 판독에 쓴 바이트(A)의 해시를 고정하므로, 지금 B인 보관 묶음으로는 이어 받지 않는다.
+        web.responses[CITY_URL] = city_notice()
+        with self.assertRaisesRegex(ValueError, "보관 묶음"):
+            self.run_collect(web, *sources)
+        self.assertNotIn(thumbnail_b, web.calls)
+
+    def test_interrupted_empty_first_run_is_finished_with_an_empty_manifest_on_resume(self):
+        with patch.object(attachments, "write_manifest", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_collect(FakeWeb({}))
+        self.assertFalse((self.root / "out" / "manifest.jsonl").exists())
+        self.assertEqual(self.run_collect(FakeWeb({})), [])  # 이어 받으면 고정한 목록으로 0줄을 확정한다.
+        self.assertEqual((self.root / "out" / "manifest.jsonl").read_bytes(), b"")
+        with self.assertRaisesRegex(ValueError, "이미 끝난"):
+            self.run_collect(FakeWeb({}))
+
+    def test_event_page_number_outside_ascii_digits_is_that_source_page_failure(self):
+        superscript = EVENT_API_URL.replace("currentPage=1", "currentPage=%C2%B2")  # `²`는 isdigit()을 통과한다.
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
+        rows = self.run_collect(web, (superscript, "v1"), (CITY_URL, "v2"))
+        self.assertEqual([(row["official_url"], row["status"]) for row in rows],
+                         [(superscript, "page_failed"), (CITY_URL, "skipped_robots"), (CITY_URL, "saved")])
+        self.assertIn("쪽 번호", rows[0]["reason"])
+
+    def test_welfare_archive_files_are_read_only_up_to_the_limit_from_the_first_run(self):
+        welfare = "https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=WLF00000915"
+        archive = self.root.parent.parent / "welfare"
+        archive.mkdir()
+        (archive / "detail-WLF00000915.xml").write_bytes(b"<" + b"x" * 16383)  # 16,384바이트
+        reads: Counter = Counter()
+        real_open = Path.open
+
+        class Counted:
+            def __init__(self, stream, name):
+                self.stream, self.name = stream, name
+
+            def read(self, size=-1):
+                data = self.stream.read(size)
+                reads[self.name] += len(data)
+                return data
+
+            def readinto(self, buffer):
+                size = self.stream.readinto(buffer)
+                reads[self.name] += size or 0
+                return size
+
+            def readable(self):
+                return True
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                self.stream.close()
+
+        def counting_open(path, mode="r", *args, **kwargs):
+            stream = real_open(path, mode, *args, **kwargs)
+            return Counted(stream, path.name) if path.name.startswith("detail-") else stream
+
+        with patch.object(attachments, "MAX_BYTES", 4096), patch.object(Path, "open", counting_open):
+            collect(self.out, lambda: document((welfare, "v1")), event_archive=self.archive, welfare_archive=archive,
+                    fetch=FakeWeb({}), sleep=lambda _: None)
+        self.assertLessEqual(reads["detail-WLF00000915.xml"], 4097)  # 해시 계산도 상한+1바이트까지만 읽는다.
+        row = read_manifest(self.out)[0]
+        self.assertEqual((row["status"], row["reason"]), ("page_failed", "보관 원본이 허용 크기를 초과했습니다."))
+
+    def test_unsuccessful_event_archive_page_stops_before_writing(self):
+        (self.archive / "page-2.json").write_bytes(b'{"success":false}')
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, THUMBNAIL: JPEG})
+        with self.assertRaisesRegex(ValueError, "page-2.json"):
+            self.run_collect(web, (EVENT_API_URL, "v1"))
+        self.assertEqual(list((self.root / "out").iterdir()), [])
+        self.assertEqual(web.calls, [])
+
+    def test_external_host_named_like_a_board_kind_is_not_linked_to_the_event_archive(self):
+        unrelated = "https://event-api/unrelated?currentPage=1"
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, THUMBNAIL: JPEG})
+        rows = self.run_collect(web, (unrelated, "v1"))
+        self.assertEqual([(row["page_status"], row["status"], row["board"]) for row in rows],
+                         [("page_skipped_host", "page_skipped_host", "기타 호스트")])
+        self.assertNotIn(THUMBNAIL, web.calls)
+
+    def test_snapshot_of_the_previous_format_is_refused_with_its_own_reason(self):
+        self.out.write(None, "notices.json", document((CITY_URL, "v1")))
+        self.out.write(None, "snapshot.json", json.dumps({  # 해시 키가 없는 이전 형식(develop 0063e69)
+            "extra_urls": [], "event_archive": str(self.archive), "welfare_archive": None,
+            "created_at": "2026-12-05T00:00:00Z"}).encode())
+        before = sorted(path.name for path in (self.root / "out").iterdir())
+        with self.assertRaisesRegex(ValueError, "이전 형식의 스냅숏"):
+            self.run_collect(FakeWeb({}), (CITY_URL, "v1"))
+        self.assertEqual(sorted(path.name for path in (self.root / "out").iterdir()), before)
+
+    def test_recovered_archived_page_record_keeps_its_archive_path(self):
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, THUMBNAIL: JPEG})
+        real = attachments._write_jsonl
+
+        def stop_before_index(out, name, rows):
+            if name == "pages.jsonl":
+                raise KeyboardInterrupt
+            real(out, name, rows)
+
+        with patch.object(attachments, "_write_jsonl", side_effect=stop_before_index), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_collect(web, (EVENT_API_URL, "v1"))
+        self.run_collect(web, (EVENT_API_URL, "v1"))
+        [record] = attachments._read_jsonl(self.out, "pages.jsonl")
+        self.assertEqual((record["status"], record["archive"]), ("archived", str(self.archive / "page-1.json")))
+
+    def test_json_error_bodies_stay_failed_for_browser_supplement(self):
+        long_integer = b'{"errorCode":' + b"1" * 4301 + b"}"  # 4,315바이트(정수 변환 한도를 넘는 정수)
+        large = b'{"error":"' + b"x" * (1024 * 1024 + 1 - 12) + b'"}'  # 1,048,577바이트(검사 한도를 넘음)
+        self.assertEqual((len(long_integer), len(large)), (4315, 1024 * 1024 + 1))
+        for body in (long_integer, large):
+            with self.subTest(size=len(body)):
+                web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(),
+                               CITY_FILE: (body, {"content-type": "application/json"})})
+                row = self.run_collect(web, (CITY_URL, "v1"), out=self.new_out(f"json-{len(body)}"))[1]
+                self.assertEqual((row["status"], row["file"]), ("failed", None))  # 저장 완료로 두지 않는다.
+                self.assertTrue(row["reason"])
+                self.assertEqual(_plan(row), ("browser", SMALL))  # complete가 브라우저로 보완한다.
+
+    def test_event_source_on_another_port_is_not_linked_to_the_archive(self):
+        ported = EVENT_API_URL.replace("www.anseong.go.kr", "www.anseong.go.kr:8443")
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, THUMBNAIL: JPEG})
+        rows = self.run_collect(web, (ported, "v1"))
+        self.assertNotEqual(rows[0]["page_status"], "archived")
+        self.assertEqual([row["status"] for row in rows], ["page_failed"])
+        self.assertNotIn(THUMBNAIL, web.calls)
+
     def test_gosi_without_preview_links_is_parse_failed_and_nothing_is_requested(self):
         files = (("다른공고.pdf", "other_1.pdf", "/up"),)
         links = "".join(f"<p><a href=\"javascript:goDownload('{user}', '{system}', '{path}')\">{user}</a></p>"
@@ -649,6 +946,10 @@ class CollectTest(unittest.TestCase):
         self.assertEqual([(row["status"], row["attachment_index"]) for row in rows], [("parse_failed", None)])
         self.assertEqual([call for call in web.calls if "FileDown" in call], [])
         self.assertIn("바로 보기", rows[0]["reason"])
+        # 첨부가 하나도 없는(제목 있는) 다른 고시의 상세도 번호를 확인할 근거가 없어 '첨부 없음'이 아니다.
+        rows = self.run_collect(FakeWeb({GOSI_URL: gosi_detail("75366", files=()).encode()}), (GOSI_URL, "v1"),
+                                out=self.new_out("empty-gosi"))
+        self.assertEqual([row["status"] for row in rows], ["parse_failed"])
 
     def test_failed_robots_lookup_is_recorded_for_the_later_steps(self):
         web = FakeWeb({"https://www.anseong.go.kr/robots.txt": SourceHTTPError(404), CITY_URL: city_notice(),
@@ -674,8 +975,9 @@ class OutputDirTest(unittest.TestCase):
                 OutputDir(other / "out", root)
             (root / "out").mkdir(mode=0o700)
             os.symlink(Path(temporary).resolve(), root / "out" / "files")
-            with self.assertRaises(ValueError):
-                OutputDir(root / "out", root)
+            with OutputDir(root / "out", root) as out, self.assertRaises(ValueError):
+                out.write("files", "x.png", PNG)  # 하위 폴더는 처음 쓸 때 열고, 심볼릭 링크면 거부한다.
+            self.assertFalse((Path(temporary).resolve() / "x.png").exists())
             os.unlink(root / "out" / "files")
             # 확인 중에 루트가 바뀌면(열어 둔 fd와 경로의 대상이 다르면) 받지 않는다.
             with patch.object(attachments.os.path, "samestat", return_value=False), \
@@ -698,6 +1000,7 @@ class OutputDirTest(unittest.TestCase):
     def test_store_repairs_partial_larger_or_linked_files_and_keeps_identical_one(self):
         root, out = output(self)
         files = root / "out" / "files"
+        files.mkdir(mode=0o700)
         name = hashlib.sha256(PNG).hexdigest() + ".png"
         for broken in (PNG[:3], PNG + b"extra bytes", None):  # 중단된 쓰기·더 큰 파일·심볼릭 링크
             target = files / name
@@ -718,7 +1021,7 @@ class OutputDirTest(unittest.TestCase):
         root, first = output(self)
         with self.assertRaisesRegex(ValueError, "다른 실행"):
             OutputDir(root / "out", root)
-        self.assertEqual(sorted(path.name for path in (root / "out").iterdir()), ["files", "pages", "robots"])
+        self.assertEqual(sorted(path.name for path in (root / "out").iterdir()), [])  # 하위 폴더도 쓸 때 만든다.
         first.close()  # 잠금은 fd와 함께 풀린다(프로세스가 끝나도 마찬가지).
         OutputDir(root / "out", root).close()
 
@@ -727,6 +1030,8 @@ class OutputDirTest(unittest.TestCase):
             root = private_root(temporary)
             with self.assertRaises(ValueError):  # 없는 폴더를 만들지 않는다.
                 OutputDir(root / "missing", root, write=False)
+            with self.assertRaises(ValueError):  # complete도 없는 폴더를 만들지 않는다.
+                OutputDir(root / "missing", root, create=False)
             self.assertFalse((root / "missing").exists())
             (root / "old").mkdir(mode=0o700)
             (root / "old" / "manifest.jsonl").write_text("", encoding="utf-8")
@@ -734,12 +1039,12 @@ class OutputDirTest(unittest.TestCase):
                 self.assertEqual(read_manifest(out), [])
                 with OutputDir(root / "old", root):  # 읽기 전용은 잠그지 않는다.
                     pass
-            self.assertEqual(sorted(path.name for path in (root / "old").iterdir()),
-                             ["files", "manifest.jsonl", "pages", "robots"])  # 쓰기용으로 연 것만 만든다.
+            self.assertEqual(sorted(path.name for path in (root / "old").iterdir()), ["manifest.jsonl"])
 
     def test_same_hash_name_with_other_bytes_keeps_the_existing_file_and_fails_the_row(self):
         root, out = output(self)
         files = root / "out" / "files"
+        files.mkdir(mode=0o700)
         name = hashlib.sha256(PNG).hexdigest() + ".png"
         (files / name).write_bytes(JPEG)
         # 내용 해시가 이름과 맞는 정상 파일인데 바이트가 다르면(해시 충돌) 덮어쓰지 않는다.
@@ -982,6 +1287,25 @@ class CompleteTest(unittest.TestCase):
                          [("rejected_host", False)] * 3 + [("saved", False)])
         self.assertEqual((browser.closed, [_plan(row) for row in updated[:3]]), (1, [None] * 3))  # 세션 유지, 재시도 없음
 
+    def test_a_received_response_resets_the_session_error_count_even_if_saving_fails(self):
+        urls = [CITY_IMAGE.replace(ATTACH_ID, letter * 64) for letter in "abcde"]
+        rows = [{**self.base, "attachment_index": number, "kind": "image", "label": None, "source_url": url,
+                 "status": "skipped_robots"} for number, url in enumerate(urls, 1)]
+        session = BrowserError("브라우저 오류: WebDriverException")
+        browser = FakeBrowser({urls[0]: session, urls[1]: {"raw": JPEG, "final_url": urls[1]}, urls[2]: session,
+                               urls[3]: session, urls[4]: {"raw": PNG, "final_url": urls[4]}})
+        real_store = OutputDir.store
+
+        def store(out, name, data):
+            if data == JPEG:
+                raise OSError("디스크가 가득 찼습니다")  # 브라우저는 응답했고 로컬 저장만 실패
+            return real_store(out, name, data)
+
+        with patch.object(OutputDir, "store", store):
+            updated, _ = self.run_complete(rows, browser)
+        self.assertEqual([row["status"] for row in updated], ["failed"] * 4 + ["saved"])
+        self.assertIn("OSError", updated[1]["reason"])
+
     def test_browser_that_cannot_start_stops_without_touching_rows(self):
         rows = [{**self.base, "attachment_index": 1, "kind": "image", "label": None, "source_url": CITY_IMAGE,
                  "status": "skipped_robots"}]
@@ -1011,7 +1335,10 @@ class ReportTest(unittest.TestCase):
              "status": "saved", "sha256": "a" * 64, "file": "files/a.png", "bytes": 10, "format_by_header": "png",
              "stale": True, "personal_data_suspected": False},
             {**base, "event_id": "e1", "official_url": "https://secret-host.example/x", "board": "secret-host.example",
-             "source_title": "명단", "attachment_index": None, "status": "page_failed", "reason": "비공개 사유"}]
+             "source_title": "명단", "attachment_index": None, "status": "page_failed", "reason": "비공개 사유"},
+            # 확인하지 않은 --extra-url 호스트(의심 표시 없음)도 그대로 싣지 않는다.
+            {**base, "event_id": None, "document_version_id": None, "official_url": "https://담당자 예시/공지",
+             "board": "담당자 예시", "source_title": None, "attachment_index": None, "status": "page_skipped_host"}]
         (old / "manifest.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
                                             encoding="utf-8")
         before = sorted(path.name for path in old.iterdir())
@@ -1024,11 +1351,20 @@ class ReportTest(unittest.TestCase):
         report = json.loads(stdout.getvalue())
         self.assertEqual(sorted(path.name for path in old.iterdir()), before)  # 아무것도 만들거나 쓰지 않는다.
         output_text = json.dumps(report, ensure_ascii=False)
-        for secret in ("공개숨긴표기", "서식 내부", "비공개 사유", "secret-host", "files/", CITY_FILE):
+        for secret in ("공개숨긴표기", "서식 내부", "비공개 사유", "secret-host", "files/", CITY_FILE, "담당자"):
             self.assertNotIn(secret, output_text)
+        self.assertEqual(report["pages_by_board"], {"city": 1, "기타 호스트": 1})
         self.assertEqual(report["unresolved_by_class"], {"attachment:failed:http:기타:www.anseong.go.kr": 1})
         self.assertEqual(report["mismatches"], {"attachment:pdf->html:www.anseong.go.kr": 1})
         self.assertEqual((report["saved_files"], report["personal_rows_by_status"]), (1, {"page_failed": 1}))
+        # --expect는 SHA-256만 받고, 받은 값을 다시 출력하지 않는다.
+        errors = __import__("io").StringIO()
+        with patch.object(attachments, "main_private_root", return_value=root), patch("sys.stderr", new=errors), \
+                patch("sys.argv", ["attachments", "report", "--out", str(old), "--expect", "/example/notice.pdf"]), \
+                self.assertRaises(SystemExit) as stopped:
+            attachments.main()
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertNotIn("/example/notice.pdf", errors.getvalue())
         # manifest가 없으면 빈 결과가 아니라 실패다.
         (root / "empty").mkdir(mode=0o700)
         with patch.object(attachments, "main_private_root", return_value=root), \

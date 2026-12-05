@@ -9,6 +9,7 @@ report: manifest.jsonl을 읽어 형식별 건수·크기·불일치·실패와 
 모든 출력은 승인된 data/private 루트 바로 아래 폴더에만 쓴다.
 """
 
+import argparse
 import base64
 import codecs
 import errno
@@ -58,6 +59,7 @@ BROWSER_INTERVAL = 1.5  # 브라우저 요청 사이 최소 간격(초). 브라�
 RETRIES = 2
 MAX_ATTEMPTS = 3  # 일시 실패(연결·브라우저 오류)를 보완 단계에서 다시 시도하는 전체 횟수
 MAX_BYTES = DETAIL_MAX_BYTES  # 기존 매체 보관 한도(파일당 8MiB)를 따른다.
+ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024  # 보관 묶음 하나를 메모리에 올리는 총량 한도(실제 묶음은 수 MiB다)
 ZIP_ENTRY_LIMIT = 500  # manifest에 남길 ZIP 항목 이름 수 한도
 LARGE_MAX_BYTES = 50 * 1024 * 1024  # 8MiB를 넘은 첨부만 보완 단계에서 이 한도로 다시 받는다(2026-12-05 지시).
 SAVED = ("saved", "saved_unverified")
@@ -79,10 +81,15 @@ _KINDS = {
 
 
 def page_kind(url: str) -> str:
-    """원문 주소의 게시판·페이지 종류. 안성시 누리집 밖은 호스트 이름을 쓴다."""
+    """원문 주소의 게시판·페이지 종류. 안성시 누리집 밖은 호스트 이름을 쓴다.
+
+    게시판 종류와 같은 이름의 외부 호스트(`https://event-api/…`)는 그 종류로 보지 않는다. 행사 보관본 연결 등 공식
+    종류는 스킴·포트까지 공식 주소(https·기본 포트)일 때만 정한다.
+    """
     parts = urlsplit(url)
-    if parts.hostname != "www.anseong.go.kr":
-        return parts.hostname or "unknown"
+    if parts.hostname != "www.anseong.go.kr" or parts.scheme != "https" or parts.netloc != parts.hostname:
+        host = parts.hostname or "unknown"
+        return "기타 호스트" if host in _KINDS.values() or host == "other" else host
     return _KINDS.get(parts.path, "other")
 
 
@@ -97,7 +104,7 @@ _OLE_END = 0xFFFFFFFA  # 이 값 이상은 끝·빈 섹터 표시다.
 _OLE_DIRECTORY_LIMIT = 256
 _OOXML = (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx"))
 # 첨부 대신 온 오류 응답으로 보는 형식과, 저장하되 형식을 확정하지 못한 것으로 남기는 형식
-FAILED_FORMATS = frozenset({"html", "json", "empty"})
+FAILED_FORMATS = frozenset({"html", "json", "json_unchecked", "empty"})
 UNVERIFIED_FORMATS = frozenset({"text", "xml", "unknown", "ole", "zip_broken"})
 _EXTENSION_ALIASES = {"jpg": "jpeg", "jpe": "jpeg", "tif": "tiff"}
 _SIZE_SUFFIX = re.compile(r"\s*\[[^\]]*\]\s*$")
@@ -167,6 +174,23 @@ def _ole_format(raw: bytes) -> str:
     return found[0] if len(found) == 1 else "ole"
 
 
+def _is_json(raw: bytes) -> bool | None:
+    """오류 응답인지 실제로 해석해 본다(정수는 변환하지 않음). 1MiB를 넘거나 너무 깊어 확인하지 못하면 None(판정 유보)."""
+    if len(raw) > 1024 * 1024:
+        return None
+    try:
+        json.loads(raw.decode("utf-8-sig"), parse_int=str, parse_constant=_reject_constant)
+    except RecursionError:
+        return None
+    except ValueError:  # UnicodeDecodeError·JSONDecodeError·비표준 상수
+        return False
+    return True
+
+
+def _reject_constant(name: str):
+    raise ValueError(f"표준 JSON이 아닌 상수 {name}")
+
+
 def detect_format(raw: bytes) -> str:
     """파일 머리(매직 바이트)와 컨테이너 목차(ZIP 중앙 디렉터리·OLE 디렉터리)로 형식을 정한다."""
     if not raw:
@@ -189,8 +213,8 @@ def detect_format(raw: bytes) -> str:
         return "hwpml" if b"<hwpml" in head else "xml"
     if head.startswith(b"<"):  # `<html` 표식 없는 HTML 조각·스크립트 오류 응답
         return "html"
-    if head.startswith((b"{", b"[")):
-        return "json"
+    if head.startswith((b"{", b"[")) and (verdict := _is_json(raw)) is not False:
+        return "json" if verdict else "json_unchecked"
     try:
         codecs.getincrementaldecoder("utf-8")().decode(raw[:1024])  # 끝에서 잘린 글자는 허용한다.
     except UnicodeDecodeError:
@@ -262,7 +286,47 @@ _CHROME_TAGS = frozenset({"header", "footer", "nav"})
 _CHROME_NAMES = frozenset({"header", "footer", "gnb", "lnb", "snb", "nav", "skip", "quick", "util", "sitemap"})
 # 화면에 보이지 않는 하위 트리(숨김 표시·템플릿·스크립트). 그 안의 링크·이미지·글자는 후보와 표기 이름에 넣지 않는다.
 _HIDDEN_TAGS = frozenset({"template", "script", "style", "noscript"})
-_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_HIDDEN_DECLARATIONS = {("display", "none"), ("visibility", "hidden"), ("visibility", "collapse"),
+                        ("content-visibility", "hidden")}
+
+
+def _declarations(style: str) -> list[str]:
+    """style 속성을 선언으로 나눈다. 따옴표 밖의 CSS 주석만 빼고, 따옴표 안의 `;`·`/*`는 글자로 둔다."""
+    declarations, current, quote, index = [], [], None, 0
+    while index < len(style):
+        char = style[index]
+        if char == "\\":  # 문자열 안팎 모두 이스케이프는 다음 글자까지 한 덩어리다(`O\'Brien`의 `\'`는 문자열을 열지 않음).
+            current.append(style[index:index + 2])
+            index += 2
+            continue
+        if quote is not None:
+            current.append(char)
+            index += 1
+            quote = None if char == quote else quote
+            continue
+        if style.startswith("/*", index):
+            end = style.find("*/", index + 2)
+            index = len(style) if end < 0 else end + 2
+            current.append(" ")
+            continue
+        if char == ";":
+            declarations.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+            quote = char if char in "'\"" else None
+        index += 1
+    return [*declarations, "".join(current)]
+
+
+def _hidden_style(style: str) -> bool:
+    """style 속성의 선언 가운데 화면에서 감추는 것이 있는지 본다. CSS 주석은 빼고 속성 이름은 정확히 맞춘다
+    (`--display:none` 같은 사용자 정의 속성은 감추지 않는다)."""
+    for declaration in _declarations(style):
+        name, _, value = declaration.partition(":")
+        if (name.strip().lower(), value.split("!")[0].strip().lower()) in _HIDDEN_DECLARATIONS:
+            return True
+    return False
 _VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
                         "wbr"})
 # 사이트 공통 이미지 장식(로고·아이콘·버튼·배너·공공누리 표시 등)이 놓이는 경로와 파일 이름. 문서 링크에는 쓰지 않는다.
@@ -350,12 +414,16 @@ class _LinkParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
+        if self.skip is not None and tag == "a" and self.skip[0] == "a":
+            self.skip = None  # 숨긴 `<a>`도 새 `<a>`에서 닫힌다. 새 링크는 아래에서 다룬다.
         if self.skip is not None:
             self.skip[1] += tag == self.skip[0]
             return
+        if tag == "a":
+            self._close_anchor()  # 브라우저는 열린 링크 안의 새 `<a>`에서 앞 링크를 닫는다(`<a …/>`도 여는 태그다).
         names = {*(values.get("class") or "").lower().split(), (values.get("id") or "").lower()}
         hidden = ("hidden" in values or (values.get("aria-hidden") or "").lower() == "true"
-                  or _HIDDEN_STYLE.search(values.get("style") or ""))
+                  or _hidden_style(values.get("style") or ""))
         if tag in _CHROME_TAGS or tag in _HIDDEN_TAGS or ((names & _CHROME_NAMES or hidden) and tag not in _VOID_TAGS):
             self.skip = [tag, 1]
             return
@@ -366,8 +434,14 @@ class _LinkParser(HTMLParser):
             url = _joined(self.page_url, source) if "imgView.do?" in source else _content_url(self.page_url, source)
             if url is not None:
                 self._add("image", url, " ".join((values.get("alt") or "").split()) or None)
-        elif tag == "a" and self.anchor is None and (link := self._link(values)) is not None:
+        elif tag == "a" and (link := self._link(values)) is not None:
             self.anchor = (link[0], [], link[1])
+
+    def handle_startendtag(self, tag, attrs):
+        # 브라우저는 빈 요소가 아닌 태그의 `/>`를 무시하고 여는 태그로 본다(`<template/>…</template>`).
+        self.handle_starttag(tag, attrs)
+        if tag in _VOID_TAGS:
+            self.handle_endtag(tag)
 
     def handle_data(self, data):
         if self.anchor is not None and self.skip is None:
@@ -379,7 +453,15 @@ class _LinkParser(HTMLParser):
             if self.skip[1] == 0:
                 self.skip = None
             return
-        if tag == "a" and self.anchor is not None:
+        if tag == "a":
+            self._close_anchor()
+
+    def close(self) -> None:
+        super().close()
+        self._close_anchor()  # 문서가 열린 링크로 끝나도 그 링크를 후보로 둔다.
+
+    def _close_anchor(self) -> None:
+        if self.anchor is not None:
             url, parts, extra = self.anchor
             self.anchor = None
             self._add("attachment", url, " ".join("".join(parts).split()) or None, **extra)
@@ -599,13 +681,13 @@ class OutputDir:
 
     쓰기는 임시 파일에 끝까지 쓰고 fsync한 뒤 바꿔 넣으므로(디렉터리도 fsync) 읽는 쪽에는 반쯤 쓴 파일이 보이지 않는다.
     쓰기용으로 열면 폴더 fd에 비차단 flock을 걸어 닫을 때까지 다른 실행을 막는다(잠금 파일 없음, 프로세스가 끝나면 풀림).
-    write=False(report)는 아무것도 만들거나 잠그지 않고 있는 폴더만 연다.
+    하위 폴더(files·pages·robots)는 처음 쓸 때 만든다. 형식을 확인하고 거부하는 실행은 아무것도 만들지 않는다.
+    write=False(report)는 아무것도 만들거나 잠그지 않고 있는 폴더만 연다. create=False(complete)는 없는 폴더를 만들지 않는다.
     """
 
-    SUBDIRS = ("files", "pages", "robots")
     _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
-    def __init__(self, out: Path, root: Path | None = None, *, write: bool = True):
+    def __init__(self, out: Path, root: Path | None = None, *, write: bool = True, create: bool = True):
         """root는 시험만 바꾼다. 실행에서는 main_private_root() 하나만 승인한다."""
         root = Path(os.path.abspath(main_private_root() if root is None else root))
         out = Path(os.path.abspath(out))
@@ -622,14 +704,12 @@ class OutputDir:
             if root.resolve() != root or not os.path.samestat(os.fstat(root_fd), os.lstat(root)):
                 raise ValueError("data/private 루트가 확인 중에 바뀌었거나 심볼릭 링크를 거칩니다.")
             private_stat(root_fd)
-            self.fds[None] = self._directory(root_fd, out.name, create=write)
+            self.fds[None] = self._directory(root_fd, out.name, create=write and create)
             if write:
                 try:
                     fcntl.flock(self.fds[None], fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise ValueError("다른 실행이 이 출력 폴더를 쓰고 있습니다.") from None
-                for name in self.SUBDIRS:
-                    self.fds[name] = self._directory(self.fds[None], name)
         except BaseException:
             self.close()
             raise
@@ -649,6 +729,17 @@ class OutputDir:
         private_stat(descriptor)
         return descriptor
 
+    def _sub(self, sub: str | None, create: bool) -> int | None:
+        """하위 폴더 fd. create가 아니면 없는 하위 폴더를 만들지 않고 None을 돌려준다."""
+        if sub not in self.fds:
+            if not create:
+                try:
+                    os.stat(sub, dir_fd=self.fds[None], follow_symlinks=False)
+                except FileNotFoundError:
+                    return None
+            self.fds[sub] = self._directory(self.fds[None], sub, create=create)
+        return self.fds[sub]
+
     def close(self) -> None:
         for descriptor in self.fds.values():
             os.close(descriptor)
@@ -667,15 +758,21 @@ class OutputDir:
         return name
 
     def exists(self, sub: str | None, name: str) -> bool:
+        directory = self._sub(sub, create=False)
         try:
-            os.stat(self._name(name), dir_fd=self.fds[sub], follow_symlinks=False)
+            if directory is None:
+                return False
+            os.stat(self._name(name), dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
             return False
         return True
 
     def read(self, sub: str | None, name: str, limit: int) -> bytes | None:
+        directory = self._sub(sub, create=False)
+        if directory is None:
+            return None
         try:
-            descriptor = os.open(self._name(name), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.fds[sub])
+            descriptor = os.open(self._name(name), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
         except FileNotFoundError:
             return None
         with os.fdopen(descriptor, "rb") as stream:
@@ -687,7 +784,7 @@ class OutputDir:
         return raw
 
     def write(self, sub: str | None, name: str, data: bytes) -> None:
-        directory, name = self.fds[sub], self._name(name)
+        directory, name = self._sub(sub, create=True), self._name(name)
         temporary = f".{name}.{os.getpid()}.tmp"
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
         try:
@@ -711,7 +808,8 @@ class OutputDir:
         해시는 맞는데 바이트가 다르거나(해시 충돌) 대조할 수 없으면(일반 파일 아님·읽기 오류) 기존 파일을 두고 False.
         """
         try:
-            descriptor = os.open(self._name(name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fds["files"])
+            descriptor = os.open(self._name(name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                 dir_fd=self._sub("files", create=True))
         except FileNotFoundError:
             self.write("files", name, data)
             return True
@@ -856,6 +954,7 @@ def _store(out: OutputDir, raw: bytes, result: dict) -> dict:
     fmt, status = _judge(raw, result)
     if status == "failed":
         result["reason"] = {"html": "첨부 대신 HTML 화면을 받았습니다.", "json": "첨부 대신 JSON 응답을 받았습니다.",
+                            "json_unchecked": "JSON처럼 시작하지만 1MiB를 넘거나 너무 깊어 확인하지 못했습니다(보완 대상).",
                             "empty": "빈 응답입니다."}[fmt]
         return result
     relative = f"{result['sha256']}.{fmt}"
@@ -951,32 +1050,110 @@ def _sources(document: dict, extra_urls: list[str]) -> list[dict]:
     return entries
 
 
-def _event_archive(directory: Path) -> tuple[dict[int, Path], list[dict]]:
-    pages = {int(path.stem.removeprefix("page-")): path for path in directory.glob("page-*.json")
-             if re.fullmatch(r"page-[1-9][0-9]*", path.stem)}
-    rows = [row for path in pages.values() for row in json.loads(path.read_bytes()).get("list", [])]
+def _bounded(path: Path) -> bytes:
+    """보관 원본은 원문과 같은 상한까지만 읽는다(상한+1바이트를 읽어 초과를 안다)."""
+    with path.open("rb") as stream:
+        return stream.read(MAX_BYTES + 1)
+
+
+def _read_archive(directory: Path | None, pattern: str) -> dict[str, bytes] | None:
+    """보관 묶음 파일을 이름순으로 한 번만, 원문 상한+1바이트까지 읽는다. 제목 대조·스냅숏 해시·원문 복사에 이 바이트를
+    함께 쓰므로 읽는 사이에 파일이 바뀌어도 서로 어긋나지 않는다(상한을 넘은 파일은 넘은 상태로 고정된다)."""
+    if directory is None:
+        return None
+    files, total = {}, 0
+    for path in sorted(directory.glob(pattern)):
+        files[path.name] = _bounded(path)
+        total += len(files[path.name])
+        # 묶음 전체를 메모리에 두므로 파일별 상한과 별도로 총량에도 한도를 둔다. 넘으면 쓰기 전에 멈춘다.
+        if total > ARCHIVE_TOTAL_BYTES:
+            raise ValueError(f"보관 묶음 {directory.name}이 허용 총량을 초과했습니다.")
+    return files
+
+
+def _event_archive(files: dict[str, bytes]) -> tuple[dict[str, bytes], list[dict]]:
+    """행사 보관 쪽(page-N.json)과 제목 대조에 쓰는 전체 행. 모든 쪽을 대조에 쓰므로 상한을 넘거나 성공 응답·목록
+    형식이 아닌 쪽이 있으면 쓰기 전에 멈춘다."""
+    pages = {name: raw for name, raw in files.items() if re.fullmatch(r"page-[1-9][0-9]*\.json", name)}
+    rows = []
+    for name, raw in pages.items():
+        if len(raw) > MAX_BYTES:
+            raise ValueError(f"행사 보관 쪽 {name}이 허용 크기를 초과했습니다.")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or data.get("success") is not True or not isinstance(data.get("list"), list):
+            raise ValueError(f"행사 보관 쪽 {name}이 성공 응답이 아니거나 목록 형식이 아닙니다.")
+        rows += data["list"]
     return pages, rows
 
 
-def _archive_path(kind: str, url: str, event_pages: dict[int, Path], welfare_archive: Path | None) -> Path | None:
-    """apiKey가 필요하거나 스크립트로 그려지는 원문은 공개본을 만든 보관 원본(행사 API 쪽·복지 API 상세)을 읽는다."""
+def _archive_digest(files: dict[str, bytes] | None) -> str | None:
+    """보관 묶음의 파일 이름·내용(상한+1바이트까지 읽은 바이트) 해시. 첫 실행에 고정하고 이어 받을 때 대조한다."""
+    if files is None:
+        return None
+    digest = hashlib.sha256()
+    for name, raw in files.items():
+        digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(raw).digest())
+    return digest.hexdigest()
+
+
+def _archived_source(kind: str, url: str, archives: dict) -> tuple[Path, bytes]:
+    """apiKey가 필요하거나 스크립트로 그려지는 원문은 공개본을 만든 보관 원본(행사 API 쪽·복지 API 상세)을 쓴다.
+
+    archives는 {종류: (보관 폴더, 읽어 둔 파일 바이트)}다. 찾을 수 없으면 사유를 담은 ValueError.
+    """
+    directory, files = archives[kind]
     query = parse_qs(urlsplit(url).query)
     if kind == "event-api":
         number = query.get("currentPage", [""])[0]
-        return event_pages.get(int(number)) if number.isdigit() else None
-    service = query.get("wlfareInfoId", [""])[0]
-    if welfare_archive is None or re.fullmatch(r"WLF[0-9]{8}", service) is None:
+        if re.fullmatch(r"[1-9][0-9]{0,5}", number) is None:  # ASCII 십진수만(`²`도 isdigit()은 통과한다)
+            raise ValueError("행사 원문 주소의 쪽 번호가 올바르지 않습니다.")
+        name = f"page-{number}.json"
+    else:
+        service = query.get("wlfareInfoId", [""])[0]
+        name = f"detail-{service}.xml" if re.fullmatch(r"WLF[0-9]{8}", service) else None
+    if files is None or name not in files:
+        raise ValueError("보관 원본이 없습니다.")
+    return directory / name, files[name]
+
+
+def _board(url: str) -> str | None:
+    try:
+        return page_kind(url)
+    except ValueError:  # 해석할 수 없는 주소(`https://[` 등)
         return None
-    path = welfare_archive / f"detail-{service}.xml"
-    return path if path.is_file() else None
+
+
+def _page_stem(url: str) -> str:
+    """원문 주소마다 하나뿐인 파일 이름(주소의 SHA-256). 주소와 처음 받은 바이트가 이 파일 하나로 함께 확정된다."""
+    return hashlib.sha256(url.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _keep_page(out: OutputDir, page: dict, raw: bytes) -> dict:
-    """원문 바이트를 pages/<내용 SHA-256>에 고정한다. 이어 받는 실행도 이 바이트를 쓴다."""
+    """원문 바이트를 pages/<주소 SHA-256>에 고정한다. 주소마다 한 번만 쓰고, 이어 받는 실행도 이 바이트를 쓴다."""
+    extension = "json" if raw[:1] == b"{" else "xml" if raw[:5] == b"<?xml" else "html"
     page["sha256"] = hashlib.sha256(raw).hexdigest()
-    page["file"] = f"pages/{page['sha256']}.{'json' if raw[:1] == b'{' else 'xml' if raw[:5] == b'<?xml' else 'html'}"
+    page["file"] = f"pages/{_page_stem(page['official_url'])}.{extension}"
     out.write("pages", page["file"].removeprefix("pages/"), raw)
     return {**page, "raw": raw}
+
+
+def _stored_page(out: OutputDir, url: str, archives: dict) -> dict | None:
+    """색인(pages.jsonl)에 적기 전에 멈춰 남은 그 주소의 원문 바이트가 있으면 기록을 되살린다(보관 원본이면 그 경로도)."""
+    for extension in ("html", "json", "xml"):
+        name = f"{_page_stem(url)}.{extension}"
+        raw = out.read("pages", name, MAX_BYTES)
+        if raw is not None:
+            board = _board(url)
+            record = {"official_url": url, "board": board, "reason": None, "file": f"pages/{name}",
+                      "status": "archived" if board in archives else "fetched",
+                      "sha256": hashlib.sha256(raw).hexdigest(), "fetched_at": None}
+            if board in archives:
+                record["archive"] = str(_archived_source(board, url, archives)[0])
+            return record
+    return None
 
 
 def _fixed_page(out: OutputDir, record: dict) -> dict:
@@ -989,19 +1166,22 @@ def _fixed_page(out: OutputDir, record: dict) -> dict:
     return {**record, "raw": raw}
 
 
-def _page(url: str, out: OutputDir, rules: dict, fetch, sleep, archives: tuple, log) -> dict:
-    kind = page_kind(url)
-    page = {"official_url": url, "board": kind, "status": None, "reason": None, "file": None, "sha256": None,
+def _page(url: str, out: OutputDir, rules: dict, fetch, sleep, archives: dict, log) -> dict:
+    page = {"official_url": url, "board": _board(url), "status": None, "reason": None, "file": None, "sha256": None,
             "fetched_at": None}
-    if kind in ("event-api", WELFARE_HOST):
-        path = _archive_path(kind, url, *archives)
-        if path is None:
-            return {**page, "status": "page_failed", "reason": "보관 원본이 없습니다."}
-        return _keep_page(out, {**page, "status": "archived", "archive": str(path)}, path.read_bytes())
     try:
         host = urlsplit(url).hostname
     except ValueError:
         return {**page, "status": "page_failed", "reason": "원문 주소를 해석할 수 없습니다."}
+    kind = page["board"]
+    if kind in archives:
+        try:
+            path, raw = _archived_source(kind, url, archives)
+        except ValueError as error:
+            return {**page, "status": "page_failed", "reason": str(error)}
+        if len(raw) > MAX_BYTES:
+            return {**page, "status": "page_failed", "reason": "보관 원본이 허용 크기를 초과했습니다."}
+        return _keep_page(out, {**page, "status": "archived", "archive": str(path)}, raw)
     if host not in PAGE_HOSTS:
         return {**page, "status": "page_skipped_host"}
     if robots_verdict(rules, url) == "disallowed":
@@ -1080,16 +1260,25 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
             extra_urls: list[str] = (), fetch=fetch_url, sleep=time.sleep, log=lambda message: None) -> dict:
     """출력 폴더 하나는 수집 한 번의 스냅숏이다.
 
-    - 첫 실행은 공개 공지 목록(fetch_document())·`--extra-url`·보관 묶음 경로와 robots.txt 판정을 폴더에 고정한다
-      (notices.json·snapshot.json·robots/).
+    - 첫 실행은 공개 공지 목록(fetch_document())·`--extra-url`·보관 묶음의 절대 경로와 내용 해시·robots.txt 판정을
+      폴더에 고정한다(notices.json·snapshot.json·robots/). 공지가 0개인 첫 실행도 0줄 manifest로 끝낸다.
     - 묶음(공지·문서 버전·원문 주소) 하나를 끝낼 때마다 그 묶음의 줄을 manifest에 한 번에 확정한다. 확정된 줄은 다시
       받거나 고치지 않는다. 중간에 멈추면 같은 명령으로 확정되지 않은 묶음만 처음부터 다시 받는다.
-    - 원문은 주소마다 처음 받은 바이트(pages/·pages.jsonl)를 이어 받는 실행도 그대로 쓴다.
+    - 원문은 주소마다 처음 받은 바이트(pages/<주소 SHA-256>)를 이어 받는 실행도 그대로 쓴다. 색인(pages.jsonl)을 쓰기
+      전에 멈췄으면 그 파일에서 기록을 되살린다.
     - 모든 묶음이 끝난 폴더, 다른 설정으로 시작한 폴더, 옛 형식 폴더에는 아무것도 쓰지 않고 멈춘다. 공지 목록이나
       첨부가 바뀐 뒤 다시 받으려면 새 폴더를 쓴다.
     """
+    event_archive = Path(os.path.abspath(event_archive))
+    welfare_archive = Path(os.path.abspath(welfare_archive)) if welfare_archive else None
+    event_files = _read_archive(event_archive, "page-*.json")
+    welfare_files = _read_archive(welfare_archive, "detail-*.xml")
+    event_pages, event_rows = _event_archive(event_files)  # 읽을 수 없는 쪽이 있으면 쓰기 전에 멈춘다.
+    archives = {"event-api": (event_archive, event_pages), WELFARE_HOST: (welfare_archive, welfare_files)}
     settings = {"extra_urls": list(extra_urls), "event_archive": str(event_archive),
-                "welfare_archive": str(welfare_archive) if welfare_archive else None}
+                "event_archive_sha256": _archive_digest(event_files),
+                "welfare_archive": str(welfare_archive) if welfare_archive else None,
+                "welfare_archive_sha256": _archive_digest(welfare_files)}
     started = _now()
     snapshot = out.read(None, "snapshot.json", 1024 * 1024)
     if snapshot is None:
@@ -1100,8 +1289,12 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         out.write(None, "notices.json", document_raw)
         out.write(None, "snapshot.json", json.dumps({**settings, "created_at": started}, ensure_ascii=False).encode())
     else:
-        if {key: json.loads(snapshot).get(key) for key in settings} != settings:
-            raise ValueError("이 폴더는 다른 --extra-url·보관 묶음으로 시작했습니다. 같은 설정으로 이어 받거나 새 폴더를 쓰세요.")
+        fixed = json.loads(snapshot)
+        if "event_archive_sha256" not in fixed:  # develop 0063e69가 만든 스냅숏(보관 묶음 해시 없음). 이행하지 않는다.
+            raise ValueError("이전 형식의 스냅숏이라 이어 받을 수 없습니다. 새 폴더로 다시 수집하세요.")
+        if {key: fixed.get(key) for key in settings} != settings:
+            raise ValueError("이 폴더는 다른 --extra-url·보관 묶음(경로·내용)으로 시작했습니다. 같은 설정으로 이어 받거나 "
+                             "새 폴더를 쓰세요.")
         document_raw = out.read(None, "notices.json", 64 * 1024 * 1024)
         if document_raw is None:
             raise ValueError("고정한 notices.json이 없습니다. 새 폴더를 쓰세요.")
@@ -1111,13 +1304,11 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
     rows = read_manifest(out)
     done = {_group(row) for row in rows}
     pending = [entry for entry in entries if _group(entry) not in done]
-    if not pending:
+    if not pending and snapshot is not None and out.exists(None, "manifest.jsonl"):
         raise ValueError("이미 끝난 폴더입니다. 다시 받으려면 새 폴더를 쓰세요.")
     page_records: dict[str, dict] = {}
     for record in _read_jsonl(out, "pages.jsonl"):
         page_records.setdefault(record["official_url"], record)
-    event_pages, event_rows = _event_archive(event_archive)
-    archives = (event_pages, welfare_archive)
     pages: dict[str, dict] = {}
     downloads: dict[str, dict] = {}  # 같은 실행에서 실제로 받은 응답만 주소별로 공유한다.
     for entry in pending:
@@ -1125,10 +1316,9 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
             continue
         url = entry["official_url"]
         if url not in pages:
-            if url in page_records:
-                pages[url] = _fixed_page(out, page_records[url])
-            else:
-                pages[url] = _page(url, out, rules, fetch, sleep, archives, log)
+            record = page_records.get(url) or _stored_page(out, url, archives)
+            pages[url] = _fixed_page(out, record) if record else _page(url, out, rules, fetch, sleep, archives, log)
+            if url not in page_records:  # 주소마다 첫 기록만 덧붙인다.
                 page_records[url] = {key: value for key, value in pages[url].items() if key != "raw"}
                 _write_jsonl(out, "pages.jsonl", list(page_records.values()))
         result = _parse_entry(entry, pages[url], event_rows)
@@ -1136,14 +1326,14 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         rows.extend(_entry_rows(entry, pages[url], result, downloads, rules))
         write_manifest(out, rows)  # 이 묶음의 줄을 한 번에 확정한다.
         done.add(_group(entry))
-    summary = {"started_at": started, "finished_at": _now(), "notices": len(document["data"]["notices"]),
-               "entries": len(entries), "processed_groups": len(pending), "pages": len(page_records),
-               "rows": len(rows), "requested_attachment_urls": len(downloads),
-               "status": dict(Counter(row["status"] for row in rows)),
-               "settings": {"interval_seconds": INTERVAL, "retries": RETRIES, "max_bytes": MAX_BYTES,
-                            "page_hosts": sorted(PAGE_HOSTS), "file_hosts": sorted(FILE_HOSTS), **settings}}
-    out.write(None, "collect.json", (json.dumps(summary, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-    return summary
+    if not out.exists(None, "manifest.jsonl"):
+        write_manifest(out, rows)  # 묶음이 하나도 없던 첫 실행도 0줄 manifest로 끝낸다.
+    # 실행 요약은 표준 출력으로만 낸다(폴더에 쓰면 마지막 확정 직후 멈춘 실행에서 빠질 수 있다). report가 manifest로 다시 센다.
+    return {"started_at": started, "finished_at": _now(), "notices": len(document["data"]["notices"]),
+            "entries": len(entries), "processed_groups": len(pending), "pages": len(page_records), "rows": len(rows),
+            "requested_attachment_urls": len(downloads), "status": dict(Counter(row["status"] for row in rows)),
+            "settings": {"interval_seconds": INTERVAL, "retries": RETRIES, "max_bytes": MAX_BYTES,
+                         "page_hosts": sorted(PAGE_HOSTS), "file_hosts": sorted(FILE_HOSTS), **settings}}
 
 
 # --- 보완 수집(브라우저·큰 파일) ---
@@ -1228,6 +1418,8 @@ def complete(out: OutputDir, *, browser_factory, fetch=fetch_url, sleep=time.sle
                     except Exception as error:  # 한 건의 오류(저장 등)는 그 줄의 일시 실패로 남긴다.
                         done[key] = {**_result(method, limit), "reason": f"{type(error).__name__}: {error}",
                                      "retryable": True}
+                        if method != "http":
+                            browser_errors = 0  # 브라우저는 응답했고 그 뒤(로컬 저장 등)에서 실패했다.
                     stages[f"{method}{'_large' if limit == LARGE_MAX_BYTES else ''}:{done[key]['status']}"] += 1
                     log(f"보완 {len(done)}: {method} {limit} {done[key]['status']} {done[key]['format_by_header']}")
                 row["attempts"] = row.get("attempts", 1) + 1
@@ -1526,11 +1718,19 @@ class ChromeDownloader:
 
 # --- 보고서 ---
 
+_KNOWN_LABELS = frozenset(_KINDS.values()) | {"other"} | PAGE_HOSTS | FILE_HOSTS
+
+
+def _label(value: str | None) -> str | None:
+    """게시판 종류·허용 호스트만 그대로 내고, 확인하지 않은 호스트(추가 주소·외부 누리집 등)는 고정 분류로 모은다."""
+    return value if value is None or value in _KNOWN_LABELS else "기타 호스트"
+
+
 def _host(url: str | None) -> str | None:
     try:
-        return urlsplit(url).hostname if url else None
+        return _label(urlsplit(url).hostname) if url else None
     except ValueError:
-        return None
+        return "기타 호스트"
 
 
 def _reason_class(reason: str | None) -> str:
@@ -1594,11 +1794,11 @@ def summarize(rows: list[dict], expected: list[str] = ()) -> dict:
         "saved_bytes": sum(row["bytes"] for row in saved.values()),
         "formats": dict(sorted(formats.items(), key=lambda item: -item[1]["files"])),
         "extension_formats": dict(Counter(str(row.get("format_by_extension")) for row in items.values())),
-        "pages_by_board": dict(Counter(row["board"] for row in by_page.values())),
+        "pages_by_board": dict(Counter(str(_label(row["board"])) for row in by_page.values())),
         "parsers": dict(Counter(str(row.get("parser")) for row in by_page.values())),
         "mismatches": dict(Counter(f"{row.get('kind')}:{row.get('format_by_extension')}->{row.get('format_by_header')}:"
                                    f"{_host(row.get('source_url'))}" for row in mismatched(items))),
-        "page_failures": dict(Counter(f"{row['status']}:{row['board']}" for row in page_failures(rows))),
+        "page_failures": dict(Counter(f"{row['status']}:{_label(row['board'])}" for row in page_failures(rows))),
         # 개인정보 의심 줄은 고정 분류 건수만 낸다(호스트·크기 없음).
         "personal_data_suspected_rows": len(personal),
         "personal_data_suspected_files": len({row["sha256"] for row in personal_files if row["status"] in SAVED}),
@@ -1610,6 +1810,12 @@ def summarize(rows: list[dict], expected: list[str] = ()) -> dict:
         "expected": {digest: sum(1 for row in current if row.get("sha256") == digest and row["status"] in SAVED)
                      for digest in expected},
     }
+
+
+def _sha256_argument(value: str) -> str:
+    if re.fullmatch(r"[0-9A-Fa-f]{64}", value) is None:
+        raise argparse.ArgumentTypeError("--expect는 SHA-256(64자리 16진수)만 받습니다.")  # 받은 값은 다시 싣지 않는다.
+    return value.lower()
 
 
 def main() -> int:
@@ -1627,7 +1833,8 @@ def main() -> int:
     supplement.add_argument("--out", required=True, type=Path)
     summary = commands.add_parser("report", help="manifest.jsonl을 읽기만 해서 요약을 표준 출력으로 낸다(파일을 쓰지 않음).")
     summary.add_argument("--out", required=True, type=Path)
-    summary.add_argument("--expect", action="append", default=[], help="대조할 SHA-256(반복 가능)")
+    summary.add_argument("--expect", action="append", default=[], type=_sha256_argument,
+                         help="대조할 SHA-256(64자리 16진수, 반복 가능)")
     args = parser.parse_args()
     log = lambda message: print(message, file=sys.stderr, flush=True)  # noqa: E731
     try:
@@ -1638,7 +1845,7 @@ def main() -> int:
                 raise ValueError("manifest.jsonl이 없습니다.")
             result = summarize(rows, args.expect)
         else:
-            with OutputDir(args.out) as out:
+            with OutputDir(args.out, create=args.action == "collect") as out:  # complete는 없는 폴더를 만들지 않는다.
                 if args.action == "collect":
                     result = collect(out, lambda: _request(fetch_url, API_URL, {}, lambda _: None),
                                      event_archive=args.event_archive, welfare_archive=args.welfare_archive,

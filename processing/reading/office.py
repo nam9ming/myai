@@ -50,7 +50,9 @@ def _count_records(data, start, size, limit):
 
 
 def open_zip(data, doc, budget):
-    """항목 이름·개수·암호·압축 방식을 검사하고, 매크로·실행 파일은 표시만 남긴다(판독기는 실행하지 않는다)."""
+    """항목 이름·개수·암호·압축 방식을 검사하고, 매크로·실행 파일은 표시만 남긴다(판독기는 실행하지 않는다).
+    중앙 디렉터리가 깨지면 문서 전체를 멈추고, 항목 하나만 읽히지 않으면 그 이름을 broken으로 돌려준다
+    (문서의 그림 하나가 깨져도 본문은 읽는다. 묶음 ZIP은 부르는 쪽이 거부한다)."""
     entries, size, start = central_directory(data)
     if size > _CENTRAL_LIMIT:
         raise Stop("zip_entry_limit")
@@ -67,7 +69,7 @@ def open_zip(data, doc, budget):
         raise Stop("zip_malformed") from None
     if len(infos) != entries:
         raise Stop("zip_malformed")
-    names = set()
+    names, broken = set(), set()
     for info in infos:
         name = info.filename
         if name in names or name.startswith("/") or "\\" in name or ".." in name.split("/"):
@@ -80,7 +82,9 @@ def open_zip(data, doc, budget):
         lower = name.lower()
         if "vbaproject" in lower or lower in ("vba", "_vba_project_cur") or "macros" in lower:
             doc.flags.add("macro")
-        if not lower.startswith("scripts/") and not info.is_dir():
+        if _EXECUTABLE.match(lower) and not _default_script(archive, info, budget):
+            doc.flags.add("embedded_executable")  # 이름만으로도 표시한다(읽지 못하는 항목이어도). 한글 빈 기본 스크립트는 아님
+        if not info.is_dir():
             # 선언 크기를 믿지 않고 앞 4바이트만 풀어 실행 파일 머리를 본다. zipfile은 한 번에
             # 최대 4KiB를 풀어 두므로 그만큼을 실제 판독과 같은 예산에서 뺀다.
             budget.take(4096)  # 선언 크기(file_size)는 믿지 않는다
@@ -88,10 +92,41 @@ def open_zip(data, doc, budget):
                 with archive.open(info) as stream:
                     head = stream.read(4)
             except _ZIP_ERRORS:
-                raise Stop("zip_malformed") from None
-            if _EXECUTABLE.match(lower) or head[:2] == b"MZ" or head == b"\x7fELF":
+                broken.add(name)  # 이 항목만 깨졌다(지역 머리·압축 데이터). 읽으려 하면 그때 zip_malformed
+                head = _raw_head(data, info)  # 검사 통과로 치지 않고, 관대한 압축 프로그램이 풀 자리를 직접 본다
+            if head[:2] == b"MZ" or head == b"\x7fELF":
                 doc.flags.add("embedded_executable")
-    return archive, names
+    return archive, names, broken
+
+
+def _default_script(archive, info, budget):
+    """한글이 저장할 때 넣는 빈 기본 스크립트(Scripts/sourceScripts.js 등)인지. HWPX 판독의 빈 스크립트 판정과 같다.
+    64KiB를 넘거나 읽지 못하면 기본 스크립트가 아니다."""
+    if info.filename.lower() not in _SCRIPT_NAMES:
+        return False
+    budget.take(65537)
+    try:
+        with archive.open(info) as stream:
+            data = stream.read(65537)
+    except _ZIP_ERRORS:
+        return False
+    return not _hwpx_script_active(info.filename, data)
+
+
+def _raw_head(data, info):
+    """zipfile이 지역 머리를 거부한 항목(이름 불일치·머리 서명 손상 등)도 다른 압축 프로그램은 풀 수 있다. 지역 머리의
+    이름·부가 길이로 자료 시작을 잡아 앞 4바이트를 본다. 무압축은 그대로, deflate는 앞 4바이트만 푼다. 못 보면 b""."""
+    at = info.header_offset
+    if at < 0 or at + 30 > len(data):
+        return b""
+    start = at + 30 + int.from_bytes(data[at + 26:at + 28], "little") + int.from_bytes(data[at + 28:at + 30], "little")
+    raw = data[start:start + 4096]
+    if info.compress_type == zipfile.ZIP_STORED:
+        return raw[:4]
+    try:
+        return zlib.decompressobj(-15).decompress(raw, 4)
+    except zlib.error:
+        return b""
 
 
 def read_entry(archive, name, budget):
@@ -220,8 +255,9 @@ def _hwpx_text(paragraph):
     return "".join(parts)
 
 
-def _hwpx_objects(element, anchor, doc, container=None, counts=None):
-    """문단(칸) 안의 표·글상자·머리말·각주. 같은 종류 컨테이너는 container_index로 구별한다."""
+def _hwpx_objects(element, anchor, doc, container=None, counts=None, heading=True):
+    """문단(칸) 안의 표·글상자·머리말·각주. 같은 종류 컨테이너는 container_index로 구별한다.
+    heading이 거짓이면(캡션 안) 표의 머리글 상자 판정으로 바깥 본문 번호를 바꾸지 않는다."""
     counts = Counter() if counts is None else counts
     for child in element:
         name = local(child.tag)
@@ -232,25 +268,34 @@ def _hwpx_objects(element, anchor, doc, container=None, counts=None):
                 ref for item in child.iter() if (ref := item.get("binaryItemIDRef")))
             continue
         if name == "tbl":
-            _hwpx_table(child, anchor, doc)
+            _hwpx_table(child, anchor, doc, heading)
         elif name == "pic":
-            image = child.find(f".//{HC}img")
+            image = child.find(HC + "img")  # 그림 자신의 그림 참조만(캡션 등 하위 트리 안 그림은 따로)
             size = child.find(HP + "sz")
             spot = _hwpx_picture(doc, anchor, None if image is None else image.get("binaryItemIDRef"),
                                  None if size is None else (size.get("width"), size.get("height")), _cropped(child))
-            for caption in child.findall(HP + "caption"):  # 그림 캡션은 그림 위치에 잇는다
-                for index, paragraph in enumerate(caption.iter(HP + "p"), 1):
-                    location = {**spot, "container": "caption", "container_paragraph": index}
-                    doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
+            _hwpx_caption(child, spot, doc)  # 그림 캡션은 그림 위치에 잇는다
         elif name == "subList":
             kind = container or "other"
             counts[kind] += 1
             for index, paragraph in enumerate(child.findall(HP + "p"), 1):
                 location = {**anchor, "container": kind, "container_index": counts[kind], "container_paragraph": index}
                 doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
-                _hwpx_objects(paragraph, location, doc)
+                _hwpx_objects(paragraph, location, doc, heading=heading)
         else:
-            _hwpx_objects(child, anchor, doc, _CONTAINERS.get(name, container), counts)
+            _hwpx_objects(child, anchor, doc, _CONTAINERS.get(name, container), counts, heading)
+
+
+def _hwpx_caption(owner, anchor, doc):
+    """그림·표 캡션. 캡션 목록의 직속 문단만 읽고, 그 안 개체는 본문과 같이 다룬다(숨은 설명은 건너뜀)."""
+    index = 0
+    for caption in owner.findall(HP + "caption"):
+        for sub in caption.findall(HP + "subList"):
+            for paragraph in sub.findall(HP + "p"):
+                index += 1
+                location = {**anchor, "container": "caption", "container_paragraph": index}
+                doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
+                _hwpx_objects(paragraph, location, doc, heading=False)  # 캡션 안 표 제목은 본문 번호가 아니다
 
 
 def _number(value):
@@ -261,13 +306,15 @@ def _number(value):
 
 
 def _cropped(pic):
-    """잘라 낸 그림이면 "cropped". imgClip이 원본 크기(imgDim) 전체와 같을 때만 전체가 보인다."""
+    """그림 전체가 보인다고 확인되면 None, 아니면 "cropped". imgClip과 원본 크기(imgDim)가 모두 있고 자르기 사각형이
+    원본 전체(0, 0, 너비, 높이)와 같을 때만 확인된 것이다. 하나라도 없거나 값이 이상하면 가려진 영역을 OCR로
+    되살리지 않도록 잘린 것으로 본다."""
     clip, dim = pic.find(HP + "imgClip"), pic.find(HP + "imgDim")
-    if clip is None:
-        return None
+    if clip is None or dim is None:
+        return "cropped"
+    width, height = _number(dim.get("dimwidth")), _number(dim.get("dimheight"))
     box = [_number(clip.get(key)) for key in ("left", "top", "right", "bottom")]
-    full = None if dim is None else [0, 0, _number(dim.get("dimwidth")), _number(dim.get("dimheight"))]
-    return None if box == full else "cropped"
+    return None if width and height and width > 0 and height > 0 and box == [0, 0, width, height] else "cropped"
 
 
 def _hwpx_picture(doc, location, reference, size, hidden=None):
@@ -284,18 +331,19 @@ def _hwpx_picture(doc, location, reference, size, hidden=None):
         except Stop as error:
             if error.reason == "timeout":
                 raise
+            if error.reason == "zip_malformed":
+                doc.unreadable.add(href)  # 앞 4바이트 검사 뒤 전체를 읽다 드러난 손상(CRC·deflate)
+                doc.stats["zip_unreadable_entries"] = len(doc.unreadable)
+                doc.flags.add("zip_entry_unverified")
             return None  # 그림 하나가 깨지거나 크거나 그림 예산을 넘겨도 본문 판독은 계속한다
 
     return pdf.picture(doc, location, href or reference, load, base.hwp_size(*size) if size else None, hidden)
 
 
-def _hwpx_table(table, anchor, doc):
+def _hwpx_table(table, anchor, doc, heading=True):
     doc.tables += 1
     number = doc.tables
-    for caption in table.findall(HP + "caption"):
-        for index, paragraph in enumerate(caption.iter(HP + "p"), 1):
-            location = {**anchor, "table": number, "container": "caption", "container_paragraph": index}
-            doc.add("paragraph", _hwpx_text(paragraph), location, track=False)
+    _hwpx_caption(table, {**anchor, "table": number}, doc)
     cells = []
     for row in table.findall(HP + "tr"):
         for cell in row.findall(HP + "tc"):
@@ -311,14 +359,15 @@ def _hwpx_table(table, anchor, doc):
             paragraphs = [] if sub is None else sub.findall(HP + "p")
             cells.append((location, "\n".join(_hwpx_text(p).strip() for p in paragraphs), paragraphs,
                           (doc.media or {}).get("fills", {}).get(cell.get("borderFillIDRef"))))
-    box_heading(doc, [(loc["row"], loc["col"], text) for loc, text, _, _ in cells])
+    if heading:
+        box_heading(doc, [(loc["row"], loc["col"], text) for loc, text, _, _ in cells])
     for location, text, paragraphs, fill in cells:
         _cell(doc, text, location)
         if fill:  # 칸 배경 그림(도면·포스터 등). "크기에 맞추어"(TOTAL)가 아니면 일부만 보일 수 있다
             _hwpx_picture(doc, location, fill[0], None, None if fill[1] == "TOTAL" else "fill_mode")
         counts = Counter()  # 칸 안 여러 문단의 각주·글상자는 칸 단위로 센다
         for paragraph in paragraphs:
-            _hwpx_objects(paragraph, location, doc, counts=counts)
+            _hwpx_objects(paragraph, location, doc, counts=counts, heading=heading)
 
 
 def _cell(doc, text, location):
@@ -376,13 +425,16 @@ def _vanish(pr):
 
 
 def _style_vanish(table, style):
+    """스타일 계층(basedOn)의 숨김. Word는 스타일 안의 vanish를 켜고 끄는 전환으로 다루고, 스타일 안의 false는
+    물려받은 상태를 바꾸지 않는다. 겹쳐 켠 전환까지 따라 숨김을 풀면 숨긴 글자를 낼 수 있으므로, 계층 어디서든
+    켜져 있으면 숨김으로 본다(보이는 글자를 잃을 수는 있어도 숨긴 글자를 내지 않는다)."""
     seen = set()
     while style in table and style not in seen:  # basedOn 순환에도 멈춘다
         seen.add(style)
         own, style = table[style]
-        if own is not None:
-            return own
-    return None
+        if own:
+            return True
+    return False
 
 
 def _docx_blocks(container):
@@ -417,23 +469,24 @@ def _docx_text(element, styles, paragraph_style=None):
 
 
 def _hidden(run, styles, paragraph_style):
-    """글자의 숨김 여부: run의 명시값 → 문자 스타일(rStyle, basedOn 상속) → 단락 스타일 → 문서 기본값 순으로 정한다."""
+    """글자의 숨김 여부. run에 직접 지정한 값은 절대값이라 그대로 따르고, 없으면 문서 기본값·단락 스타일·
+    문자 스타일(rStyle) 계층 중 하나라도 켜져 있으면 숨김이다(스타일 안의 false는 숨김을 풀지 않는다)."""
     table, _, default = styles
     pr = run.find(W + "rPr")
     own = _vanish(pr)
     if own is not None:
         return own
     style = None if pr is None else pr.find(W + "rStyle")
-    for found in (_style_vanish(table, None if style is None else style.get(W + "val")),
-                  _style_vanish(table, paragraph_style), default):
-        if found is not None:
-            return found
-    return False
+    return bool(default) or _style_vanish(table, paragraph_style) or _style_vanish(
+        table, None if style is None else style.get(W + "val"))
 
 
 def _docx_table(table, anchor, doc, styles):
     doc.tables += 1
     number = doc.tables
+    style = table.find(f"{W}tblPr/{W}tblStyle")
+    if style is not None and _style_vanish(styles[0], style.get(W + "val")):
+        styles = (styles[0], styles[1], True)  # 표 스타일이 숨김이면 그 표 글자는 숨김(run에 직접 지정한 false만 보임)
     for row_no, row in enumerate(table.findall(W + "tr"), 1):
         before = row.find(f"{W}trPr/{W}gridBefore")
         col = 1 + max(0, (_number(before.get(W + "val")) or 0) if before is not None else 0)  # 행 앞 생략 열
@@ -481,23 +534,41 @@ def read_xlsx(archive, names, doc, budget):
         if path not in names:
             doc.reason = "xlsx_missing_sheet"
             continue
+        if sheet.get("state") in ("hidden", "veryHidden"):
+            doc.stats["hidden_sheets_skipped"] += 1  # 숨은 시트는 화면에 없으므로 내지 않는다
+            continue
         doc.stats["sheets"] += 1
         name = sheet.get("name")
-        hidden = sheet.get("state") in ("hidden", "veryHidden")
-        data = parse_xml(read_entry(archive, path, budget)).find(S + "sheetData")
-        row_no = 0
+        root = parse_xml(read_entry(archive, path, budget))
+        data = root.find(S + "sheetData")
+        hidden_columns = [(_number(col.get("min")) or 0, _number(col.get("max")) or 0) for col in root.iter(S + "col")
+                          if col.get("hidden") in ("1", "true")]
+        row_no, sure = 0, True
         for row in [] if data is None else data.findall(S + "row"):
-            row_no = _number(row.get("r")) or row_no + 1
+            cells = row.findall(S + "c")
+            refs = [re.fullmatch(r"([A-Z]{1,3})(\d+)", cell.get("r") or "") for cell in cells]
+            # 셀을 내기 전에 행 전체의 명시 주소(행의 r, 칸의 r)로 행 번호를 정한다. 서로 다르면 추정하지 않는다
+            rows = {int(match[2]) for match in refs if match} | ({_number(row.get("r"))} if _number(row.get("r")) else set())
+            if len(rows) == 1:
+                row_no, sure = rows.pop(), True
+            elif rows:
+                sure = False  # 같은 행 안의 명시 주소가 충돌한다: 주소 없는 칸의 위치를 비운다
+            else:
+                row_no += 1  # 주소가 하나도 없으면 앞 행 다음(앞 행이 미정이면 이 행도 미정)
+            if row.get("hidden") in ("1", "true"):
+                doc.stats["hidden_cells_skipped"] += len(cells)  # 숨긴 행
+                continue
+            explicit = {match[0] for match in refs if match}
             col_no = 0
-            for cell in row.findall(S + "c"):
-                ref = cell.get("r") or ""
-                match = re.fullmatch(r"([A-Z]{1,3})(\d+)", ref)
+            for cell, match in zip(cells, refs):
                 col_no = _column(match[1]) if match else col_no + 1
-                row_no = int(match[2]) if match else row_no  # 명시 셀에서 확정한 행을 뒤 셀 추론에 쓴다
+                if any(low <= col_no <= high for low, high in hidden_columns):
+                    doc.stats["hidden_cells_skipped"] += 1  # 숨긴 열
+                    continue
                 text, raw = _xlsx_value(cell, shared, dates, epoch)
-                location = {"sheet": name, "cell": ref if match else f"{_letters(col_no)}{row_no}"}
-                if hidden:
-                    location["hidden"] = True
+                guess = f"{_letters(col_no)}{row_no}" if sure else None
+                # 추정 주소가 같은 행의 명시 주소와 겹치면 추정 칸의 위치만 비운다
+                location = {"sheet": name, "cell": match[0] if match else None if guess in explicit else guess}
                 if raw is None:
                     doc.add("sheet_cell", text, location, track=False)
                 else:

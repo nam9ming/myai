@@ -19,6 +19,7 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 - **공개 자료(API):** 시민 API에는 실제 공지만 나온다. 수집 → AI 추출 → 사람 검토·승인 → 공개를 거친 것뿐이다. 공개 전에는 `503 PUBLIC_DATA_NOT_READY`다.
 - **배포 중 안내:** `receive.sh`는 백엔드를 다시 띄우는 동안만 `~/myai-deploy/.maintenance`를 두고, 끝나면(성공·실패·중단 모두) 지운다. Caddy는 백엔드에 연결하지 못한 시민 API 요청(502·504)을 표시가 있으면 `503 MAINTENANCE`, 없으면 `503 SERVICE_UNAVAILABLE`(둘 다 `retryable: true`, `Retry-After: 10`)로 바꿔 준다. 앱은 `MAINTENANCE`를 받으면 업데이트 중 패널을 보이고 스스로 다시 확인한다. 백엔드가 응답하면 이 안내를 거치지 않으므로 표시가 남아도 서비스를 막지 않는다. 웹 폴더를 잠깐 찾지 못하면 릴리스 밖의 `shared/maintenance.html`(외부 파일 없는 업데이트 중 화면, 다시 열리면 스스로 새로 고침)을 503으로 보인다. 웹 전용 배포는 `current` 링크를 원자적으로 바꿔 끊김이 없어 표시를 만들지 않는다.
 - **화면:** 웹은 `DATA_MODE=api` 빌드라 같은 출처의 시민 API를 부른다. 웹을 보내는 곳은 한 곳뿐이다(아래 [웹 전용 배포](#웹-전용-배포프런트-api-브랜치)). 지도 키(`map-config.js`)는 배포 때 저장소 비밀값 `KAKAO_MAP_JS_KEY`에서 넣는다.
+- **웹 파일 캐시:** 주소가 바뀌지 않는 파일은 Caddy가 `Cache-Control: no-cache`로 내어, 받을 때마다 원본에 다시 확인하게 한다. 진입 파일(`/`, `index.html`, `flutter_bootstrap.js`, `flutter_service_worker.js`, `version.json`)과 앱 자산(`/assets/*`: 분류 그림·글꼴)이 여기에 든다. 앱 코드(`main.dart.js`)·CanvasKit·지도 코드는 초기 로더가 내용 해시를 붙인 주소로 부르므로 배포하면 주소가 바뀐다. 앱 자산은 내용이 바뀌어도 주소가 같아서, 이 머리가 없던 2026-12-05 배포에서는 Cloudflare가 옛 분류 그림을 계속 내어 주었다(74개 중 30개, `cf-cache-status: HIT`). 그때처럼 옛 파일이 보이면 Cloudflare 대시보드에서 그 주소의 캐시를 지운다.
 
 ## 자동 배포 흐름
 
@@ -128,6 +129,7 @@ sudo /opt/homebrew/opt/caddy/bin/caddy reload --config /etc/caddy/Caddyfile
 
 ## 한계
 
+- Cloudflare를 거친 응답에서는 `no-cache`로 낸 `flutter_bootstrap.js`도 `cache-control: max-age=14400`으로 바뀌어 있었다(2026-12-05 확인). Cloudflare의 Browser Cache TTL 설정으로 보인다. 이 값이면 이미 파일을 받은 브라우저에는 앱 자산이 최대 4시간 옛 것으로 남을 수 있다. 대시보드에서 Browser Cache TTL을 'Respect Existing Headers'로 두면 브라우저도 원본의 `no-cache`를 따른다. 따로 만든 Cache Rule이 있으면 그 규칙이 우선할 수 있다. 설정을 바꾼 뒤 `curl -sI`로 `cache-control`과 `cf-cache-status`를 확인하고, 같은 그림 주소로 받은 본문의 해시가 배포한 파일과 같은지 본다.
 - 원본 인증서는 자체 서명이고 Cloudflare SSL은 `Full` 모드다. Cloudflare와 맥미니 사이 구간에서 원본 서버의 신원을 검증하지 않으므로 그 구간의 중간자 공격은 막지 못한다. 소유자가 2026-12-02에 이 방식을 골랐다. 올릴 때는 Cloudflare Origin CA 인증서를 `certs/origin.*`에 넣고 SSL을 `Full (strict)`로 바꾼다.
 
 - 실제 공지 공개(검토·승인·`local-publication`)는 맥미니 DB에 대해 따로 실행한다. 자동 배포에 포함하지 않는다.

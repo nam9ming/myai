@@ -56,8 +56,8 @@ def sniff(data):
             return "hwpml"  # 한글 XML 문서(.hml)
         if _html(head):
             return "html"  # 첨부 대신 받은 웹 화면(오류·로그인 안내 등)
-        if re.match(rb"<[A-Za-z?!]", head):
-            return "markup"  # XML·SVG·스크립트 등 마크업은 평문으로 읽지 않는다("<안내> …"는 평문)
+        if re.match(rb"</?[A-Za-z?!]", head):
+            return "markup"  # XML·SVG·스크립트·닫는 태그("</body>") 등 마크업은 평문으로 읽지 않는다("<안내> …"는 평문)
     if head.startswith(b"{\\rtf"):
         return "rtf"
     if _json_like(head, data):
@@ -83,11 +83,18 @@ def _html(head):
 
 
 def _json_like(head, data):
-    """JSON 모양: 첫 글자가 { 또는 [이고 다음 글자가 값의 시작({ [ " } ])이거나 끝 글자가 } 또는 ]다.
-    파서는 돌리지 않는다(깊이 겹친 [ 에서 RecursionError). 평문으로 내지 않는 쪽이 안전하다."""
+    """JSON 모양. 파서는 돌리지 않는다(깊이 겹친 [ 에서 RecursionError). head는 BOM과 앞 공백을 뗀 머리다.
+    develop 규칙에서 배열 조건만 좁힌다: 다음 글자가 값의 시작({ [ " } ] 또는 빈 것)이면 JSON, 객체는 끝 글자가 }이면
+    JSON, 배열은 끝 글자가 ]이고 첫 값이 숫자·-·true·false·null 꼴일 때만 JSON이다("[1, 2]", "[true, null]", "[1]").
+    "[1, 2차] 접수 일정", "[1] 신청 방법", "[안성시 공고] … [끝]"은 평문이다."""
     if head[:1] not in (b"{", b"["):
         return False
-    return head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b"") or data.rstrip()[-1:] in (b"}", b"]")
+    if head[1:].lstrip()[:1] in (b"{", b"[", b'"', b"}", b"]", b""):
+        return True
+    end = data.rstrip()[-1:]
+    if head[:1] == b"{":
+        return end == b"}"
+    return end == b"]" and bool(re.match(rb"\[\s*(?:-|\d|true|false|null)", head))
 
 
 def _is_text(data):
@@ -195,8 +202,14 @@ def _read(path, data, doc, budget, nested=False):
     """머리로 형식을 정하고 판독한다. 정한 형식은 doc.format에 남긴다(ZIP·OLE는 안을 연 뒤에)."""
     kind = sniff(data)
     if kind == "zip":
-        archive, names = office.open_zip(data, doc, budget)
+        archive, names, broken = office.open_zip(data, doc, budget)
         doc.format = office.zip_format(archive, names, budget)
+        if broken and doc.format == "zip":
+            _reject(archive, doc, "zip_malformed")  # 묶음은 읽지 못한 항목을 검사할 수 없어 거부한다(실행 파일일 수 있음)
+        if broken:  # 문서 안 깨진 항목(그림 등): 읽을 때 그 항목만 실패. 내용을 검사하지 못했으므로 ok가 아니다
+            doc.unreadable |= broken
+            doc.stats["zip_unreadable_entries"] = len(doc.unreadable)
+            doc.flags.add("zip_entry_unverified")
         reader = {"hwpx": office.read_hwpx, "docx": office.read_docx, "xlsx": office.read_xlsx}.get(doc.format)
         if reader:
             reader(archive, names, doc, budget)
@@ -238,7 +251,7 @@ def _read_bundle(archive, doc, budget):
     해제 총량(Budget)·텍스트·블록 수 상한은 묶음 전체가 함께 쓴다.
     """
     if doc.flags & {"embedded_executable", "macro"}:
-        raise Stop("zip_executable")
+        _reject(archive, doc, "zip_executable")
     doc.entries, accepted = [], []  # 항목 블록은 묶음 판정(매크로·실행 파일)이 끝난 뒤에 채택·전송한다
     for index, info in enumerate(archive.infolist(), 1):
         if info.is_dir():
@@ -248,9 +261,18 @@ def _read_bundle(archive, doc, budget):
         sub = Doc(doc.deadline, None, prefix={"entry": name, "entry_index": index},
                   prior=len(doc.blocks) + sum(len(blocks) for blocks in accepted))
         sub.size = doc.size
-        stop = None
+        stop, data = None, None
         try:
-            _read(None, office.read_entry(archive, info.filename, budget), sub, budget, nested=True)
+            data = office.read_entry(archive, info.filename, budget)
+        except Stop as error:
+            if error.reason == "zip_malformed":
+                _reject(archive, doc, "zip_malformed")  # 앞 4바이트 검사 뒤 드러난 손상: 묶음은 검사 못 한 항목을 받지 않는다
+            stop = error  # 크기·예산 상한 등은 그 항목의 결과로 남기고 다른 항목은 계속 읽는다
+            # 끝까지 읽지 못한 항목은 형식·매크로·중첩 ZIP 검사를 받지 못했다. 검사 통과로 치지 않고 표시한다(블록은 없다).
+            sub.flags.add("zip_entry_unverified")
+        try:
+            if data is not None:
+                _read(None, data, sub, budget, nested=True)
         except Stop as error:
             stop = error
         except Exception as error:
@@ -268,7 +290,7 @@ def _read_bundle(archive, doc, budget):
         doc.tools.update(sub.tools)
         doc.ocr_quality += [{**quality, "entry": name} for quality in sub.ocr_quality]
         if sub.flags & {"embedded_executable", "macro"}:
-            raise Stop("zip_executable")  # 묶음 안 문서의 매크로·실행 파일: 어떤 항목의 블록도 내지 않는다
+            _reject(archive, doc, "zip_executable")  # 묶음 안 문서의 매크로·실행 파일
         if stop and stop.reason in _BUNDLE_FATAL:
             _adopt(doc, accepted)  # 여기까지 읽은 항목은 각각 판정을 마쳤다
             raise stop
@@ -277,6 +299,19 @@ def _read_bundle(archive, doc, budget):
         raise Stop("zip_no_documents", "unsupported")  # 읽을 문서가 하나도 없는 묶음
     if any(entry["status"] != "ok" for entry in doc.entries):
         doc.reason = "entry_incomplete"
+
+
+def _reject(archive, doc, reason):
+    """묶음 전체를 거부한다. 어떤 항목의 블록도 내지 않으므로, 중앙 디렉터리의 모든 항목(아직 읽지 않은 것 포함)을
+    같은 상태·블록 0개로 적는다."""
+    known = {entry["index"]: entry for entry in doc.entries or []}
+    doc.entries = []
+    for index, info in enumerate(archive.infolist(), 1):
+        if not info.is_dir():
+            entry = known.get(index) or {"name": entry_name(info), "index": index, "format": None, "flags": [],
+                                         "unread_pages": None, "duplicate_pages": None}
+            doc.entries.append({**entry, "status": "failed", "reason": reason, "blocks": 0})
+    raise Stop(reason)
 
 
 def _adopt(doc, accepted):
@@ -288,17 +323,28 @@ def _adopt(doc, accepted):
 
 
 def _finish(stop, doc):
-    """판독 결과의 (status, reason). 글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
+    """판독 결과의 (status, reason). ok는 모든 내용을 검사해 근거로 쓸 수 있는 글자로 읽었을 때만이다. 문서(ZIP) 안
+    항목을 검사하지 못했거나(zip_entry_unverified), 그림 속 글자를 읽지 못했거나(picture_text_unread), OCR한 쪽·그림에서
+    쓸 만한 줄을 얻지 못했으면(ocr_unusable) partial이고, 글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
     reason = stop.reason if stop else doc.reason
+    if not stop and doc.stats.get("tool_output_truncated"):
+        reason = "tool_output_limit"  # 도구 출력이 상한에서 잘렸다(뒤의 OCR 누락 사유가 덮지 않게. 누락 쪽은 unread_pages)
     if stop and stop.status:
         return stop.status, reason
     text = any(block["text"] for block in doc.blocks)
+    unread = any(count for key, count in doc.stats.items() if key.startswith("pictures_unread_"))
     if not reason:
+        if doc.stats.get("zip_unreadable_entries"):  # 문서 안에 검사하지 못한 항목이 있다(글자가 없어도 no_text보다 먼저)
+            return ("partial" if text else "unsupported"), "zip_entry_unverified"
+        if text and unread:
+            return "partial", "picture_text_unread"
+        if text and any(quality["nothing_usable"] for quality in doc.ocr_quality):
+            return "partial", "ocr_unusable"
         if text:
             return "ok", None
         if doc.stats.get("pictures_unread_model"):
             return "unsupported", "ocr_model_missing"  # 그림만 든 문서인데 OCR 모델이 없다
-        if any(count for key, count in doc.stats.items() if key.startswith("pictures_unread_")):
+        if unread:
             return "unsupported", "picture_text_unread"
         return "unsupported", "no_text"  # 읽었지만 글자가 없다
     if text:
@@ -316,8 +362,12 @@ def read_isolated(path, name=None, seconds=DEFAULT_SECONDS):
     command = [sys.executable, "-I", str(WORKER), str(path), name, str(seconds)]
     # 작업자·도구의 임시 파일은 부모가 data/private 아래 만든 작업 폴더에만 두고, 묶음을 끈 뒤 부모가 지운다
     job = tempfile.mkdtemp(prefix="reading-job-", dir=base.work_root())
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-                               env={**os.environ, "TMPDIR": job, "MYAI_READING_WORK": job})
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+                                   env={**os.environ, "TMPDIR": job, "MYAI_READING_WORK": job})
+    except BaseException:
+        shutil.rmtree(job, ignore_errors=True)  # 작업자를 띄우지 못해도 작업 폴더를 남기지 않는다
+        raise
     expired = threading.Event()
 
     def kill():

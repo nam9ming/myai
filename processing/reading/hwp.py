@@ -323,9 +323,13 @@ def _walk(node):
 
 
 def _find(node, tag):
+    """그리기 개체의 모양 레코드 아래에서만 찾는다. 글상자 등 글 내용(리스트·문단) 아래로는 내려가지 않는다:
+    그 안의 그림은 그 문단을 읽을 때 자기 위치로 따로 다루고, 숨은 설명(tcmt) 안의 그림을 바깥 그림으로 잡지 않는다."""
     for child in node[3]:
         if child[0] == tag:
             return child
+        if child[0] in (LIST_HEADER, PARA_HEADER):
+            continue
         found = _find(child, tag)
         if found is not None:
             return found
