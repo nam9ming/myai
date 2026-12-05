@@ -80,10 +80,15 @@ _KINDS = {
 
 
 def page_kind(url: str) -> str:
-    """원문 주소의 게시판·페이지 종류. 안성시 누리집 밖은 호스트 이름을 쓴다."""
+    """원문 주소의 게시판·페이지 종류. 안성시 누리집 밖은 호스트 이름을 쓴다.
+
+    게시판 종류와 같은 이름의 외부 호스트(`https://event-api/…`)는 그 종류로 보지 않는다(행사 보관본 연결 등은
+    공식 호스트와 경로가 맞을 때만).
+    """
     parts = urlsplit(url)
     if parts.hostname != "www.anseong.go.kr":
-        return parts.hostname or "unknown"
+        host = parts.hostname or "unknown"
+        return "기타 호스트" if host in _KINDS.values() or host == "other" else host
     return _KINDS.get(parts.path, "other")
 
 
@@ -173,10 +178,14 @@ def _is_json(raw: bytes) -> bool:
     if len(raw) > 1024 * 1024:
         return False
     try:
-        json.loads(raw.decode("utf-8-sig"))
-    except ValueError:  # UnicodeDecodeError·JSONDecodeError
+        json.loads(raw.decode("utf-8-sig"), parse_constant=_reject_constant)
+    except ValueError:  # UnicodeDecodeError·JSONDecodeError·비표준 상수
         return False
     return True
+
+
+def _reject_constant(name: str):
+    raise ValueError(f"표준 JSON이 아닌 상수 {name}")
 
 
 def detect_format(raw: bytes) -> str:
@@ -278,10 +287,35 @@ _HIDDEN_DECLARATIONS = {("display", "none"), ("visibility", "hidden"), ("visibil
                         ("content-visibility", "hidden")}
 
 
+def _declarations(style: str) -> list[str]:
+    """style 속성을 선언으로 나눈다. 따옴표 밖의 CSS 주석만 빼고, 따옴표 안의 `;`·`/*`는 글자로 둔다."""
+    declarations, current, quote, index = [], [], None, 0
+    while index < len(style):
+        char = style[index]
+        if quote is not None:
+            current.append(style[index:index + 2] if char == "\\" else char)
+            index += 2 if char == "\\" else 1
+            quote = None if char == quote else quote
+            continue
+        if style.startswith("/*", index):
+            end = style.find("*/", index + 2)
+            index = len(style) if end < 0 else end + 2
+            current.append(" ")
+            continue
+        if char == ";":
+            declarations.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+            quote = char if char in "'\"" else None
+        index += 1
+    return [*declarations, "".join(current)]
+
+
 def _hidden_style(style: str) -> bool:
     """style 속성의 선언 가운데 화면에서 감추는 것이 있는지 본다. CSS 주석은 빼고 속성 이름은 정확히 맞춘다
     (`--display:none` 같은 사용자 정의 속성은 감추지 않는다)."""
-    for declaration in re.sub(r"/\*.*?\*/", " ", style, flags=re.S).split(";"):
+    for declaration in _declarations(style):
         name, _, value = declaration.partition(":")
         if (name.strip().lower(), value.split("!")[0].strip().lower()) in _HIDDEN_DECLARATIONS:
             return True
@@ -376,6 +410,8 @@ class _LinkParser(HTMLParser):
         if self.skip is not None:
             self.skip[1] += tag == self.skip[0]
             return
+        if tag == "a":
+            self._close_anchor()  # 브라우저는 열린 링크 안의 새 `<a>`에서 앞 링크를 닫는다(`<a …/>`도 여는 태그다).
         names = {*(values.get("class") or "").lower().split(), (values.get("id") or "").lower()}
         hidden = ("hidden" in values or (values.get("aria-hidden") or "").lower() == "true"
                   or _hidden_style(values.get("style") or ""))
@@ -389,7 +425,7 @@ class _LinkParser(HTMLParser):
             url = _joined(self.page_url, source) if "imgView.do?" in source else _content_url(self.page_url, source)
             if url is not None:
                 self._add("image", url, " ".join((values.get("alt") or "").split()) or None)
-        elif tag == "a" and self.anchor is None and (link := self._link(values)) is not None:
+        elif tag == "a" and (link := self._link(values)) is not None:
             self.anchor = (link[0], [], link[1])
 
     def handle_startendtag(self, tag, attrs):
@@ -408,7 +444,11 @@ class _LinkParser(HTMLParser):
             if self.skip[1] == 0:
                 self.skip = None
             return
-        if tag == "a" and self.anchor is not None:
+        if tag == "a":
+            self._close_anchor()
+
+    def _close_anchor(self) -> None:
+        if self.anchor is not None:
             url, parts, extra = self.anchor
             self.anchor = None
             self._add("attachment", url, " ".join("".join(parts).split()) or None, **extra)
@@ -1002,40 +1042,60 @@ def _bounded(path: Path) -> bytes:
         return stream.read(MAX_BYTES + 1)
 
 
-def _event_archive(directory: Path) -> tuple[dict[int, Path], list[dict]]:
-    pages = {int(path.stem.removeprefix("page-")): path for path in directory.glob("page-*.json")
-             if re.fullmatch(r"page-[1-9][0-9]*", path.stem)}
+def _read_archive(directory: Path | None, pattern: str) -> dict[str, bytes] | None:
+    """보관 묶음 파일을 이름순으로 한 번만, 원문 상한+1바이트까지 읽는다. 제목 대조·스냅숏 해시·원문 복사에 이 바이트를
+    함께 쓰므로 읽는 사이에 파일이 바뀌어도 서로 어긋나지 않는다(상한을 넘은 파일은 넘은 상태로 고정된다)."""
+    if directory is None:
+        return None
+    return {path.name: _bounded(path) for path in sorted(directory.glob(pattern))}
+
+
+def _event_archive(files: dict[str, bytes]) -> tuple[dict[str, bytes], list[dict]]:
+    """행사 보관 쪽(page-N.json)과 제목 대조에 쓰는 전체 행. 모든 쪽을 대조에 쓰므로 상한을 넘거나 성공 응답·목록
+    형식이 아닌 쪽이 있으면 쓰기 전에 멈춘다."""
+    pages = {name: raw for name, raw in files.items() if re.fullmatch(r"page-[1-9][0-9]*\.json", name)}
     rows = []
-    for path in pages.values():
-        raw = _bounded(path)
+    for name, raw in pages.items():
         if len(raw) > MAX_BYTES:
-            raise ValueError(f"행사 보관 쪽 {path.name}이 허용 크기를 초과했습니다.")
-        rows += json.loads(raw).get("list", [])
+            raise ValueError(f"행사 보관 쪽 {name}이 허용 크기를 초과했습니다.")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or data.get("success") is not True or not isinstance(data.get("list"), list):
+            raise ValueError(f"행사 보관 쪽 {name}이 성공 응답이 아니거나 목록 형식이 아닙니다.")
+        rows += data["list"]
     return pages, rows
 
 
-def _archive_digest(directory: Path | None, pattern: str) -> str | None:
-    """보관 묶음의 파일 이름·내용 해시. 첫 실행에 고정하고 이어 받을 때 대조한다(행사 제목 대조는 다른 쪽도 읽는다)."""
-    if directory is None:
+def _archive_digest(files: dict[str, bytes] | None) -> str | None:
+    """보관 묶음의 파일 이름·내용(상한+1바이트까지 읽은 바이트) 해시. 첫 실행에 고정하고 이어 받을 때 대조한다."""
+    if files is None:
         return None
     digest = hashlib.sha256()
-    for path in sorted(directory.glob(pattern)):
-        with path.open("rb") as stream:
-            digest.update(path.name.encode("utf-8") + b"\0" + hashlib.file_digest(stream, "sha256").digest())
+    for name, raw in files.items():
+        digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(raw).digest())
     return digest.hexdigest()
 
 
-def _archive_path(kind: str, url: str, event_pages: dict[int, Path], welfare_archive: Path | None) -> Path | None:
-    """apiKey가 필요하거나 스크립트로 그려지는 원문은 공개본을 만든 보관 원본(행사 API 쪽·복지 API 상세)을 읽는다."""
+def _archived_source(kind: str, url: str, archives: dict) -> tuple[Path, bytes]:
+    """apiKey가 필요하거나 스크립트로 그려지는 원문은 공개본을 만든 보관 원본(행사 API 쪽·복지 API 상세)을 쓴다.
+
+    archives는 {종류: (보관 폴더, 읽어 둔 파일 바이트)}다. 찾을 수 없으면 사유를 담은 ValueError.
+    """
+    directory, files = archives[kind]
     query = parse_qs(urlsplit(url).query)
     if kind == "event-api":
         number = query.get("currentPage", [""])[0]
-        return event_pages.get(int(number)) if number.isdigit() else None
-    service = query.get("wlfareInfoId", [""])[0]
-    if welfare_archive is None or re.fullmatch(r"WLF[0-9]{8}", service) is None:
-        return None
-    path = welfare_archive / f"detail-{service}.xml"
-    return path if path.is_file() else None
+        if re.fullmatch(r"[1-9][0-9]{0,5}", number) is None:  # ASCII 십진수만(`²`도 isdigit()은 통과한다)
+            raise ValueError("행사 원문 주소의 쪽 번호가 올바르지 않습니다.")
+        name = f"page-{number}.json"
+    else:
+        service = query.get("wlfareInfoId", [""])[0]
+        name = f"detail-{service}.xml" if re.fullmatch(r"WLF[0-9]{8}", service) else None
+    if files is None or name not in files:
+        raise ValueError("보관 원본이 없습니다.")
+    return directory / name, files[name]
 
 
 def _board(url: str) -> str | None:
@@ -1059,16 +1119,19 @@ def _keep_page(out: OutputDir, page: dict, raw: bytes) -> dict:
     return {**page, "raw": raw}
 
 
-def _stored_page(out: OutputDir, url: str) -> dict | None:
-    """색인(pages.jsonl)에 적기 전에 멈춰 남은 그 주소의 원문 바이트가 있으면 기록을 되살린다."""
+def _stored_page(out: OutputDir, url: str, archives: dict) -> dict | None:
+    """색인(pages.jsonl)에 적기 전에 멈춰 남은 그 주소의 원문 바이트가 있으면 기록을 되살린다(보관 원본이면 그 경로도)."""
     for extension in ("html", "json", "xml"):
         name = f"{_page_stem(url)}.{extension}"
         raw = out.read("pages", name, MAX_BYTES)
         if raw is not None:
             board = _board(url)
-            return {"official_url": url, "board": board, "reason": None, "file": f"pages/{name}",
-                    "status": "archived" if board in ("event-api", WELFARE_HOST) else "fetched",
-                    "sha256": hashlib.sha256(raw).hexdigest(), "fetched_at": None}
+            record = {"official_url": url, "board": board, "reason": None, "file": f"pages/{name}",
+                      "status": "archived" if board in archives else "fetched",
+                      "sha256": hashlib.sha256(raw).hexdigest(), "fetched_at": None}
+            if board in archives:
+                record["archive"] = str(_archived_source(board, url, archives)[0])
+            return record
     return None
 
 
@@ -1082,7 +1145,7 @@ def _fixed_page(out: OutputDir, record: dict) -> dict:
     return {**record, "raw": raw}
 
 
-def _page(url: str, out: OutputDir, rules: dict, fetch, sleep, archives: tuple, log) -> dict:
+def _page(url: str, out: OutputDir, rules: dict, fetch, sleep, archives: dict, log) -> dict:
     page = {"official_url": url, "board": _board(url), "status": None, "reason": None, "file": None, "sha256": None,
             "fetched_at": None}
     try:
@@ -1090,11 +1153,11 @@ def _page(url: str, out: OutputDir, rules: dict, fetch, sleep, archives: tuple, 
     except ValueError:
         return {**page, "status": "page_failed", "reason": "원문 주소를 해석할 수 없습니다."}
     kind = page["board"]
-    if kind in ("event-api", WELFARE_HOST):
-        path = _archive_path(kind, url, *archives)
-        if path is None:
-            return {**page, "status": "page_failed", "reason": "보관 원본이 없습니다."}
-        raw = _bounded(path)
+    if kind in archives:
+        try:
+            path, raw = _archived_source(kind, url, archives)
+        except ValueError as error:
+            return {**page, "status": "page_failed", "reason": str(error)}
         if len(raw) > MAX_BYTES:
             return {**page, "status": "page_failed", "reason": "보관 원본이 허용 크기를 초과했습니다."}
         return _keep_page(out, {**page, "status": "archived", "archive": str(path)}, raw)
@@ -1187,11 +1250,14 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
     """
     event_archive = Path(os.path.abspath(event_archive))
     welfare_archive = Path(os.path.abspath(welfare_archive)) if welfare_archive else None
-    event_pages, event_rows = _event_archive(event_archive)  # 상한을 넘는 쪽이 있으면 쓰기 전에 멈춘다.
+    event_files = _read_archive(event_archive, "page-*.json")
+    welfare_files = _read_archive(welfare_archive, "detail-*.xml")
+    event_pages, event_rows = _event_archive(event_files)  # 읽을 수 없는 쪽이 있으면 쓰기 전에 멈춘다.
+    archives = {"event-api": (event_archive, event_pages), WELFARE_HOST: (welfare_archive, welfare_files)}
     settings = {"extra_urls": list(extra_urls), "event_archive": str(event_archive),
-                "event_archive_sha256": _archive_digest(event_archive, "page-*.json"),
+                "event_archive_sha256": _archive_digest(event_files),
                 "welfare_archive": str(welfare_archive) if welfare_archive else None,
-                "welfare_archive_sha256": _archive_digest(welfare_archive, "detail-*.xml")}
+                "welfare_archive_sha256": _archive_digest(welfare_files)}
     started = _now()
     snapshot = out.read(None, "snapshot.json", 1024 * 1024)
     if snapshot is None:
@@ -1202,7 +1268,10 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         out.write(None, "notices.json", document_raw)
         out.write(None, "snapshot.json", json.dumps({**settings, "created_at": started}, ensure_ascii=False).encode())
     else:
-        if {key: json.loads(snapshot).get(key) for key in settings} != settings:
+        fixed = json.loads(snapshot)
+        if "event_archive_sha256" not in fixed:  # develop 0063e69가 만든 스냅숏(보관 묶음 해시 없음). 이행하지 않는다.
+            raise ValueError("이전 형식의 스냅숏이라 이어 받을 수 없습니다. 새 폴더로 다시 수집하세요.")
+        if {key: fixed.get(key) for key in settings} != settings:
             raise ValueError("이 폴더는 다른 --extra-url·보관 묶음(경로·내용)으로 시작했습니다. 같은 설정으로 이어 받거나 "
                              "새 폴더를 쓰세요.")
         document_raw = out.read(None, "notices.json", 64 * 1024 * 1024)
@@ -1214,12 +1283,11 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
     rows = read_manifest(out)
     done = {_group(row) for row in rows}
     pending = [entry for entry in entries if _group(entry) not in done]
-    if not pending and snapshot is not None:
+    if not pending and snapshot is not None and out.exists(None, "manifest.jsonl"):
         raise ValueError("이미 끝난 폴더입니다. 다시 받으려면 새 폴더를 쓰세요.")
     page_records: dict[str, dict] = {}
     for record in _read_jsonl(out, "pages.jsonl"):
         page_records.setdefault(record["official_url"], record)
-    archives = (event_pages, welfare_archive)
     pages: dict[str, dict] = {}
     downloads: dict[str, dict] = {}  # 같은 실행에서 실제로 받은 응답만 주소별로 공유한다.
     for entry in pending:
@@ -1227,7 +1295,7 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
             continue
         url = entry["official_url"]
         if url not in pages:
-            record = page_records.get(url) or _stored_page(out, url)
+            record = page_records.get(url) or _stored_page(out, url, archives)
             pages[url] = _fixed_page(out, record) if record else _page(url, out, rules, fetch, sleep, archives, log)
             if url not in page_records:  # 주소마다 첫 기록만 덧붙인다.
                 page_records[url] = {key: value for key, value in pages[url].items() if key != "raw"}
