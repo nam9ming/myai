@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import kr.ac.myai.backend.exception.ApiException;
+import kr.ac.myai.backend.importing.CitizenAttachmentRules;
 import kr.ac.myai.backend.importing.ImportException;
 import kr.ac.myai.backend.importing.ReviewedImportReader;
 import kr.ac.myai.backend.logging.PublicRequestLogContext;
@@ -63,7 +64,7 @@ public class CitizenNoticeService {
     private static final Pattern OTHER_CITY = Pattern.compile("(수원|성남|의정부|안양|부천|광명|평택|동두천|안산|고양|과천|구리|남양주|오산|시흥|군포"
             + "|의왕|하남|용인|파주|이천|김포|화성|광주|양주|포천|여주|천안|아산|청주|세종|서울)시|(연천|가평|양평|진천|음성)군");
     // 변경 피드에서 대표로 먼저 보일 필드 순서. 나머지는 계약 순서.
-    private static final List<String> CHANGE_PRIORITY = List.of("application_period", "occurrences", "locations", "cost");
+    private static final List<String> CHANGE_PRIORITY = List.of("application_period", "occurrences", "other_periods", "locations", "cost");
     private final PublicSnapshotRepository repository;
     private final CitizenGeocodeRepository geocodes;
     private final CitizenPublicationContent citizens;
@@ -101,9 +102,9 @@ public class CitizenNoticeService {
         var texts = new LinkedHashMap<String, List<String>>();
         var keys = new LinkedHashSet<String>();
         for (var notice : selected.path("notices")) {
-            var list = known(notice.path("locations"));
+            var list = mapped(notice.path("locations"));
             texts.put(notice.path("event_id").textValue(), list);
-            for (var text : list) keys.add(sha(text));
+            for (var text : list) if (text != null) keys.add(sha(text));
         }
         // 반입 정보를 먼저 읽고 그 반입의 행만 읽어, 응답의 좌표와 반입 정보가 항상 같은 반입이다.
         var latest = geocodes == null ? java.util.Optional.<CitizenGeocodeRepository.GeocodeImport>empty() : geocodes.currentImport();
@@ -142,8 +143,9 @@ public class CitizenNoticeService {
             var places = mapper.createArrayNode();
             int index = 0;
             for (var text : texts.get(eventId)) {
-                var geocode = found.get(sha(text));
                 index++;
+                if (text == null) continue;
+                var geocode = found.get(sha(text));
                 if (geocode == null || !"matched".equals(geocode.status())) { unresolved++; continue; }
                 places.addObject().put("place_id", UUID.nameUUIDFromBytes((eventId + "#" + index + "#" + text).getBytes(StandardCharsets.UTF_8)).toString())
                         .put("location_text", text).put("latitude", geocode.latitude()).put("longitude", geocode.longitude())
@@ -284,11 +286,15 @@ public class CitizenNoticeService {
 
     private ArrayNode fields(JsonNode before, JsonNode after) {
         var names = new ArrayList<>(ReviewedImportReader.CITIZEN_FIELDS.subList(0, 14));
+        // 첨부의 판독·공개 상태는 비교하지 않는다(상세 이력에만 남는다). 그 밖의 기간은 어느 기간의 값이 바뀔 때만 변경으로 본다.
+        names.add("other_periods");
         names.sort(Comparator.comparingInt(name -> { int at = CHANGE_PRIORITY.indexOf(name); return at < 0 ? CHANGE_PRIORITY.size() : at; }));
         var result = mapper.createArrayNode();
         for (var name : names) {
             JsonNode was = value(before.path(name), name), now = value(after.path(name), name);
-            if (Objects.equals(was, now)) continue;
+            // 그 밖의 기간은 값 목록으로 견준다. 표시 줄은 쉼표가 든 값 하나와 값 둘을 구분하지 못한다.
+            boolean same = name.equals("other_periods") ? periods(before.path(name)).equals(periods(after.path(name))) : Objects.equals(was, now);
+            if (same) continue;
             var item = result.addObject().put("field", name);
             item.set("before", was);
             item.set("after", now);
@@ -297,9 +303,37 @@ public class CitizenNoticeService {
     }
 
     private JsonNode value(JsonNode field, String name) {
+        if (name.equals("other_periods")) {
+            // 기간마다 '용도: 값' 한 줄로 둔다. 값을 모두 이어 붙이면 날짜가 다른 기간으로 옮겨 가도 전후가 같아 보인다.
+            // 키 생략·null·빈 목록·값 없는 기간은 모두 null이라 확인 상태만 바뀐 경우는 변경이 아니다.
+            var values = mapper.createArrayNode();
+            for (var period : periods(field)) values.add(period.getKey() + ": " + String.join(", ", period.getValue()));
+            return values.isEmpty() ? mapper.nullNode() : values;
+        }
         // title·categories는 값 자체, 12사실은 FieldValue의 value만 비교·표시한다.
         JsonNode value = name.equals("title") || name.equals("categories") ? field : field.path("value");
         return value.isMissingNode() ? mapper.nullNode() : value.deepCopy();
+    }
+
+    /** 그 밖의 기간에서 확정한 값이 있는 기간만, (용도, 값 목록)으로. */
+    private List<Map.Entry<String, List<String>>> periods(JsonNode field) {
+        var result = new ArrayList<Map.Entry<String, List<String>>>();
+        for (var period : field) {
+            var texts = known(period);
+            if (!texts.isEmpty()) result.add(Map.entry(period.path("purpose").asText(), texts));
+        }
+        return result;
+    }
+
+    /** 지도 핀과 동네 산정에 쓸 장소. 용도 쌍이 있으면 행사장·사업 대상지만 남기고 접수처·제출처 자리는 null로 둔다(place_id 순번 유지). */
+    private List<String> mapped(JsonNode locations) {
+        var result = known(locations);
+        JsonNode pairs = locations.path("place_purposes");
+        // 쌍이 없는 기존 공개본은 지금처럼 모든 장소를 쓴다. 용도를 추정하지 않는다.
+        for (int i = 0; i < result.size() && i < pairs.size(); i++) {
+            if (!CitizenAttachmentRules.MAP_CODES.contains(pairs.get(i).path("code").asText())) result.set(i, null);
+        }
+        return result;
     }
 
     private List<String> known(JsonNode field) {
@@ -315,7 +349,10 @@ public class CitizenNoticeService {
 
     public JsonNode list(UUID snapshotId) {
         JsonNode selected = select(snapshotId, new Reads(HISTORY_BYTES));
-        return envelope(selected, shared.select(selected, "created_at data_kind mode timezone notice_count notices sources"));
+        var data = shared.select(selected, "created_at data_kind mode timezone notice_count notices sources");
+        // 첨부 목록은 상세에만 싣는다.
+        for (var notice : data.path("notices")) ((ObjectNode) notice).remove("attachments");
+        return envelope(selected, data);
     }
 
     public JsonNode notice(UUID eventId, UUID snapshotId, Long beforeVersion, int limit) {

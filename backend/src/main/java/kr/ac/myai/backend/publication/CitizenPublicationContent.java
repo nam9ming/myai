@@ -3,6 +3,7 @@ package kr.ac.myai.backend.publication;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import kr.ac.myai.backend.importing.CitizenAttachmentRules;
 import kr.ac.myai.backend.importing.ImportException;
 import kr.ac.myai.backend.importing.ReviewedImportReader;
 import kr.ac.myai.backend.repository.PublicationRepository;
@@ -26,6 +27,9 @@ public class CitizenPublicationContent {
     private static final String NOTICE_FIELDS = "event_id revision_id title categories " + FACTS + " source_version_ids document_links relations evidence";
     private static final String SOURCE_FIELDS = "document_id document_version_id publisher official_url title official_number published_date collected_at text_sha256 last_verified_at latest_check_attempt_at check_result";
     private static final String RELATION_FIELDS = "from_document_id to_document_id type reason created_at";
+    // 첨부 근거 계약의 선택 키. 없는 공개본은 지금과 똑같이 읽히고, 있으면 값·참조를 CitizenAttachmentRules로 검증한다.
+    private static final String NOTICE_OPTIONAL = "attachments other_periods";
+    private static final String FIELD_OPTIONAL = "purpose check_note";
     private final PublicationContent shared;
     private final ObjectMapper mapper;
 
@@ -43,6 +47,7 @@ public class CitizenPublicationContent {
         var revisionIds = root.putArray("revision_ids");
         var notices = root.putArray("notices");
         Set<String> used = new HashSet<>();
+        Set<String> restricted = new HashSet<>();
         Set<String> selected = new HashSet<>();
         for (var row : revisions.stream().sorted(Comparator.comparing(PublicationRepository.Revision::eventId)).toList()) {
             check(row.payload().getBytes(StandardCharsets.UTF_8).length <= LIMIT, "revision");
@@ -54,19 +59,23 @@ public class CitizenPublicationContent {
                     && row.status().equals("approved") && row.intent().equals("public") && selected.add(row.id()), "revision");
             var revision = payload.path("revision");
             var facts = payload.path("event");
-            var notice = shared.select(revision, "event_id revision_id title categories " + FACTS + " source_version_ids");
-            notice.set("document_links", shared.select(facts, "document_links").get("document_links"));
-            var relations = notice.putArray("relations");
-            check(facts.path("relations").isArray(), "relations");
-            for (var relation : facts.path("relations")) relations.add(shared.select(relation, RELATION_FIELDS));
-            var evidenceIds = ReviewedImportReader.citizenEvidenceIds(facts, revision);
-            var evidence = notice.putArray("evidence");
-            for (var item : payload.path("evidence")) if (evidenceIds.contains(item.path("evidence_id").asText())) evidence.add(item.deepCopy());
+            // 공개 제한 문서는 검토본에만 있고 공개본에는 ID도 남지 않는다. 그래서 검토본과의 대조는 발행 시점인 여기서만 할 수 있다.
+            CitizenAttachmentRules.review(revision, this::check);
+            var documentOf = new HashMap<String, String>();
+            for (var sourceId : revision.path("source_version_ids")) {
+                var view = documents.get(sourceId.asText());
+                check(view != null, "source_version_ids");
+                documentOf.put(sourceId.asText(), view.original().id());
+            }
+            var notice = CitizenAttachmentRules.project(facts, revision, payload.path("evidence"), documentOf, this::check);
+            revision.path("restricted_document_version_ids").forEach(version -> restricted.add(version.asText()));
             for (String sourceId : ids(notice, "source_version_ids", true, true)) used.add(sourceId);
             revisionIds.add(row.id());
             notices.add(notice);
         }
         check(selected.equals(requested), "revision_ids");
+        // 같은 문서 버전을 한 공지는 제한하고 다른 공지는 공개하면 제한이 무의미하다. 공개 결정은 문서 버전 단위로 하나여야 한다.
+        for (String version : restricted) located("document_version_id=" + version, () -> check(!used.contains(version), "restricted_document_version_ids"));
         var sources = root.putArray("sources");
         for (String versionId : used.stream().sorted().toList()) {
             var view = documents.get(versionId);
@@ -87,8 +96,24 @@ public class CitizenPublicationContent {
         String canonical = root.toString();
         var snapshot = new PublicationRepository.Snapshot(id, "current", null, canonical,
                 ReviewedImportReader.sha256(canonical.getBytes(StandardCharsets.UTF_8)), command.dataKind(), null, null);
+        for (String version : restricted) check(!canonical.contains(version), "restricted_document_version_ids");
         verifySnapshot(snapshot, SCHEMA_VERSION, createdAt);
+        // 새 발행 검증(개인정보 패턴·길이·링크 정책·접수처 용도 쌍)은 이번 발행에만 적용한다. 조회 검증에는 넣지 않는다.
+        for (var notice : notices) {
+            located("event_id=" + notice.path("event_id").asText() + ", revision_id=" + notice.path("revision_id").asText(),
+                    () -> CitizenAttachmentRules.publish(notice, this::check));
+        }
+        for (var source : sources) {
+            located("document_version_id=" + source.path("document_version_id").asText(),
+                    () -> check(CitizenAttachmentRules.publishUrl(source.path("official_url").asText()), "sources.official_url"));
+        }
         return snapshot;
+    }
+
+    /** 공개본은 전부 아니면 전무다. 발행 때 처음 걸리는 검사는 막은 공지·출처의 ID를 메시지에 붙인다(필드 이름과 값은 그대로 둔다). */
+    private void located(String target, Runnable validation) {
+        try { validation.run(); }
+        catch (PublicationException ex) { throw new PublicationException(ex.code(), ex.getMessage() + " 대상: " + target, ex.field()); }
     }
 
     public void verifySnapshot(PublicationRepository.Snapshot snapshot, String dbSchema, Instant dbCreatedAt) {
@@ -120,7 +145,7 @@ public class CitizenPublicationContent {
         var used = new HashSet<String>();
         String previousEvent = null;
         for (var notice : notices) {
-            shape(notice, "notices", NOTICE_FIELDS);
+            shape(notice, "notices", NOTICE_FIELDS, NOTICE_OPTIONAL);
             String eventId = uuid(notice, "event_id");
             check(events.add(eventId) && (previousEvent == null || previousEvent.compareTo(eventId) < 0), "notices.event_id");
             previousEvent = eventId;
@@ -133,7 +158,10 @@ public class CitizenPublicationContent {
             check(sources.keySet().containsAll(sourceIds), "source_version_ids");
             used.addAll(sourceIds);
             var evidence = evidence(notice, sourceIds, sources);
-            for (String field : FACTS.split(" ")) fieldValue(notice.path(field), evidence.keySet());
+            for (String field : FACTS.split(" ")) {
+                fieldValue(notice.path(field), evidence.keySet(), field.equals("locations") ? FIELD_OPTIONAL + " place_purposes" : FIELD_OPTIONAL);
+            }
+            for (var period : notice.path("other_periods")) fieldValue(period, evidence.keySet(), FIELD_OPTIONAL);
             var documentIds = new HashSet<String>();
             sourceIds.forEach(versionId -> documentIds.add(sources.get(versionId).path("document_id").textValue()));
             var linked = new HashSet<String>();
@@ -149,6 +177,7 @@ public class CitizenPublicationContent {
             }
             check(linked.equals(documentIds), "document_links");
             relations(notice, documentIds);
+            CitizenAttachmentRules.verify(notice, sources, this::check);
         }
         check(revisions.equals(revisionIds) && new HashSet<>(revisions).size() == revisions.size(), "revision_ids");
         check(used.equals(sources.keySet()), "sources");
@@ -199,7 +228,7 @@ public class CitizenPublicationContent {
     private Map<String, JsonNode> evidence(JsonNode notice, List<String> sourceIds, Map<String, JsonNode> sources) {
         var evidence = new HashMap<String, JsonNode>();
         for (var item : array(notice, "evidence", true)) {
-            shape(item, "evidence", "evidence_id document_version_id block_id quote start_char end_char text_sha256");
+            shape(item, "evidence", "evidence_id document_version_id block_id quote start_char end_char text_sha256", "locator");
             String id = text(item, "evidence_id", 128);
             check(evidence.putIfAbsent(id, item) == null, "evidence.evidence_id");
             String sourceId = uuid(item, "document_version_id");
@@ -215,8 +244,8 @@ public class CitizenPublicationContent {
         return evidence;
     }
 
-    private void fieldValue(JsonNode field, Set<String> evidence) {
-        shape(field, "field_value", "value knowledge evidence_ids reason");
+    private void fieldValue(JsonNode field, Set<String> evidence, String optional) {
+        shape(field, "field_value", "value knowledge evidence_ids reason", optional);
         boolean known = choice(field, "knowledge", "known", "not_stated", "ambiguous", "not_applicable").equals("known");
         evidenceIds(field, evidence, known);
         String reason = nullableText(field, "reason", LIMIT);
@@ -269,10 +298,15 @@ public class CitizenPublicationContent {
         catch (ImportException ex) { throw invalid(ex.field()); }
     }
 
-    private void shape(JsonNode node, String path, String fields) {
+    private void shape(JsonNode node, String path, String fields) { shape(node, path, fields, ""); }
+
+    /** 필수 ⊆ 실제 ⊆ 필수 ∪ 선택. notice·evidence·field_value에만 선택 키를 주고 나머지 객체는 정확히 비교한다. */
+    private void shape(JsonNode node, String path, String fields, String optional) {
         check(node != null && node.isObject(), path);
         var actual = new HashSet<String>();
         node.fieldNames().forEachRemaining(actual::add);
+        // 선택 키가 없으면 정확히 비교한다. "".split(" ")은 [""]라서 그대로 지우면 이름이 빈 키가 통과한다.
+        if (!optional.isEmpty()) actual.removeAll(List.of(optional.split(" ")));
         check(actual.equals(Set.of(fields.split(" "))), path);
     }
 

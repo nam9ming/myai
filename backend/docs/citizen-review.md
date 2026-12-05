@@ -26,6 +26,8 @@
 
 `known`에는 유효한 근거가 필요하다. `not_stated/ambiguous/not_applicable`은 `value=null`과 이유를 보관한다. 비용 미상을 무료로 바꾸거나 마감일을 진행 종료일로 복사하지 않는다. 시각·통화·금액·모집 가능 여부를 자동 계산하지 않으며 연령·관심사로 자격을 확정하지 않는다.
 
+첨부에서 확인한 값은 선택 키로 더한다: revision의 `attachments`·`restricted_document_version_ids`·`other_periods`, 사실값의 `purpose`·`check_note`, `locations.place_purposes`, 근거의 `locator`. 키가 없으면 지금과 똑같이 읽히고 payload bytes도 그대로다. 규칙과 거부 사례는 [첨부 근거 호환판](citizen-attachment-evidence.md)을 따른다.
+
 ## 입력·수정·승인
 
 새 일반 수동 입력은 `origin=human`, `originating_run_ids=[]`, `draft/needs_review`·`hidden`이다. [전용 시민 인계](../../contracts/citizen-human-handoff.md)만 검증한 전체 봉인 proof와 등록 D03/D05를 바탕으로 최초 `ai_reviewed/needs_review/hidden`을 만든다. 일반 JSON으로 최초 AI proof를 추가할 수 없으며 후속 수동 수정은 기존 run/source/proof와 실제 전후 감사를 유지한다. 추가/중복 키·잘못된 Unicode·허위 승인 상태·다른 문서의 근거를 거부한다. 저장 payload에만 `schema_version=citizen-revision-v1`을 넣고 기존 payload bytes는 바꾸지 않는다. 동일 사건을 기존 소상공인 계열과 시민 계열 사이에서 전환할 수 없다.

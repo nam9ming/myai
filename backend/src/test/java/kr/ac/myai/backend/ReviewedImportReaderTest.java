@@ -376,6 +376,13 @@ class ReviewedImportReaderTest {
         ((ObjectNode) input.path("events").get(0).path("revision")).put("classification", "candidate");
         rejected();
         fixtureReset();
+        // 이름이 빈 키도 허용 밖 키다.
+        ((ObjectNode) input.path("events").get(0).path("revision")).put("", "빈 이름 키");
+        rejected();
+        fixtureReset();
+        ((ObjectNode) input.path("evidence").get(0)).put("", "빈 이름 키");
+        rejected();
+        fixtureReset();
         rejected(input.toString().replace("\"data_kind\":\"synthetic\"", "\"data_kind\":\"synthetic\",\"data_kind\":\"real\"").getBytes(StandardCharsets.UTF_8));
         rejected((input + "{}").getBytes(StandardCharsets.UTF_8));
     }

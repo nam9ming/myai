@@ -40,6 +40,8 @@ notices는 제목·5분야·12개 사실 FieldValue·출처/문서 관계·근�
 
 공개 allowlist에는 원문 전체 필드·private 경로·AI/run 원본·검토자·사람 수정 전후 감사가 없다. 공개 인용의 실제 원문 대조는 발행 전 기존 원문 검증을 사용한다. 원문 없는 export/rollback에서는 공개 JSON 형식·참조·인용 길이·hash·고정 metadata를 검사하며 의미 정확성을 인증하지 않는다.
 
+첨부 근거 계약의 선택 키(`attachments`·`other_periods`·`locator`·`purpose`·`check_note`·`place_purposes`)는 revision에 있을 때만 공개본에 싣는다. 공개 제한 문서의 제외, 같은 문서 버전의 공개 결정 충돌 거부, 새 발행에만 하는 검사(개인정보 패턴·길이·링크 정책·접수처 용도 쌍)는 [첨부 근거 호환판](citizen-attachment-evidence.md)을 따른다. 조회·복구·내보내기의 검증에는 그 발행 정책을 넣지 않는다.
+
 ## 읽기 전용 검토·파일 전달
 
 V5를 먼저 적용한 개발 DB에서 SELECT 전용 계정을 사용할 경우 미리보기 명령에 `--spring.flyway.enabled=false`를 추가한다. 원문·관련 보관본의 파일 읽기 권한은 필요하다. 발행/복구는 쓰기 계정을 사용하며 앱이 새 DB 계정이나 권한을 자동 생성하지 않는다.
