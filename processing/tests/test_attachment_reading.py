@@ -1924,6 +1924,27 @@ class BatchTest(unittest.TestCase):
         spy.assert_not_called()
         self.assertEqual(((read / "index.jsonl").read_bytes(), (read / "runs.jsonl").read_bytes()), (index, history))
 
+    def test_saved_row_without_path_is_indexed_as_missing(self):
+        lost = "경로가 빠진 저장 줄".encode()
+        rows = [_manifest_row("saved", lost, None, label="경로 없는 파일.hwpx"),
+                # 같은 파일의 다른 줄에 경로가 있으면 그 경로로 읽는다
+                _manifest_row("saved", self.data["text"], None, label="안내 사본"),
+                _manifest_row("saved_unverified", self.data["text"], f"files/{self.sha['text']}.text", label="안내",
+                              format_by_header="text")]
+        (self.collected / "manifest.jsonl").write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+        code, out, _ = self.batch("--workers", "1")
+        self.assertEqual(code, 0)
+        index = (self.collected / "read/index.jsonl").read_text(encoding="utf-8")
+        found = {row["sha256"]: row for row in map(json.loads, index.splitlines())}
+        missing, text = found[hashlib.sha256(lost).hexdigest()], found[self.sha["text"]]
+        self.assertEqual((missing["status"], missing["reason"], missing["name"]),
+                         ("not_read", "file_missing", "경로 없는 파일.hwpx"))
+        self.assertEqual((text["read_format"], text["sha_match"], text["name"], text["other_names"]),
+                         ("text", True, "안내 사본", ["안내"]))
+        self.assertIn("고유 파일 2개", out)
+        self.assertIn("판독하지 않음(해시 불일치·파일 없음) 1개", out)
+
     def test_output_must_stay_under_private(self):
         outside = Path(tempfile.mkdtemp())  # 시스템 임시 폴더
         self.addCleanup(shutil.rmtree, outside, True)

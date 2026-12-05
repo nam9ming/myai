@@ -7,7 +7,8 @@
   같은 파일이 여러 공지에 붙었으면 이름·공지 ID·문서 버전 ID를 모은다. 수집기의 스냅숏 형식과 옛 형식(stale·
   absent_since·attempts가 있는 줄)은 이 필드들을 같게 쓰므로 둘 다 그대로 읽는다.
 - 판독: 파일마다 read_isolated(격리 하위 프로세스)로 읽고 결과는 고치지 않고 <out>/<sha256>.json에 저장한다.
-  이미 있으면 건너뛴다. 저장 파일의 실제 SHA-256이 manifest와 다르거나 파일이 없으면 판독하지 않고 색인에 남긴다.
+  이미 있으면 건너뛴다. 저장 파일의 실제 SHA-256이 manifest와 다르거나 파일(또는 manifest의 경로)이 없으면 판독하지
+  않고 색인에 남긴다.
   걸린 시간·상태·판독기 판은 <out>/runs.jsonl에 따로 쌓는다.
 - 색인: <out>/index.jsonl에 파일마다 한 줄.
 - 출력 폴더는 저장소 data/private 아래만 받는다(base.private_folder, 판독 작업 폴더와 같은 판정). 수집 폴더의
@@ -45,14 +46,16 @@ def load_files(collected):
                 continue
             row = json.loads(line)
             # 해시는 결과 파일 이름이 되므로 64자리 16진수만 받는다(경로 문자가 섞인 줄은 판독 대상이 아니다)
-            if (row.get("status") not in SAVED or not row.get("file")
-                    or not re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256")))):
+            if row.get("status") not in SAVED or not re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256"))):
                 continue
+            # 경로가 빠진 저장 줄도 목록에 둔다(판독하지 않고 file_missing으로 색인에 남긴다)
+            file = row.get("file") if isinstance(row.get("file"), str) and row.get("file") else None
             item = files.setdefault(row["sha256"], {
-                "sha256": row["sha256"], "file": row["file"], "bytes": row.get("bytes"), "names": [],
+                "sha256": row["sha256"], "file": file, "bytes": row.get("bytes"), "names": [],
                 "collected_format": row.get("format_by_header"), "extension_format": row.get("format_by_extension"),
                 "kinds": [], "event_ids": [], "document_version_ids": [], "personal_data_suspected": False})
-            name = row.get("server_filename") or row.get("label") or Path(row["file"]).name or row["sha256"]
+            item["file"] = item["file"] or file  # 같은 파일의 다른 줄에 경로가 있으면 그 경로로 읽는다
+            name = row.get("server_filename") or row.get("label") or (file and Path(file).name) or row["sha256"]
             for key, value in (("names", name), ("kinds", row.get("kind")), ("event_ids", row.get("event_id")),
                                ("document_version_ids", row.get("document_version_id"))):
                 if value and value not in item[key]:
@@ -62,7 +65,9 @@ def load_files(collected):
 
 
 def _source(collected, item):
-    """manifest의 file(수집 폴더 기준 상대 경로)의 실제 경로. 수집 폴더 밖을 가리키거나 파일이 아니면 None."""
+    """manifest의 file(수집 폴더 기준 상대 경로)의 실제 경로. 경로가 없거나 수집 폴더 밖을 가리키거나 파일이 아니면 None."""
+    if not item["file"]:
+        return None
     relative = Path(item["file"])
     path = Path(os.path.realpath(collected / relative))
     return path if not relative.is_absolute() and path.is_relative_to(collected) and path.is_file() else None
