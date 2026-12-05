@@ -458,12 +458,21 @@ class Notice {
     _ => null,
   };
 
-  /// 이 기간이 신청(신청·접수·모집·응모·공모·등록)인지. 용도를 낱말 하나가 아니라 행위로 가른다.
-  /// 다른 행위(결과 발표·열람·의견 제출·이의신청·심사 등)가 섞였거나 무엇인지 모르면 신청 기간이 아니다
+  /// 이 기간이 신청(신청·접수·모집·응모·공모·등록)인지. 용도에서 마지막에 나오는 행위 낱말을 중심 행위로 본다
+  /// (우리말은 핵심어가 뒤에 온다: '지원금 지급 신청 기간'은 신청, '신청 결과 발표 기간'은 발표, '신청자 면접 기간'은 면접).
+  /// 중심 행위가 신청이 아니거나, 신청이 아닌 행위와 나란히 놓였거나('심사 및 접수'), 행위를 모르면 신청 기간이 아니다
   /// ('신청 기간 중'에 넣지 않고 배지에 '접수'라고 쓰지 않는다). 용도가 없는 공개본은 지금처럼 신청 기간이다.
   bool get applying {
     final p = applyPurpose;
-    return p == null || (_applyAction.hasMatch(p) && !_otherAction.hasMatch(p));
+    if (p == null) return true;
+    final found = _action.allMatches(p).toList();
+    if (found.isEmpty || found.last.namedGroup('apply') == null) return false;
+    for (var i = found.length - 1; i > 0; i--) {
+      if (!_parallel.hasMatch(p.substring(found[i - 1].end, found[i].start)))
+        break;
+      if (found[i - 1].namedGroup('apply') == null) return false;
+    }
+    return true;
   }
 
   /// 마감을 부르는 이름. 용도가 있으면 그 이름('열람 및 의견서 제출 마감', '모집 마감'), 없으면 '신청 마감'이다.
@@ -600,9 +609,14 @@ class Notice {
 DateTime? _timed(String? value) =>
     value?.length == 16 ? DateTime.tryParse('$value:00Z') : null;
 
-// 신청 기간의 용도에서 신청 행위를 나타내는 말과, 함께 있으면 신청 기간이 아닌 다른 행위('이의신청' 포함).
-final _applyAction = RegExp(r'신청|접수|모집|응모|공모|등록');
-final _otherAction = RegExp(r'발표|결과|열람|공람|의견|이의|심사|선정|추첨|통보|교부|지급|납부');
+// 신청 기간 용도의 행위 낱말. apply는 신청 행위, other는 그 밖의 행위('이의신청' 포함)다.
+// 사람·장소·수를 가리키는 말(신청자·신청인·접수자·접수처·모집인원·응모자·공모자·등록금)은 행위로 세지 않는다.
+final _action = RegExp(
+  r'(?<other>이의\s?신청|발표|결과|열람|공람|의견|심사|선정|추첨|통보|교부|지급|납부|면접|평가|확인)'
+  r'|(?<apply>신청(?![자인])|접수(?![자처])|모집(?!\s*인원)|응모(?!자)|공모(?!자)|등록(?![자금]))',
+);
+// 행위를 나란히 잇는 말('심사 및 접수', '심사·접수', '심사와 접수').
+final _parallel = RegExp(r'^\s*(?:및|또는|혹은|와|과|[·,，/])\s*$');
 
 // 원문이 접수 상태를 한 낱말로 밝힌 값. '선착순 마감'·'마감될 수 있음' 같은 방식·조건 글은 상태가 아니다.
 final _shutWord = RegExp(r'^(?:접수|모집|신청)\s*마감$');
