@@ -93,10 +93,26 @@ def open_zip(data, doc, budget):
                     head = stream.read(4)
             except _ZIP_ERRORS:
                 broken.add(name)  # 이 항목만 깨졌다(지역 머리·압축 데이터). 읽으려 하면 그때 zip_malformed
-                continue
+                head = _raw_head(data, info)  # 검사 통과로 치지 않고, 관대한 압축 프로그램이 풀 자리를 직접 본다
             if head[:2] == b"MZ" or head == b"\x7fELF":
                 doc.flags.add("embedded_executable")
     return archive, names, broken
+
+
+def _raw_head(data, info):
+    """zipfile이 지역 머리를 거부한 항목(이름 불일치·머리 서명 손상 등)도 다른 압축 프로그램은 풀 수 있다. 지역 머리의
+    이름·부가 길이로 자료 시작을 잡아 앞 4바이트를 본다. 무압축은 그대로, deflate는 앞 4바이트만 푼다. 못 보면 b""."""
+    at = info.header_offset
+    if at < 0 or at + 30 > len(data):
+        return b""
+    start = at + 30 + int.from_bytes(data[at + 26:at + 28], "little") + int.from_bytes(data[at + 28:at + 30], "little")
+    raw = data[start:start + 4096]
+    if info.compress_type == zipfile.ZIP_STORED:
+        return raw[:4]
+    try:
+        return zlib.decompressobj(-15).decompress(raw, 4)
+    except zlib.error:
+        return b""
 
 
 def read_entry(archive, name, budget):

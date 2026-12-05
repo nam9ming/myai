@@ -1497,12 +1497,29 @@ class FollowupReviewTest(ReadingCase):
         with mock.patch.object(pdf, "tessdata", return_value=self.folder):
             result = self.read(bytes(data), "a.hwpx")
         self.assertEqual((result["status"], result["reason"], result["stats"]["pictures_unread_missing"]),
-                         ("partial", "picture_text_unread", 1))
+                         ("partial", "zip_entry_unverified", 1))
+        self.assertIn("zip_entry_unverified", result["flags"])
         self.block(result, "2. 신청 기간")
         bundle = bytearray(_zip({"a.hwp": _hwp(), "b.hwp": _hwp()}))
         info = zipfile.ZipFile(io.BytesIO(bytes(bundle))).infolist()[1]
         bundle[info.header_offset + 3] = 0x05
         self.assertEqual(self.read(bytes(bundle), "a.zip")["reason"], "zip_malformed")  # 묶음은 검사 못 한 항목이 있으면 거부
+
+    def test_unreadable_entry_is_not_a_passed_check(self):
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("mimetype", "application/hwp+zip")
+                archive.writestr("Contents/header.xml", HEADER)
+                archive.writestr("Contents/section0.xml", SECTION)
+                archive.writestr(zipfile.ZipInfo("BinData/tool.bin"), b"MZ\x90\x00" + b"\0" * 200, compress_type=method)
+            data = bytearray(buffer.getvalue())
+            info = zipfile.ZipFile(io.BytesIO(bytes(data))).getinfo("BinData/tool.bin")
+            data[info.header_offset + 30] = ord("b")  # 지역 머리의 이름만 바꾼다: zipfile은 거부, 관대한 도구는 푼다
+            result = self.read(bytes(data), "a.hwpx")
+            self.block(result, "1. 목적")  # 본문은 읽는다
+            self.assertLessEqual({"embedded_executable", "zip_entry_unverified"}, set(result["flags"]), method)
+            self.assertEqual((result["status"], result["reason"]), ("partial", "zip_entry_unverified"), method)
 
     def test_closing_tags_and_bracketed_text(self):
         self.assertEqual(reading.sniff(b"</body></html>"), "markup")

@@ -197,8 +197,9 @@ def _read(path, data, doc, budget, nested=False):
         doc.format = office.zip_format(archive, names, budget)
         if broken and doc.format == "zip":
             raise Stop("zip_malformed")  # 묶음은 읽지 못한 항목을 검사할 수 없어 거부한다(실행 파일일 수 있음)
-        if broken:
-            doc.stats["zip_unreadable_entries"] += len(broken)  # 문서 안 깨진 항목(그림 등): 읽을 때 그 항목만 실패
+        if broken:  # 문서 안 깨진 항목(그림 등): 읽을 때 그 항목만 실패. 내용을 검사하지 못했으므로 ok가 아니다
+            doc.stats["zip_unreadable_entries"] += len(broken)
+            doc.flags.add("zip_entry_unverified")
         reader = {"hwpx": office.read_hwpx, "docx": office.read_docx, "xlsx": office.read_xlsx}.get(doc.format)
         if reader:
             reader(archive, names, doc, budget)
@@ -292,15 +293,17 @@ def _adopt(doc, accepted):
 
 
 def _finish(stop, doc):
-    """판독 결과의 (status, reason). ok는 모든 내용을 근거로 쓸 수 있는 글자로 읽었을 때만이다. 그림 속 글자를 읽지
-    못했거나(picture_text_unread) OCR한 쪽·그림에서 쓸 만한 줄을 얻지 못했으면(ocr_unusable) partial이고,
-    글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
+    """판독 결과의 (status, reason). ok는 모든 내용을 검사해 근거로 쓸 수 있는 글자로 읽었을 때만이다. 문서(ZIP) 안
+    항목을 검사하지 못했거나(zip_entry_unverified), 그림 속 글자를 읽지 못했거나(picture_text_unread), OCR한 쪽·그림에서
+    쓸 만한 줄을 얻지 못했으면(ocr_unusable) partial이고, 글자 없는 그림 블록만 있으면 읽은 것으로 치지 않는다."""
     reason = stop.reason if stop else doc.reason
     if stop and stop.status:
         return stop.status, reason
     text = any(block["text"] for block in doc.blocks)
     unread = any(count for key, count in doc.stats.items() if key.startswith("pictures_unread_"))
     if not reason:
+        if text and doc.stats.get("zip_unreadable_entries"):
+            return "partial", "zip_entry_unverified"  # 문서 안에 검사하지 못한 항목이 있다
         if text and unread:
             return "partial", "picture_text_unread"
         if text and any(quality["nothing_usable"] for quality in doc.ocr_quality):
