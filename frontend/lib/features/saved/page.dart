@@ -11,7 +11,7 @@ import '../notices/detail_page.dart' show evidenceText;
 
 /// 공유 기기에서 관심정보를 한 번에 비운다. 건수와 지우는 범위를 먼저 보이고, 취소하면 아무것도 바꾸지 않는다.
 Future<void> _confirmClear(BuildContext context, AppContext env) async {
-  final count = env.state.saved.length;
+  final count = env.state.saved.length, ids = env.state.saved.keys.toSet();
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -34,8 +34,11 @@ Future<void> _confirmClear(BuildContext context, AppContext env) async {
     ),
   );
   if (confirmed != true) return;
-  // 대화상자를 연 사이 다른 탭이 관심정보를 바꿨으면 확인받은 건수와 다르게 지우지 않는다.
-  if (env.state.saved.length != count) {
+  // 대화상자를 연 사이 다른 탭이 관심정보를 바꿨으면 확인받은 것과 다르게 지우지 않는다.
+  // 그 탭의 storage 이벤트를 아직 받지 못했을 수 있어 저장소를 다시 읽고, 건수가 같아도 공지가 바뀌었는지 본다.
+  env.state.syncSaved();
+  final latest = env.state.saved.keys.toSet();
+  if (latest.length != ids.length || !latest.containsAll(ids)) {
     env.toast('다른 창에서 관심정보가 바뀌었어요. 건수를 확인하고 다시 눌러주세요.');
     return;
   }

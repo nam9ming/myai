@@ -213,7 +213,14 @@ class AppState extends ChangeNotifier {
     _restoreSaved();
   }
 
+  /// 저장소의 관심정보를 다시 읽는다. 읽기가 막혀 확인할 수 없으면 지금 화면의 값을 그대로 둔다.
   void _restoreSaved() {
+    try {
+      browser.read(savedKey);
+    } catch (_) {
+      storageFailed = true;
+      return;
+    }
     saved = {};
     final existing = _read(savedKey);
     if (existing != null &&
@@ -408,21 +415,44 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  bool toggleSaved(Notice notice) {
-    final adding = !saved.containsKey(notice.id);
-    if (adding) {
-      saved[notice.id] = {
-        'snapshot_id': notice.snapshotId,
-        'revision_id': notice.revisionId,
-        // 공개 목록에서 사라졌을 때 어떤 소식인지 알아보도록 제목만 함께 둔다(본문은 저장하지 않는다).
-        'title': notice.title,
-      };
-    } else {
-      saved.remove(notice.id);
-    }
+  /// 관심정보를 바꾼다. 다른 탭이 그 사이 저장·해제·전체 삭제한 것을 덮어쓰지 않도록, 쓰기 직전에 저장소의 최신 값을
+  /// 다시 읽어 이번 변경만 적용한다(이 탭이 들고 있던 목록 전체를 쓰지 않는다). 화면도 그 값으로 맞춰진다.
+  void _changeSaved(
+    void Function(Map<String, Map<String, dynamic>> items) change,
+  ) {
+    _syncSaved();
+    change(saved);
     savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
     notifyListeners();
+  }
+
+  Map<String, dynamic> _savedEntry(Notice notice) => {
+    'snapshot_id': notice.snapshotId,
+    'revision_id': notice.revisionId,
+    // 공개 목록에서 사라졌을 때 어떤 소식인지 알아보도록 제목만 함께 둔다(본문은 저장하지 않는다).
+    'title': notice.title,
+  };
+
+  /// 저장 단추. 저장할지 해제할지는 이 화면에 보인 상태로 정한다(누른 사람이 본 것).
+  bool toggleSaved(Notice notice) {
+    final adding = !saved.containsKey(notice.id);
+    _changeSaved(
+      (items) => adding
+          ? items[notice.id] = _savedEntry(notice)
+          : items.remove(notice.id),
+    );
     return adding;
+  }
+
+  /// 저장소를 다시 읽어 화면의 관심정보를 맞춘다(다른 탭의 storage 이벤트를 아직 받지 못했을 때를 대비한다).
+  void syncSaved() {
+    _syncSaved();
+    notifyListeners();
+  }
+
+  // 직전 쓰기가 막혔으면 이 방문의 관심정보는 메모리에만 있으므로(저장소는 그 전 값) 다시 읽지 않는다.
+  void _syncSaved() {
+    if (!savedWriteFailed) _restoreSaved();
   }
 
   /// 관심정보를 모두 지운다. 지역·관심 설정(yeogi-settings-*)은 그대로 둔다. 예전 키도 지워 다시 옮겨 오지 않게 하고,
@@ -432,7 +462,8 @@ class AppState extends ChangeNotifier {
   bool? clearSaved() {
     saved = {};
     bool? cleared = true;
-    for (final key in [savedKey, _legacySavedKey]) {
+    // 예전 키(yeogi-saved-v1)는 시제품 모드만 읽어 옮긴다. 다른 모드에서 지우면 시제품의 관심정보가 사라진다.
+    for (final key in [savedKey, if (isPrototype) _legacySavedKey]) {
       try {
         browser.remove(key);
       } catch (_) {
@@ -464,22 +495,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void refreshSaved(Notice notice) {
-    saved[notice.id] = {
-      'snapshot_id': notice.snapshotId,
-      'revision_id': notice.revisionId,
-      'title': notice.title,
-    };
-    savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
-    notifyListeners();
+  /// 저장한 공지를 지금 공개본으로 갱신한다. 그 사이 다른 탭이 해제했으면 되살리지 않고 false다.
+  bool refreshSaved(Notice notice) {
+    var kept = false;
+    _changeSaved((items) {
+      kept = items.containsKey(notice.id);
+      if (kept) items[notice.id] = _savedEntry(notice);
+    });
+    return kept;
   }
 
   /// 지금 목록에 없어 Notice로 열 수 없는 저장 공지를 ID로 해제한다.
-  void removeSaved(String id) {
-    saved.remove(id);
-    savedWriteFailed = !_write(savedKey, {'version': 2, 'items': saved});
-    notifyListeners();
-  }
+  void removeSaved(String id) => _changeSaved((items) => items.remove(id));
 
   Future<bool> requestLocation() async {
     if (locationBusy) return false;

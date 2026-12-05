@@ -95,6 +95,75 @@ void main() {
     expect(notified, 0);
   });
 
+  test('다른 탭의 이벤트를 받기 전에 저장·해제·갱신해도 그 사이 바뀐 관심정보를 덮어쓰지 않는다', () async {
+    final browser = FakeBrowser();
+    final a = AppState(prototype(), browser),
+        b = AppState(prototype(), browser);
+    addTearDown(a.dispose);
+    addTearDown(b.dispose);
+    await a.reload();
+    await b.reload();
+    final [x, y, z, ...] = a.items;
+    Set<String> stored() => AppState(prototype(), browser).saved.keys.toSet();
+    a.toggleSaved(x);
+    browser.storageEvents.add(current);
+    await pumpEventQueue();
+    expect(b.saved.keys, [x.id]);
+    // 첫 탭이 전체 삭제하고, 둘째 탭은 삭제 이벤트를 받기 전에 다른 공지를 저장한다.
+    expect(a.clearSaved(), isTrue);
+    b.toggleSaved(y);
+    expect(stored(), {y.id});
+    // 둘째 탭의 화면도 저장소의 최신 값으로 맞춰진다(지운 x가 남아 보이지 않는다).
+    expect(b.saved.keys.toSet(), {y.id});
+    // 첫 탭이 z를 저장한 이벤트를 받기 전에 둘째 탭이 y를 해제해도 z는 남는다.
+    a.toggleSaved(z);
+    b.toggleSaved(y);
+    expect(stored(), {z.id});
+    // 첫 탭이 z를 해제한 뒤, 이벤트를 받기 전의 둘째 탭이 z를 갱신해도 되살리지 않는다.
+    browser.storageEvents.add(current);
+    await pumpEventQueue();
+    expect(b.saved.keys, [z.id]);
+    a.toggleSaved(z);
+    b.refreshSaved(z);
+    expect(stored(), isEmpty);
+    // 목록에 없는 저장 공지의 해제도 최신 값에서 그 공지만 뺀다.
+    a.toggleSaved(x);
+    a.toggleSaved(y);
+    b.removeSaved(y.id);
+    expect(stored(), {x.id});
+  });
+
+  test('저장이 막힌 동안에는 이번 방문의 관심정보를 저장소 값으로 지우지 않는다', () async {
+    final browser = FakeBrowser()..failWrites = true;
+    final state = AppState(prototype(), browser);
+    await state.reload();
+    final [x, y, ...] = state.items;
+    state.toggleSaved(x);
+    state.toggleSaved(y);
+    expect(state.saved.keys, [x.id, y.id]);
+    state.syncSaved();
+    expect(state.saved.keys, [x.id, y.id]);
+    // 쓰기가 다시 되면 이번 방문의 관심정보가 저장된다.
+    browser.failWrites = false;
+    state.toggleSaved(x);
+    expect(AppState(prototype(), browser).saved.keys, [y.id]);
+  });
+
+  test('API 모드의 전체 삭제는 시제품의 예전 저장 키를 지우지 않는다', () {
+    final browser = FakeBrowser()
+      ..values['yeogi-saved-v1'] = jsonEncode(['edu-pottery'])
+      ..values['yeogi-saved-v2-api'] = jsonEncode({
+        'version': 2,
+        'items': {'20000000-0000-4000-8000-000000000004': {}},
+      });
+    final api = AppState(prototype(), browser, mode: 'api');
+    expect(api.clearSaved(), isTrue);
+    expect(browser.values.containsKey('yeogi-saved-v2-api'), isFalse);
+    expect(browser.values['yeogi-saved-v1'], isNotNull);
+    // 시제품을 다시 열면 예전 관심정보가 그대로 옮겨 온다.
+    expect(AppState(prototype(), browser).saved.keys, ['edu-pottery']);
+  });
+
   testWidgets('전체 삭제는 건수와 범위를 먼저 묻고, 취소하면 그대로 둔다', (tester) async {
     final browser = savedBrowser();
     final state = await mount(tester, '/saved', 390, browser: browser);
@@ -222,6 +291,24 @@ void main() {
             },
           },
         });
+
+  testWidgets('대화상자를 연 사이 다른 탭이 바꾼 것을 아직 받지 못했어도 저장소를 다시 읽어 지우지 않는다', (
+    tester,
+  ) async {
+    final browser = savedBrowser();
+    final state = await mount(tester, '/saved', 390, browser: browser);
+    await tapText(tester, '전체 삭제');
+    // 다른 탭이 한 건을 다른 공지로 바꿨다(건수는 같고, storage 이벤트는 아직 오지 않았다).
+    browser.values[current] = jsonEncode({
+      'version': 2,
+      'items': {'edu-pottery': {}, 'evt-market': {}},
+    });
+    await tapText(tester, '2건 모두 지우기');
+    expect(browser.values[current], isNotNull);
+    expect(state.saved.keys.toSet(), {'edu-pottery', 'evt-market'});
+    expect(find.textContaining('다른 창에서 관심정보가 바뀌었어요'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+  });
 
   testWidgets('390px·200% 글자에서도 운영 관심정보의 탭 줄과 목록에 없는 저장 공지 단추가 넘치지 않는다', (
     tester,

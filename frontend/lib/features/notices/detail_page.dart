@@ -585,9 +585,11 @@ class _NoticeDetailPageState extends State<NoticeDetailPage> {
                     quiet: true,
                     leftAligned: true,
                     onTap: () {
-                      env.state.refreshSaved(n);
+                      final kept = env.state.refreshSaved(n);
                       env.toast(
-                        env.state.savedWriteFailed
+                        !kept
+                            ? '다른 창에서 관심정보에서 해제한 소식이라 갱신하지 않았어요.'
+                            : env.state.savedWriteFailed
                             ? '현재 공개본으로 바꿨지만 이 브라우저에 저장하지 못했어요. 새로고침하면 달라질 수 있어요.'
                             : '현재 공개본으로 저장 정보를 갱신했어요.',
                       );

@@ -57,6 +57,17 @@ void main() {
   });
   test('저장본을 갱신할 때 snapshot과 revision 문맥을 보존한다', () {
     final state = AppState(prototype(), FakeBrowser(), mode: 'api');
+    // '저장 정보 갱신'은 예전 판으로 저장해 둔 공지에만 보인다.
+    state.toggleSaved(
+      const Notice(
+        id: 'event',
+        category: 'event',
+        title: '공개 자료',
+        snapshotId: 'old-snapshot',
+        revisionId: 'old',
+        synthetic: false,
+      ),
+    );
     const n = Notice(
       id: 'event',
       category: 'event',
@@ -65,12 +76,16 @@ void main() {
       revisionId: 'revision',
       synthetic: false,
     );
-    state.refreshSaved(n);
+    expect(state.refreshSaved(n), isTrue);
     expect(state.saved['event'], {
       'snapshot_id': 'snapshot',
       'revision_id': 'revision',
       'title': '공개 자료',
     });
+    // 그 사이 해제한(다른 창 포함) 공지는 갱신으로 다시 저장하지 않는다.
+    state.toggleSaved(n);
+    expect(state.refreshSaved(n), isFalse);
+    expect(state.saved, isEmpty);
   });
   test('알 수 없는 모드는 예시로 대체하지 않는다', () async {
     final state = AppState(prototype(), FakeBrowser(), mode: 'invalid');
