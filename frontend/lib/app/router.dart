@@ -172,14 +172,21 @@ class AppRouter extends RouterDelegate<AppRoute>
     final from = _at, target = _entries[from - 1];
     _waiting = Timer(backTimeout, () {
       if (_at != from) return;
-      if (target == null) return _push(_listFor(route));
-      // 새 기록을 쌓지 않고 위치를 되감는다. 쌓으면 다음 뒤로의 목표가 방금 떠난 화면이 된다.
-      _tap = null;
-      _entries.removeWhere((key, _) => key >= from);
-      _tapped.removeWhere((key, _) => key >= from);
-      route = target;
-      returnFocus = _tapped[from - 1];
-      notifyListeners();
+      // 브라우저 기록도 새로 쌓지 않고, 방금 떠난 화면의 항목을 바꿔 쓴다(Router.neglect). 쌓으면 브라우저의
+      // 뒤로가 그 화면을 다시 연다. 브라우저가 늦게 뒤로를 처리해도 앞 항목(같은 화면)에 닿을 뿐이다.
+      void move() {
+        if (target == null) return _push(_listFor(route));
+        // 앱 기록도 쌓지 않고 위치를 되감는다. 쌓으면 다음 뒤로의 목표가 방금 떠난 화면이 된다.
+        _tap = null;
+        _entries.removeWhere((key, _) => key >= from);
+        _tapped.removeWhere((key, _) => key >= from);
+        route = target;
+        returnFocus = _tapped[from - 1];
+        notifyListeners();
+      }
+
+      final context = navigatorKey.currentContext;
+      context == null ? move() : Router.neglect(context, move);
     });
     state.browser.back();
   }

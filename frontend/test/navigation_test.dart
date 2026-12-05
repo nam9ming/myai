@@ -603,6 +603,47 @@ void main() {
     expect(find.byType(NoticeDetailPage), findsNothing);
     expect(router.canGoBack, isFalse);
   });
+  testWidgets('뒤로 대체 이동은 브라우저 기록도 새로 쌓지 않아 브라우저 뒤로가 방금 떠난 상세를 열지 않는다', (
+    tester,
+  ) async {
+    final browser = FakeBrowser(), history = FakeHistory(tester);
+    await mount(tester, '/home', 390, browser: browser, history: history);
+    history.attach(tester, browser, respond: false);
+    final router =
+        tester
+                .widgetList<Router<dynamic>>(
+                  find.byWidgetPredicate((w) => w is Router<dynamic>),
+                )
+                .first
+                .routerDelegate
+            as AppRouter;
+    router.go('/list', {'free': '1'});
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(NoticeCard).hitTestable().first);
+    await tester.pumpAndSettle();
+    List<String> uris() => [for (final e in history.entries) '${e.uri}'];
+    final before = uris();
+    expect(before.skip(before.length - 3), [
+      '/home',
+      '/list?free=1',
+      startsWith('/detail'),
+    ]);
+    await tester.tap(barButton('뒤로'));
+    await tester.pump(AppRouter.backTimeout);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeListPage), findsOneWidget);
+    // 브라우저 기록에서도 떠난 상세 항목을 목록으로 바꿔 쓴다(새 항목을 쌓지 않는다).
+    expect(uris(), [...before.take(before.length - 1), '/list?free=1']);
+    expect(history.index, before.length - 1);
+    // 브라우저의 뒤로(앱 단추가 아님)는 상세를 다시 열지 않고, 한 번 더 누르면 홈이다.
+    await history.go(-1);
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeDetailPage), findsNothing);
+    expect(find.byType(NoticeListPage), findsOneWidget);
+    await history.go(-1);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomePage), findsOneWidget);
+  });
   testWidgets('브라우저 뒤로 뒤 앞으로 와도 아래 뒤로는 거쳐 온 조건 목록으로 간다', (tester) async {
     final browser = FakeBrowser(), history = FakeHistory(tester);
     await mount(
