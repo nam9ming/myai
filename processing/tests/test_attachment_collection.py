@@ -425,6 +425,20 @@ class PageMediaTest(unittest.TestCase):
             ("https://reservation.anseong.go.kr/data/upload/visible.hwp", "보임"),
             ("https://reservation.anseong.go.kr/data/upload/b.hwp", "붙임")])
 
+    def test_arthall_tab_panels_opened_by_page_script_give_candidates(self):
+        # 아트홀 공연 상세의 탭 본문은 display:none으로 오지만 페이지 스크립트가 첫 탭을 바로 열고 나머지는 탭을 누르면 연다.
+        page = "https://www.anseong.go.kr/arthall/concert/view.do?idx=3389&mId=0202010100"
+        image = "/common/imgView.do?attachId={}&fileSn=f&mode=originView"
+        html = (f"<div id='tap_wrapper1' class='mT30 tap_wrapper' style='display: none;'>"
+                f"<img src='{image.format('detail')}' alt='상세페이지'>"
+                f"<div style='display: none'><img src='{image.format('inner')}'></div></div>"
+                f"<div class='tap_wrapper' hidden><img src='{image.format('hidden')}'></div>"
+                f"<div class='tap_wrapper' aria-hidden='true'><img src='{image.format('aria')}'></div>"
+                f"<span class='tap_wrapper' style='display: none'><img src='{image.format('span')}'></span>").encode()
+        _, items, _ = page_media(page, html)
+        self.assertEqual([(item["source_url"], item["label"]) for item in items],
+                         [(f"https://www.anseong.go.kr{image.format('detail')}", "상세페이지")])
+
     def test_a_new_link_closes_a_self_closed_link_like_a_browser(self):
         page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"
         _, items, _ = page_media(page, b'<a href="/a.pdf"/><a href="/b.pdf">B</a>')
