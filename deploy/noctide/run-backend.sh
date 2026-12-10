@@ -12,4 +12,6 @@ set -a
 # shellcheck source=/dev/null
 source "$ROOT/shared/env"
 set +a
+# setup.sh용 MySQL 비밀번호(root 포함)는 공개 백엔드에 넘기지 않는다. 백엔드는 DB_*만 쓴다.
+unset MYSQL_PASSWORD MYSQL_ROOT_PASSWORD
 exec "$JAVA" -jar "$ROOT/current/backend.jar" --server.address=127.0.0.1 --server.port=8080

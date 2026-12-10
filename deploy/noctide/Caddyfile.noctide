@@ -4,6 +4,15 @@ noctide.dev {
 	# Cloudflare SSL "Full" 모드에서 쓰는 자체 서명 원본 인증서(*.noctide.dev 포함, setup.sh가 만든다).
 	tls __ROOT__/certs/origin.crt __ROOT__/certs/origin.key
 
+	# 모든 응답(정적 파일·API·오류 안내)의 보안 헤더. CSP는 Flutter·카카오 지도 스크립트를 확인한 뒤 따로 정한다.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), payment=(), usb=(), geolocation=(self)"
+	}
+
 	# Cloudflare를 거치지 않은 직접 접속은 끊는다.
 	@not_cloudflare not remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
 
