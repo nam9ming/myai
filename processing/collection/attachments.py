@@ -63,6 +63,10 @@ ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024  # 보관 묶음 하나를 메모리에 
 ZIP_ENTRY_LIMIT = 500  # manifest에 남길 ZIP 항목 이름 수 한도
 LARGE_MAX_BYTES = 50 * 1024 * 1024  # 8MiB를 넘은 첨부만 보완 단계에서 이 한도로 다시 받는다(2026-12-05 지시).
 SAVED = ("saved", "saved_unverified")
+# 시청 보안 장비가 개인정보가 들었다고 본 파일을 막을 때 내는 403 화면의 문구(2026-12-10 실측 제목 `L7 - 개인정보보호 차단 안내`).
+# 이 화면은 다른 주소로 돌아가 받지 않는다. 그 파일을 쓸지는 사람이 원문을 보고 정한다.
+_PERSONAL_BLOCK_TEXT = "개인정보보호 차단 안내"
+PERSONAL_BLOCK = "HTTP 403 개인정보 차단 화면"
 # 브라우저가 첨부를 읽을 같은 출처 빈 문서의 경로. 이 주소는 수집기가 직접 응답하므로 네트워크로 나가지 않는다.
 CONTEXT_PATH = "/__yeogi_it_context__"
 EVENT_API_PATH = "/api/v1/event/program/list.do"
@@ -1430,6 +1434,14 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
 
 # --- 보완 수집(브라우저·큰 파일) ---
 
+def _request_url(url: object) -> str | None:
+    """실제로 요청되는 주소(`checked_url`이 다시 조립한 값, 조각 없음). 검사에 걸리는 주소는 None이다."""
+    try:
+        return checked_url(url, FILE_HOSTS)
+    except RejectedURL:
+        return None
+
+
 def _plan(row: dict) -> tuple[str, int] | None:
     """받지 못한 항목을 받을 방법과 크기 한도. 받을 방법이 없으면 None. 저장한 줄은 다시 받지 않는다.
 
@@ -1473,6 +1485,26 @@ def complete(out: OutputDir, *, browser_factory, fetch=fetch_url, sleep=time.sle
     rows = read_manifest(out)
     rules = {host: _saved_robots(out, host) for host in sorted(PAGE_HOSTS | FILE_HOSTS)}
     done: dict[tuple, dict] = {}
+    # 개인정보 차단 화면을 받은 요청 주소(조각 `#…` 제외)와 그 결과(차단을 본 단계 포함).
+    # 검사에 걸리는 주소(None)는 키로 두지 않는다. 그러면 주소 없는 줄·외부 줄이 None으로 이어져 덮인다.
+    blocked = {key: row for row in rows
+               if row.get("reason") == PERSONAL_BLOCK and (key := _request_url(row.get("source_url")))}
+
+    def spread_blocks() -> None:
+        """차단된 주소를 가리키는 저장 안 된 줄(앞서 처리한 줄 포함)에 그 결과를 옮긴다. 다시 요청하지 않는다."""
+        changed = False
+        for row in rows:
+            seen = blocked.get(_request_url(row.get("source_url")))
+            if (seen is None or row["status"] in SAVED or row.get("attachment_index") is None
+                    or row.get("reason") == PERSONAL_BLOCK):
+                continue
+            row.update(_outcome_fields(row.get("label"), seen))
+            row["personal_data_suspected"] = flagged(row)  # 저장된 표시 OR 지금 판정
+            changed = True
+        if changed:
+            write_manifest(out, rows)
+
+    spread_blocks()  # 지난 실행에서 차단을 본 주소(중단 뒤 재개 포함)
     stages: Counter = Counter()
     browser, browser_errors = None, 0
     try:
@@ -1514,6 +1546,8 @@ def complete(out: OutputDir, *, browser_factory, fetch=fetch_url, sleep=time.sle
                                      "retryable": True}
                         if method != "http":
                             browser_errors = 0  # 브라우저는 응답했고 그 뒤(로컬 저장 등)에서 실패했다.
+                    if done[key]["reason"] == PERSONAL_BLOCK:
+                        blocked[_request_url(url)] = done[key]
                     stages[f"{method}{'_large' if limit == LARGE_MAX_BYTES else ''}:{done[key]['status']}"] += 1
                     log(f"보완 {len(done)}: {method} {limit} {done[key]['status']} {done[key]['format_by_header']}")
                 row["attempts"] = row.get("attempts", 1) + 1
@@ -1523,6 +1557,8 @@ def complete(out: OutputDir, *, browser_factory, fetch=fetch_url, sleep=time.sle
                 # 저장된 표시는 지우지 않고, 최종 파일 이름까지 반영해 다시 판정한다.
                 row["personal_data_suspected"] = flagged(row)
                 write_manifest(out, rows)  # 이 줄의 보완을 확정한다(세 번째 세션 오류도 적은 뒤 멈춘다).
+                if row.get("reason") == PERSONAL_BLOCK:
+                    spread_blocks()
             if browser_errors >= 3:
                 raise BrowserError("브라우저 오류가 거듭되어 보완 수집을 멈춥니다.")
     finally:
@@ -1794,6 +1830,8 @@ class ChromeDownloader:
         status = got.get("status")
         if isinstance(status, int) and status >= 500:
             raise SourceHTTPError(status, "브라우저")
+        if status == 403 and _PERSONAL_BLOCK_TEXT in base64.b64decode(got.get("body") or "").decode("utf-8", "replace"):
+            raise ValueError(PERSONAL_BLOCK)  # shortcut: 브라우저 단계만 가린다. HTTP 단계에서도 보이면 같은 판별을 넣는다.
         if status != 200:
             raise ValueError(f"HTTP {status}")
         return {"raw": base64.b64decode(got["body"]), "content_type": got.get("type"),
@@ -1828,9 +1866,11 @@ def _host(url: str | None) -> str | None:
 
 
 def _reason_class(reason: str | None) -> str:
-    """자유 형식 사유 대신 고정 분류만 낸다(HTTP 상태 코드만 그대로)."""
+    """자유 형식 사유 대신 고정 분류만 낸다(HTTP 상태 코드와 개인정보 차단 사유만 그대로)."""
     if reason is None:
         return "없음"
+    if reason == PERSONAL_BLOCK:
+        return reason
     match = re.fullmatch(r"HTTP ([0-9]{3})", reason)
     return f"HTTP {match[1]}" if match else "기타"
 
@@ -1856,10 +1896,20 @@ def summarize(rows: list[dict], expected: list[str] = ()) -> dict:
         entry["max"] = row["bytes"] if entry["max"] is None else max(entry["max"], row["bytes"])
     # 같은 첨부는 주소로, 주소가 없는 스크립트 링크는 (원문, 표기 이름)으로 한 번만 센다.
     item_key = lambda row: row.get("source_url") or (row["official_url"], row.get("label") or row["attachment_index"])  # noqa: E731
-    items = {item_key(row): row for row in files}
+    rank = lambda row: (row["status"] in SAVED, row.get("reason") == PERSONAL_BLOCK, str(row.get("kind")))  # noqa: E731
+
+    def representatives(group: list[dict]) -> dict:
+        """같은 첨부의 줄은 저장 줄, 개인정보 차단 줄, 종류 이름 순으로 하나를 골라 센다. 모두 같으면 전처럼 뒤 줄로 센다."""
+        chosen: dict = {}
+        for row in group:
+            if item_key(row) not in chosen or rank(row) >= rank(chosen[item_key(row)]):
+                chosen[item_key(row)] = row
+        return chosen
+
+    items = representatives(files)
     by_page = {row["official_url"]: row for row in rows}
     personal_files = [row for row in personal if row.get("attachment_index") is not None]
-    personal_items = {item_key(row): row for row in personal_files}
+    personal_items = representatives(personal_files)
 
     def stage(row: dict) -> str:
         return f"{row.get('fetch_method')}{'_large' if row.get('size_limit') == LARGE_MAX_BYTES else ''}"

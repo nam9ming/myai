@@ -1239,6 +1239,72 @@ class CompleteTest(unittest.TestCase):
             "browser:saved": 2, "browser:too_large": 1, "browser_large:saved": 1, "http:saved": 1,
             "http_large:saved": 1})
 
+    def test_personal_data_block_is_kept_and_not_fetched_another_way(self):
+        # 2026-12-10 아트홀 3869: 원본 보기가 시청 개인정보 차단 화면(403)이었다. 다른 주소로 돌아가 받지 않고 사유를 남긴다.
+        view = "https://www.anseong.go.kr/common/imgView.do?attachId=a&fileSn=f&mode=originView"
+        row = {**self.base, "attachment_index": 1, "kind": "image", "label": None, "source_url": view,
+               "status": "skipped_robots"}
+        other = lambda number, **fields: {**row, "event_id": f"e{number}", "official_url": f"{CITY_URL}&n={number}", **fields}  # noqa: E731
+        large = other(3, status="too_large", fetch_method="browser", size_limit=attachments.MAX_BYTES)
+        rows = [other(5, status="failed", fetch_method="http", reason="HTTP 404"),  # 차단을 보기 전에 처리한 줄
+                row, large,  # 여러 공지가 같은 그림을 가리키고, 상태·단계가 서로 다르다.
+                other(2, source_url=view + "#top", label="명단.pdf", personal_data_suspected=False),  # 조각만 다른 주소
+                other(4, status="failed", fetch_method="http", reason="HTTP 503", retryable=True, attempts=1)]
+        browser = FakeBrowser({view: ValueError(attachments.PERSONAL_BLOCK)})
+        web = FakeWeb({})
+        updated, _ = self.run_complete(rows, browser, web)
+        observed = ("failed", attachments.PERSONAL_BLOCK, False, None, "browser", attachments.MAX_BYTES)
+        fields = lambda row: (row["status"], row["reason"], row["retryable"], row.get("file"), row["fetch_method"],  # noqa: E731
+                              row["size_limit"])
+        self.assertEqual([fields(row) for row in updated], [observed] * 5)
+        self.assertEqual(([url for _, url, _ in browser.calls], web.calls), ([view], []))
+        self.assertTrue(updated[3]["personal_data_suspected"])  # 결과를 옮겨 받은 줄도 의심 표시를 다시 판정한다.
+        _, result = self.run_complete(updated, browser)  # 다음 실행도 다시 받지 않는다.
+        self.assertEqual(result["requested"], 0)
+        # 차단 줄만 적고 멈춘 뒤 다시 실행해도(줄 순서와 무관하게) 같은 주소의 다른 줄은 요청 없이 차단을 본 단계 그대로 받는다.
+        blocked = updated[1]
+        for pair in ([blocked, large], [large, blocked]):
+            resumed, result = self.run_complete(pair, browser)
+            self.assertEqual((result["requested"], [fields(row) for row in resumed]), (0, [observed] * 2))
+            # 보고서도 줄 순서와 무관하게 일반 403과 나눠 센다.
+            self.assertEqual(attachments.summarize(pair)["unresolved_by_class"],
+                             {f"image:failed:browser:{attachments.PERSONAL_BLOCK}:www.anseong.go.kr": 1})
+        own = {**blocked, "event_id": "e8", "size_limit": attachments.LARGE_MAX_BYTES}  # 저마다 본 차단 단계는 그대로 둔다.
+        resumed, _ = self.run_complete([blocked, own], browser)
+        self.assertEqual([row["size_limit"] for row in resumed], [attachments.MAX_BYTES, attachments.LARGE_MAX_BYTES])
+        self.assertEqual(len(browser.calls), 1)
+        # 같은 주소가 그림·첨부 링크로 함께 막혔거나, 저장된 줄과 섞여도 줄 순서와 무관하게 같은 값으로 센다.
+        as_link = {**blocked, "kind": "attachment", "event_id": "e6"}
+        saved = {**blocked, "status": "saved", "reason": None, "sha256": "a" * 64, "file": "files/a.jpg", "bytes": 10,
+                 "format_by_header": "jpeg", "event_id": "e7"}
+        for pair in ([blocked, as_link], [as_link, blocked]):
+            self.assertEqual(attachments.summarize(pair)["unresolved_by_class"],
+                             {f"image:failed:browser:{attachments.PERSONAL_BLOCK}:www.anseong.go.kr": 1})
+        for pair in ([blocked, saved], [saved, blocked]):
+            report = attachments.summarize(pair)
+            self.assertEqual((report["unresolved_by_class"], report["saved_items_by_stage"]), ({}, {"browser": 1}))
+        # 같은 그림이 형식이 어긋난 채 저장된 줄과 막힌 줄로 있고 둘 다 의심 줄이어도 줄 순서와 무관하게 센다.
+        listed = {**saved, "label": "명단.pdf", "format_by_extension": "pdf", "format_match": False}
+        for pair in ([listed, {**blocked, "label": "명단.pdf"}], [{**blocked, "label": "명단.pdf"}, listed]):
+            report = attachments.summarize(pair)
+            self.assertEqual((report["failures_personal"], report["mismatches_personal"]), (0, 1))
+        # 차단 주소는 `checked_url`이 다시 조립한 실제 요청 주소로 비교하고, 검사에 걸린 줄의 거부 결과는 그대로 둔다.
+        form = "https://www.anseong.go.kr/common/form.pdf"
+        rows = [{**row, "kind": "attachment", "source_url": form}, other(9, kind="attachment", source_url=form + "?"),
+                other(10, kind="attachment", source_url=form + "#한글", status="rejected_url", reason="거부")]
+        browser = FakeBrowser({form: ValueError(attachments.PERSONAL_BLOCK)})
+        updated, _ = self.run_complete(rows, browser)
+        self.assertEqual([(row["status"], row["reason"]) for row in updated],
+                         [("failed", attachments.PERSONAL_BLOCK)] * 2 + [("rejected_url", "거부")])
+        self.assertEqual([url for _, url, _ in browser.calls], [form])
+        # 검사에 걸리는 주소에 차단 기록이 있어도(옛 manifest) 주소 없는 줄·외부 줄로 번지지 않는다.
+        odd = [other(11, kind="attachment", source_url=form + "#한글", status="failed", reason=attachments.PERSONAL_BLOCK),
+               other(12, kind="attachment", source_url="https://example.com/a.pdf", status="skipped_host"),
+               other(13, kind="attachment", source_url=None, status="no_url")]
+        updated, result = self.run_complete(odd, browser)
+        self.assertEqual(([row["status"] for row in updated], result["requested"]), (["failed", "skipped_host", "no_url"], 0))
+        self.assertEqual(attachments._reason_class("HTTP 403"), "HTTP 403")
+
     def test_current_robots_verdict_decides_the_method_of_every_retry(self):
         rows = [{**self.base, "attachment_index": 1, "kind": "attachment", "label": "a.pdf", "source_url": CITY_IMAGE,
                  "status": "too_large", "fetch_method": "http", "size_limit": SMALL},
@@ -1532,6 +1598,17 @@ class ChromeDownloaderTest(unittest.TestCase):
         browser.driver.scripts.append({"redirect": True})
         with self.assertRaisesRegex(RejectedHost, "리디렉션"):
             browser.download(CITY_IMAGE, SMALL)
+
+    def test_personal_data_block_page_is_told_apart_from_other_403(self):
+        page = "<html><head><title>L7 - 개인정보보호 차단 안내</title></head><body>차단</body></html>".encode()
+        browser = chrome(FakeDriver([{"status": 403, "url": CITY_IMAGE, "body": base64.b64encode(page).decode()},
+                                     {"status": 403, "url": CITY_IMAGE, "body": base64.b64encode(b"Forbidden").decode()},
+                                     {"status": 200, "url": CITY_IMAGE, "body": base64.b64encode(page).decode()}]))
+        with self.assertRaisesRegex(ValueError, f"^{attachments.PERSONAL_BLOCK}$"):
+            browser.download(CITY_IMAGE, SMALL)
+        with self.assertRaisesRegex(ValueError, "^HTTP 403$"):
+            browser.download(CITY_IMAGE, SMALL)
+        self.assertEqual(browser.download(CITY_IMAGE, SMALL)["raw"], page)  # 200이면 문구가 있어도 차단 화면이 아니다.
 
     def test_context_must_be_plain_text_and_its_timeouts_are_transient(self):
         with self.assertRaisesRegex(ValueError, "빈 문서를 확인할 수 없습니다"):
