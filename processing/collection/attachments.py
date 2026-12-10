@@ -1035,19 +1035,100 @@ def _outcome_fields(label: str | None, outcome: dict) -> dict:
 
 # --- 수집 ---
 
-def _sources(document: dict, extra_urls: list[str]) -> list[dict]:
+# 글 속 주소는 ASCII 인쇄 글자까지만 읽는다(주소 뒤에 붙은 한글·`】` 같은 괄호는 주소가 아니다). 역슬래시는 주소에
+# 넣어 읽어 `checked_url`이 통째로 버리게 한다(앞부분만 잘라 다른 번호의 글로 읽지 않는다).
+_TEXT_URL = re.compile(r"https?://(?:(?![\"'<>()\[\]])[\x21-\x7e])+", re.ASCII | re.I)
+_LINKED_KINDS = frozenset(_KINDS.values()) - {"event-api"}  # 첨부를 읽을 줄 아는 안성시 게시판
+_LINKED_LIMIT = 8  # 공지 하나가 끌어오는 게시글 수. 2026-12-05 공개본 698건의 최대는 5개였다.
+_ENTRY_RULES = 2  # 묶음을 고르는 규칙의 번호. 1: 원문·--extra-url, 2: 공지 글이 가리킨 게시글(linked) 추가.
+
+
+# 파서가 게시글을 가리는 인자. 여기 없는 종류(범용 추출)는 인자 전체로 가린다.
+_POST_ID = {"gosi": "notAncmtMgtNo", "library": "bIdx", "edu-course": "eduLctreNo", "event-detail": "idx",
+            **{board: "bIdx" for board in BOARDS}}
+_POST_NUMBER = re.compile(r"[1-9][0-9]{0,17}")  # 고시·게시판 파서가 받는 번호 형식
+
+
+def _post(url: object) -> tuple[str, str, tuple] | None:
+    """받을 수 있는 공식 주소면 (다시 조립한 주소, 종류, 게시글 키), 아니면 None.
+
+    키는 파서(`page_media`)가 읽는 대로 정한다. 같은 인자가 여러 번이면 첫 값을 보고, 게시글 번호 인자가 정해진
+    종류는 그 번호만 본다(`mId`만 다른 주소는 같은 글). 그 번호가 없거나 숫자가 아니면 게시글 주소가 아니다.
+    """
+    try:
+        url = checked_url(url, PAGE_HOSTS)
+    except ValueError:
+        return None
+    parts, kind = urlsplit(url), page_kind(url)
+    query = {key: values[0] for key, values in parse_qs(parts.query).items()}
+    if kind not in _POST_ID:
+        return url, kind, (parts.hostname, parts.path, tuple(sorted(query.items())))
+    number = query.get(_POST_ID[kind], "")
+    return (url, kind, (parts.hostname, parts.path, number)) if _POST_NUMBER.fullmatch(number) else None
+
+
+def _linked_urls(notice: dict, own: set[tuple]) -> list[str]:
+    """공지 글(신청 방법·근거 인용 등)이 가리키는 다른 안성시 게시글 주소. 나온 순서, 같은 게시글은 한 번.
+
+    공고문·신청서가 원문이 아니라 가리킨 게시글에만 붙은 공지가 있다(예: 고시 75185, 도서관 공지 197323).
+    첨부를 읽을 줄 아는 게시판(`_KINDS`)만 따라가고 자기 원문은 뺀다. 글 속의 깨진 주소·읽을 수 없는 글자가 든
+    주소는 robots 판정과 요청에 닿기 전에 버린다.
+    """
+    found: dict[tuple, str] = {}
+
+    def walk(value) -> None:
+        if isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, str):
+            for url in _TEXT_URL.findall(value):
+                while "&amp;" in url:  # 인용 글에는 `&amp;amp;`처럼 두 번 인코딩된 주소도 있다.
+                    url = url.replace("&amp;", "&")
+                post = _post(url.rstrip(".,"))  # 조각(#…)은 `checked_url`이 검사한 뒤에 뗀다.
+                if post and post[1] in _LINKED_KINDS and post[2] not in own:
+                    found.setdefault(post[2], post[0])
+
+    walk(notice)
+    return list(found.values())
+
+
+def _entry_rules(snapshot: object) -> int:
+    """폴더를 시작한 묶음 규칙의 번호. 번호가 없는 스냅숏은 원문·--extra-url만 고르던 판(1)이 만들었다.
+
+    이 판이 모르는 번호의 폴더에는 collect·complete 모두 쓰기 전에 멈춘다.
+    """
+    rules = snapshot.get("entry_rules", 1) if isinstance(snapshot, dict) else None
+    if type(rules) is not int or not 1 <= rules <= _ENTRY_RULES:
+        raise ValueError("이 판이 모르는 묶음 규칙으로 시작한 폴더입니다. 그 판으로 이어 받거나 새 폴더를 쓰세요.")
+    return rules
+
+
+def _sources(document: dict, extra_urls: list[str], *, linked: bool) -> tuple[list[dict], int]:
+    """받을 묶음과, 공지당 상한(`_LINKED_LIMIT`)을 넘어 고르지 않은 가리킨 게시글 수."""
     data = document["data"]
     by_version = {source["document_version_id"]: source for source in data["sources"]}
-    entries = []
+    entries, over_limit = [], 0
     for notice in data["notices"]:
         for version in notice["source_version_ids"]:
             source = by_version[version]
             entries.append({"origin": "public", "event_id": notice["event_id"], "notice_title": notice["title"],
                             "document_version_id": version, "document_id": source["document_id"],
                             "source_title": source.get("title"), "official_url": source["official_url"]})
+        if not linked:
+            continue
+        # 받을 수 없는 원문(외부 호스트·포트·http)은 같은 글의 공식 주소를 막지 않는다.
+        urls = _linked_urls(notice, {post[2] for version in notice["source_version_ids"]
+                                     if (post := _post(by_version[version]["official_url"]))})
+        over_limit += max(0, len(urls) - _LINKED_LIMIT)
+        entries += [{"origin": "linked", "event_id": notice["event_id"], "notice_title": notice["title"],
+                     "document_version_id": None, "document_id": None, "source_title": None, "official_url": url}
+                    for url in urls[:_LINKED_LIMIT]]
     entries += [{"origin": "extra", "event_id": None, "notice_title": None, "document_version_id": None,
                  "document_id": None, "source_title": None, "official_url": url} for url in extra_urls]
-    return entries
+    return entries, over_limit
 
 
 def _bounded(path: Path) -> bytes:
@@ -1287,7 +1368,9 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         document_raw = fetch_document()
         rules = {host: _robots(fetch, host, out, sleep) for host in sorted(PAGE_HOSTS | FILE_HOSTS)}
         out.write(None, "notices.json", document_raw)
-        out.write(None, "snapshot.json", json.dumps({**settings, "created_at": started}, ensure_ascii=False).encode())
+        entry_rules = _ENTRY_RULES
+        out.write(None, "snapshot.json", json.dumps({**settings, "entry_rules": entry_rules, "created_at": started},
+                                                    ensure_ascii=False).encode())
     else:
         fixed = json.loads(snapshot)
         if "event_archive_sha256" not in fixed:  # develop 0063e69가 만든 스냅숏(보관 묶음 해시 없음). 이행하지 않는다.
@@ -1298,9 +1381,13 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         document_raw = out.read(None, "notices.json", 64 * 1024 * 1024)
         if document_raw is None:
             raise ValueError("고정한 notices.json이 없습니다. 새 폴더를 쓰세요.")
+        entry_rules = _entry_rules(fixed)
         rules = {host: _saved_robots(out, host) for host in sorted(PAGE_HOSTS | FILE_HOSTS)}
     document = json.loads(document_raw)
-    entries = _sources(document, settings["extra_urls"])
+    # 묶음은 폴더를 시작한 규칙으로 고른다. 규칙이 늘어도 끝난 폴더가 다시 열리거나 줄이 늘지 않는다.
+    entries, over_limit = _sources(document, settings["extra_urls"], linked=entry_rules >= 2)
+    if over_limit:
+        log(f"공지당 상한({_LINKED_LIMIT}개)을 넘은 가리킨 게시글 {over_limit}개는 받지 않습니다.")
     rows = read_manifest(out)
     done = {_group(row) for row in rows}
     pending = [entry for entry in entries if _group(entry) not in done]
@@ -1330,7 +1417,8 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         write_manifest(out, rows)  # 묶음이 하나도 없던 첫 실행도 0줄 manifest로 끝낸다.
     # 실행 요약은 표준 출력으로만 낸다(폴더에 쓰면 마지막 확정 직후 멈춘 실행에서 빠질 수 있다). report가 manifest로 다시 센다.
     return {"started_at": started, "finished_at": _now(), "notices": len(document["data"]["notices"]),
-            "entries": len(entries), "processed_groups": len(pending), "pages": len(page_records), "rows": len(rows),
+            "entries": len(entries), "linked_over_limit": over_limit, "processed_groups": len(pending),
+            "pages": len(page_records), "rows": len(rows),
             "requested_attachment_urls": len(downloads), "status": dict(Counter(row["status"] for row in rows)),
             "settings": {"interval_seconds": INTERVAL, "retries": RETRIES, "max_bytes": MAX_BYTES,
                          "page_hosts": sorted(PAGE_HOSTS), "file_hosts": sorted(FILE_HOSTS), **settings}}
@@ -1374,8 +1462,10 @@ def complete(out: OutputDir, *, browser_factory, fetch=fetch_url, sleep=time.sle
     - 브라우저 세션·드라이버 오류는 세션을 버리고 세며, 세 번 이어지면 그 결과까지 줄에 적은 뒤 멈춘다.
     - 브라우저를 띄우지 못하면(selenium·드라이버 없음 등) 그 줄을 바꾸지 않고 멈춘다.
     """
-    if not out.exists(None, "snapshot.json"):
+    snapshot = out.read(None, "snapshot.json", 1024 * 1024)
+    if snapshot is None:
         raise ValueError("collect로 만든 스냅숏 폴더가 아닙니다(옛 형식이거나 아직 수집 전). 새 폴더를 쓰세요.")
+    _entry_rules(json.loads(snapshot))
     rows = read_manifest(out)
     rules = {host: _saved_robots(out, host) for host in sorted(PAGE_HOSTS | FILE_HOSTS)}
     done: dict[tuple, dict] = {}

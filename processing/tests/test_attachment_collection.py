@@ -19,7 +19,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from processing.collection import attachments, official_web
 from processing.collection.attachments import (
     CONTEXT_PATH, BrowserError, ChromeDownloader, DevToolsSocket, OutputDir, PinnedHTTPSConnection, RejectedHost,
-    _plan, browser_arguments, checked_url, collect, complete, detect_format, main_private_root,
+    _plan, _sources, browser_arguments, checked_url, collect, complete, detect_format, main_private_root,
     disposition_name, go_download_url, name_format, page_media, public_address, read_manifest, summarize,
     write_manifest, zip_entries,
 )
@@ -523,6 +523,83 @@ class CollectTest(unittest.TestCase):
         for key in ("status", "file", "sha256", "bytes", "format_by_header", "format_by_extension", "server_filename",
                     "label", "kind", "event_id", "document_version_id", "personal_data_suspected"):
             self.assertIn(key, saved[0])
+
+    def test_posts_the_notice_text_points_to_are_collected_for_that_notice(self):
+        gosi = gosi_detail()
+        gosi_file = parse_gosi_attachments(gosi, notice_id="75365")[0]["source_url"]
+        own = "https://www.anseong.go.kr/portal/bbs/view.do?mId=0501010000&bIdx=203043&ptIdx=16"  # 원문, 인자 순서만 다름
+        raw = json.loads(document((CITY_URL, "v1")))
+        raw["data"]["notices"][0]["evidence"] = [{"quote": (
+            f"공고문 확인 후 신청({GOSI_URL.replace('&', '&amp;amp;')}). 원문 {own}, "
+            f"다시 {GOSI_URL.replace('&', '&amp;')} 안내 https://www.utic.go.kr/guide/x.do "
+            "https://www.anseong.go.kr/x.do")}]
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG,
+                       GOSI_URL: gosi.encode(), gosi_file: hwpx(b"application/hwp+zip")})
+
+        fetch_document = lambda: json.dumps(raw).encode()
+        summary = collect(self.out, fetch_document, event_archive=self.archive, fetch=web, sleep=lambda _: None)
+        rows = read_manifest(self.out)
+
+        # 가리킨 고시 글의 첨부가 그 공지의 줄로 남는다. 자기 원문·외부 누리집·첨부를 읽을 줄 모르는 주소는 따라가지 않는다.
+        self.assertEqual([(row["origin"], row["event_id"], row["document_version_id"], row["official_url"],
+                           row["status"]) for row in rows], [
+            ("public", "e0", "v1", CITY_URL, "skipped_robots"), ("public", "e0", "v1", CITY_URL, "saved"),
+            ("linked", "e0", None, GOSI_URL, "saved")])
+        self.assertEqual(web.calls.count(GOSI_URL), 1)  # 두 번 적힌 같은 주소는 한 묶음
+        self.assertFalse(any(call in (own, "https://www.anseong.go.kr/x.do") or "utic" in call for call in web.calls))
+        self.assertEqual(summary["linked_over_limit"], 0)
+
+        # 가리킨 게시글을 고르기 전 판이 끝낸 폴더(스냅숏에 규칙 번호가 없고 linked 줄도 없음)는 끝난 폴더로 남는다.
+        snapshot = json.loads((self.root / "out" / "snapshot.json").read_bytes())
+        self.assertEqual(snapshot.pop("entry_rules"), 2)
+        self.out.write(None, "snapshot.json", json.dumps(snapshot).encode())
+        write_manifest(self.out, [row for row in rows if row["origin"] != "linked"])
+        manifest = (self.root / "out" / "manifest.jsonl").read_bytes()
+        with self.assertRaisesRegex(ValueError, "이미 끝난"):
+            collect(self.out, fetch_document, event_archive=self.archive, fetch=web, sleep=lambda _: None)
+        self.assertEqual((self.root / "out" / "manifest.jsonl").read_bytes(), manifest)
+        # 이 판이 모르는 규칙 번호로 시작한 폴더에는 쓰지 않는다(아는 규칙으로 줄을 덧붙이지 않는다).
+        for unknown in (3, 0, True, "2"):
+            self.out.write(None, "snapshot.json", json.dumps({**snapshot, "entry_rules": unknown}).encode())
+            with self.subTest(entry_rules=unknown), self.assertRaisesRegex(ValueError, "모르는 묶음 규칙"):
+                collect(self.out, fetch_document, event_archive=self.archive, fetch=web, sleep=lambda _: None)
+            self.assertEqual((self.root / "out" / "manifest.jsonl").read_bytes(), manifest)
+
+    def test_linked_posts_are_checked_keyed_like_the_parser_reads_them_and_capped(self):
+        base = "https://www.anseong.go.kr/portal/saeol/gosiView.do?mId=0501040000&notAncmtMgtNo="
+        # 경로·인자는 같지만 받을 수 없는 원문(외부 호스트·포트·http)은 같은 글의 공식 주소를 막지 않는다.
+        unusable = [GOSI_URL.replace("www.anseong.go.kr", host) for host in ("www.utic.go.kr", "www.anseong.go.kr:8443")]
+        unusable.append(GOSI_URL.replace("https:", "http:"))
+        raw = json.loads(document(*((url, f"v{n}") for n, url in enumerate(unusable, 1)), (CITY_URL, "v4")))
+        # 역슬래시가 든 주소는 앞부분만 잘라 다른 글로 읽지 않고 통째로 버린다. ASCII 밖 글자(K 등)는 주소 끝으로 본다.
+        library = "https://www.anseong.go.kr/library/bbs/view.do?bIdx="
+        raw["data"]["notices"][1]["evidence"] = [
+            f"{GOSI_URL}#top. {library}77\\88 {library}76#part\\88 {library}78\u212a"]
+        raw["data"]["notices"][2]["evidence"] = [f"【{GOSI_URL.replace('https:', 'HTTPS:')}】"]  # 대문자 스킴, 붙은 괄호
+        aliases = [f"https://www.anseong.go.kr/portal/saeol/gosiView.do?mId={n}&notAncmtMgtNo=75365" for n in range(8)]
+        # 게시글 번호가 없거나 숫자가 아닌 주소는 게시글이 아니라 상한 자리를 쓰지 않는다.
+        numberless = [f"https://www.anseong.go.kr/library/bbs/view.do?mId={n}" for n in range(8)]
+        numberless.append("https://www.anseong.go.kr/library/bbs/view.do?bIdx=0x1&bIdx=77")
+        raw["data"]["notices"][3]["evidence"] = [" ".join(numberless + aliases) + f" {base}75366 "
+                                                 + CITY_URL.replace("mId=", "mId=9").replace("bIdx=", "x=1&bIdx=")]
+        raw["data"]["notices"][0]["evidence"] = [
+            f"{GOSI_URL} {base}75365 {base}1\ud800 {base}2&notAncmtMgtNo=3 {base}3&notAncmtMgtNo=2 {base}%32& "
+            + " ".join(f"{base}{number}" for number in range(10, 20))]
+
+        entries, over_limit = _sources(raw, [], linked=True)
+
+        # 주소는 ASCII 글자까지만 읽어 뒤에 붙은 읽을 수 없는 글자가 robots 판정·요청에 닿지 않는다.
+        # 같은 인자가 여러 번이면 파서처럼 첫 값으로 게시글을 가리고, 공지 하나는 게시글 8개까지만 끌어온다.
+        linked = {event: [entry["official_url"] for entry in entries
+                          if entry["origin"] == "linked" and entry["event_id"] == event] for event in ("e0", "e1", "e2", "e3")}
+        self.assertEqual(linked["e0"], [GOSI_URL, f"{base}1", f"{base}2&notAncmtMgtNo=3", f"{base}3&notAncmtMgtNo=2",
+                                        *(f"{base}{number}" for number in range(10, 14))])
+        self.assertEqual(over_limit, 6)
+        self.assertEqual((linked["e1"], linked["e2"]), ([GOSI_URL, f"{library}78"], [GOSI_URL]))
+        # 게시글 번호가 같으면 다른 인자(mId 등)가 달라도 한 글이라 상한 자리를 하나만 쓰고, 자기 원문의 별칭도 뺀다.
+        self.assertEqual(linked["e3"], [aliases[0], f"{base}75366"])
+        self.assertEqual([entry["origin"] for entry in _sources(raw, ["https://www.anseong.go.kr/x.do"], linked=False)[0]],
+                         ["public"] * 4 + ["extra"])
 
     def test_interrupted_run_resumes_only_unfinished_groups_with_the_fixed_list_and_pages(self):
         city2 = board_detail_url("city", "203044")
@@ -1074,6 +1151,17 @@ class CompleteTest(unittest.TestCase):
         self.out.write("robots", "www.anseong.go.kr.txt", ROBOTS)
         self.base = {"event_id": "e", "official_url": CITY_URL, "board": "city", "source_title": "합성 공지",
                      "notice_title": "합성 공지", "document_version_id": "v", "page_status": "fetched"}
+
+    def test_folder_started_by_rules_this_version_does_not_know_is_left_alone(self):
+        self.out.write(None, "snapshot.json", b'{"entry_rules": 3}')
+        large = {**self.base, "attachment_index": 0, "status": "too_large", "fetch_method": "http", "kind": "attachment",
+                 "source_url": "https://www.anseong.go.kr/cmm/fms/FileDown.do?atchFileId=c&fileSn=d"}
+        web = FakeWeb({large["source_url"]: PNG})
+        write_manifest(self.out, [large])
+        manifest = (self.root / "out" / "manifest.jsonl").read_bytes()
+        with self.assertRaisesRegex(ValueError, "모르는 묶음 규칙"):
+            complete(self.out, browser_factory=lambda root: None, fetch=web, sleep=lambda _: None)
+        self.assertEqual(((self.root / "out" / "manifest.jsonl").read_bytes(), web.calls), (manifest, []))
 
     def run_complete(self, rows, browser, web=None):
         write_manifest(self.out, rows)
