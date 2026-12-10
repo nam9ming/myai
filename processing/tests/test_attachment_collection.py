@@ -40,6 +40,20 @@ EVENT_DETAIL = "https://www.anseong.go.kr/event/program/popup/detail.do?idx=1130
 THUMBNAIL = "https://www.anseong.go.kr/api/v1/event/image/view.do?attachId=FILE_1"
 ROBOTS = b"User-agent: *\nDisallow: /common/\n"
 JPEG = b"\xff\xd8\xff\xe0synthetic"
+POSTER = "https://www.asmedia.or.kr/api/files/31/download?mimeType=img"
+
+
+def course(name: str, contents: str | None = f'<p><img src="{POSTER}"></p>', dates=("2026-12-12 10:00:00",), *,
+           kind: str = "edu", note: str = "") -> dict:
+    """합성 미디어센터 강좌(실제 목록처럼 extend는 JSON 문자열). contents가 None이면 본문 필드가 없다."""
+    extend = {"syllabuses": [{"회차": n, "일시": date, "내용": note} for n, date in enumerate(dates, 1)]}
+    if contents is not None:
+        extend["contents"] = contents
+    return {"id": 1, "type": kind, "name": name, "extend": json.dumps(extend, ensure_ascii=False)}
+
+
+def catalog(*courses) -> bytes:
+    return json.dumps(list(courses), ensure_ascii=False).encode()
 SMALL, LARGE = attachments.MAX_BYTES, attachments.LARGE_MAX_BYTES
 
 
@@ -294,6 +308,41 @@ class FormatTest(unittest.TestCase):
 
 
 class PageMediaTest(unittest.TestCase):
+    def test_media_center_poster_comes_from_the_one_course_matching_title_and_date(self):
+        url = attachments.ASMEDIA_CATALOG_URL
+        raw = catalog(course("(원데이) 가족 더빙"), course("영상 교육"), course("영상교육"), course("(원데이)"),
+                      course("바뀐 그림", "<img src='https://evil.example/a.png'>"), course("그림 없음", "<p>글</p>"),
+                      course("두 표기", f"<img src='{POSTER.replace('=', '&#61;')}'><img src=\"{POSTER}\">"),
+                      course("동명", dates=("2025-01-03 10:00:00",)), course("동명"), course("체험", kind="experience"),
+                      course("다음 주", dates=("2026-12-19 10:00:00",), note="2026년 12월 12일까지 사전 과제 제출"),
+                      course("본문 없음", None), {"id": 1, "type": "edu", "name": "회차 없음", "extend": '{"contents": ""}'})
+        on_day = ["2026-12-12"]
+        poster = ("asmedia-edu", [{"kind": "image", "source_url": POSTER, "label": None}], None)
+        self.assertEqual(page_media(url, raw, title="가족 더빙!", dates=on_day), poster)
+        # 공지가 센터 강좌 주소를 적었으면 제목으로 고른 강좌의 종류·번호와 같아야 한다.
+        self.assertEqual(page_media(url, raw, title="가족 더빙!", dates=on_day, links=[("edu", "1")]), poster)
+        for links in ([("experience", "1")], [("edu", "2")], [("edu", "1"), ("edu", "3")]):
+            with self.subTest(links=links), self.assertRaisesRegex(ValueError, "강좌 주소"):
+                page_media(url, raw, title="가족 더빙", dates=on_day, links=links)
+        # 작은따옴표·문자 참조로 적힌 같은 주소는 한 번만 받는다. 본문 그림이 없으면 첨부 0건이다.
+        self.assertEqual([item["source_url"] for item in page_media(url, raw, title="두 표기", dates=on_day)[1]], [POSTER])
+        self.assertEqual(page_media(url, raw, title="그림 없음", dates=on_day)[1], [])
+        # 날짜는 회차 일시만 본다(설명 속 날짜 제외). 같은 이름이 둘이면 한쪽만 날짜가 맞아도 고르지 않는다.
+        failures = [("가족 더빙", ["2025-12-12"], "회차 일시"), ("가족 더빙", [], "회차 일시"), ("영상 교육", on_day, "2개"),
+                    ("없는 강좌", on_day, "0개"), ("", on_day, "0개"), ("바뀐 그림", on_day, "형식이 바뀌었습니다"),
+                    ("동명", on_day, "2개"), ("체험", on_day, "교육 강좌가 아닙니다"), ("다음 주", on_day, "회차 일시"),
+                    ("본문 없음", on_day, "상세 형식"), ("회차 없음", on_day, "상세 형식")]
+        for title, dates, message in failures:
+            with self.subTest(title=title, dates=dates), self.assertRaisesRegex(ValueError, message):
+                page_media(url, raw, title=title, dates=dates)
+        with self.assertRaisesRegex(ValueError, "강좌 목록 형식"):
+            page_media(url, b'{"list": []}', title="가족 더빙", dates=on_day)
+        # 수집기가 만든 그 주소만 강좌 목록으로 읽는다. 종류와 같은 이름의 호스트는 그 종류가 아니다.
+        self.assertEqual([attachments.page_kind(u) for u in (url, url + "&page=2", "https://asmedia-edu/x")],
+                         ["asmedia-edu", "www.asmedia.or.kr", "기타 호스트"])
+        self.assertEqual(attachments.notice_dates(["2026. 12. 12.(토) 10:00", "2026년 1월 3일", "2026-02-30", "12월"]),
+                         ["2026-01-03", "2026-12-12"])
+
     def test_board_page_uses_existing_media_parser(self):
         parser, items, failure = page_media(CITY_URL, city_notice())
         self.assertEqual((parser, failure), ("city", None))
@@ -571,7 +620,7 @@ class CollectTest(unittest.TestCase):
 
         # 가리킨 게시글을 고르기 전 판이 끝낸 폴더(스냅숏에 규칙 번호가 없고 linked 줄도 없음)는 끝난 폴더로 남는다.
         snapshot = json.loads((self.root / "out" / "snapshot.json").read_bytes())
-        self.assertEqual(snapshot.pop("entry_rules"), 2)
+        self.assertEqual(snapshot.pop("entry_rules"), 3)
         self.out.write(None, "snapshot.json", json.dumps(snapshot).encode())
         write_manifest(self.out, [row for row in rows if row["origin"] != "linked"])
         manifest = (self.root / "out" / "manifest.jsonl").read_bytes()
@@ -579,11 +628,143 @@ class CollectTest(unittest.TestCase):
             collect(self.out, fetch_document, event_archive=self.archive, fetch=web, sleep=lambda _: None)
         self.assertEqual((self.root / "out" / "manifest.jsonl").read_bytes(), manifest)
         # 이 판이 모르는 규칙 번호로 시작한 폴더에는 쓰지 않는다(아는 규칙으로 줄을 덧붙이지 않는다).
-        for unknown in (3, 0, True, "2"):
+        for unknown in (4, 0, True, "2"):
             self.out.write(None, "snapshot.json", json.dumps({**snapshot, "entry_rules": unknown}).encode())
             with self.subTest(entry_rules=unknown), self.assertRaisesRegex(ValueError, "모르는 묶음 규칙"):
                 collect(self.out, fetch_document, event_archive=self.archive, fetch=web, sleep=lambda _: None)
             self.assertEqual((self.root / "out" / "manifest.jsonl").read_bytes(), manifest)
+
+    def test_media_center_notices_add_the_poster_of_their_course(self):
+        raw = json.loads(document((CITY_URL, "v1"), (CITY_URL, "v2"), (CITY_URL, "v3"), (CITY_URL, "v4")))
+        notices = raw["data"]["notices"]
+        for notice, title in zip(notices, ("가족 더빙", "가족  더빙!", "다른 강좌", "가족 더빙")):
+            notice.update(title=title, application_method={"value": "안성미디어센터 누리집(WWW.ASMEDIA.OR.KR) 신청"},
+                          occurrences={"knowledge": "known", "value": ["2026. 12. 12.(토) 10:00~12:00"]})
+        notices[3]["evidence"] = ["HTTPS://WWW.ASMEDIA.OR.KR/APP/EXPERIENCE/VIEW/658"]  # 제목은 같아도 다른 강좌
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG,
+                       attachments.ASMEDIA_CATALOG_URL: catalog(course("(원데이) 가족 더빙")), POSTER: PNG})
+        fetch_document = lambda: json.dumps(raw).encode()
+
+        collect(self.out, fetch_document, event_archive=self.archive, fetch=web, sleep=lambda _: None)
+        rows = [row for row in read_manifest(self.out) if row["origin"] == "asmedia"]
+
+        # 미디어센터를 적은 공지마다 강좌 포스터 묶음이 하나 붙는다. 강좌를 하나로 못 정하면 사유와 함께 parse_failed다.
+        self.assertEqual([(row["event_id"], row["attachment_index"], row["status"], row.get("source_url"))
+                          for row in rows],
+                         [("e0", 1, "saved", POSTER), ("e1", 1, "saved", POSTER), ("e2", None, "parse_failed", None),
+                          ("e3", None, "parse_failed", None)])
+        self.assertIn("0개", rows[2]["reason"])
+        self.assertIn("강좌 주소", rows[3]["reason"])
+        # 보고서는 강좌 목록을 그 종류로, 포스터는 센터 호스트로 센다.
+        report = attachments.summarize(read_manifest(self.out))
+        self.assertEqual((report["pages_by_board"]["asmedia-edu"], report["page_failures"]["parse_failed:asmedia-edu"]),
+                         (1, 2))
+        # 옛 줄(같은 이름의 외부 호스트 원문, 다른 원문이 가리킨 센터 파일)은 종전대로 기타 호스트로 센다.
+        self.assertEqual([attachments._host(POSTER, True), attachments._host(POSTER),
+                          attachments._host("https://asmedia-edu/x", True),
+                          attachments._board_label({"official_url": "https://asmedia-edu/x", "board": "asmedia-edu"})],
+                         ["www.asmedia.or.kr", "기타 호스트", "기타 호스트", "기타 호스트"])
+        self.assertEqual((rows[0]["board"], rows[0]["format_by_header"], rows[0]["robots"], rows[0]["notice_dates"]),
+                         ("asmedia-edu", "png", "unavailable", ["2026-12-12"]))
+        self.assertEqual((web.calls.count(attachments.ASMEDIA_CATALOG_URL), web.calls.count(POSTER)), (1, 1))
+        self.assertTrue(rows[0]["page_file"].endswith(".json"))  # 강좌 목록을 폴더에 고정해 이어 받을 때도 쓴다.
+        snapshot = json.loads((self.root / "out" / "snapshot.json").read_bytes())
+        self.assertEqual(snapshot["entry_rules"], 3)
+
+        # 미디어센터 묶음을 고르기 전 규칙(2)으로 시작해 끝낸 폴더에는 그 묶음을 덧붙이지 않는다.
+        self.out.write(None, "snapshot.json", json.dumps({**snapshot, "entry_rules": 2}).encode())
+        write_manifest(self.out, [row for row in read_manifest(self.out) if row["origin"] != "asmedia"])
+        with self.assertRaisesRegex(ValueError, "이미 끝난"):
+            collect(self.out, fetch_document, event_archive=self.archive, fetch=web, sleep=lambda _: None)
+
+    def test_media_center_files_are_allowed_only_for_the_chosen_course_poster(self):
+        # 다른 원문이 센터 파일을 가리키면 받지 않는다(옛 폴더의 수집 범위를 넓히지 않는다).
+        guide = "https://www.asmedia.or.kr/forms/guide.pdf"
+        web, downloads = FakeWeb({guide: JPEG}), {}
+        attachments._fetch_items([{"kind": "attachment", "source_url": guide, "label": None}], downloads, {}, web,
+                                 self.out, lambda _: None, lambda _: None)
+        self.assertEqual((downloads[guide]["status"], web.calls), ("skipped_host", []))
+        # 포스터는 HTTP로만 다시 받는다. 브라우저 보완이 센터 이름 해석에 기대지 않게 한다.
+        poster = {"attachment_index": 1, "source_url": POSTER, "origin": "asmedia", "fetch_method": "http"}
+        self.assertEqual(_plan({**poster, "status": "failed", "retryable": True}), ("http", SMALL))
+        self.assertIsNone(_plan({**poster, "status": "failed", "reason": "HTTP 403"}))
+        self.assertIsNone(_plan({**poster, "status": "skipped_robots", "robots": "disallowed"}))
+        self.assertIsNone(_plan({**poster, "origin": "public", "status": "failed", "retryable": True}))
+        self.assertNotIn(attachments.ASMEDIA_HOST, attachments.FILE_HOSTS)  # 브라우저가 미리 이름을 해석하는 호스트
+
+    def test_media_center_list_is_requested_only_by_folders_that_read_its_robots(self):
+        catalog_url, archives, log = attachments.ASMEDIA_CATALOG_URL, {}, lambda _: None
+        web = FakeWeb({catalog_url: b"[]", CITY_URL: b"[1]"})
+        # 규칙 1·2 폴더(센터 robots 없음)는 --extra-url로 강좌 목록을 적어도 전처럼 요청하지 않는다.
+        old = attachments._page(catalog_url, self.out, {"www.anseong.go.kr": None}, web, lambda _: None, archives, log)
+        self.assertEqual((old["status"], old["board"], web.calls), ("page_skipped_host", "www.asmedia.or.kr", []))
+        new = attachments._page(catalog_url, self.out, {attachments.ASMEDIA_HOST: None}, web, lambda _: None, archives, log)
+        self.assertEqual((new["status"], new["board"], new["file"].rsplit(".", 1)[1]), ("fetched", "asmedia-edu", "json"))
+        # 배열로 시작하는 다른 원문은 전처럼 .html로 남는다.
+        city = attachments._page(CITY_URL, self.out, {"www.anseong.go.kr": None}, web, lambda _: None, archives, log)
+        self.assertEqual(city["file"].rsplit(".", 1)[1], "html")
+
+    def test_media_center_mentions_and_course_addresses_need_the_center_host(self):
+        no, site = (False, []), (True, [])
+        cases = {
+            # 스킴 없는 글: 다른 호스트·주소·전자우편의 이어진 부분은 센터가 아니다.
+            "notasmedia.or.kr/app/edu/view/1 안내": no,
+            "x.asmedia.or.kr/app/edu/view/2 www.asmedia.or.kr.evil/app/edu/view/3": no,
+            "교육.asmedia.or.kr/app/edu/view/7": no,
+            "example.org/archive/asmedia.or.kr/app/edu/view/1 example.org/a/(asmedia.or.kr/app/edu/view/4)": no,
+            "example.org/안내/www.asmedia.or.kr/app/edu/view/1 문의 info@asmedia.or.kr": no,
+            "신청(www.asmedia.or.kr)": site, "신청 (WWW.ASMEDIA.OR.KR).": site, "[www.asmedia.or.kr]에서 신청": site,
+            "신청:www.asmedia.or.kr, 전화": site, "누리집 asmedia.or.kr에서": site, "방문/www.asmedia.or.kr": site,
+            "-www.asmedia.or.kr/app/edu/view/7": (True, [("edu", "7")]),  # 줄머리 하이픈
+            "신청 URL(www.asmedia.or.kr/app/edu/view/7)": (True, [("edu", "7")]),
+            "a-www.asmedia.or.kr/app/edu/view/7": no,
+            "example.org:8443/archive/www.asmedia.or.kr/app/edu/view/7": no,
+            "안성시.kr/안내/www.asmedia.or.kr/app/edu/view/7 192.168.0.1/a/www.asmedia.or.kr 안성.한국/www.asmedia.or.kr": no,
+            "1.홈페이지/www.asmedia.or.kr": site,
+            "12.25/www.asmedia.or.kr": site,
+            "1.2.3.4.5/www.asmedia.or.kr": site,
+            "v1.2.3.4/www.asmedia.or.kr": site,
+            "(www.anseong.go.kr/portal)/(www.asmedia.or.kr/app/edu/view/7)": (True, [("edu", "7")]),
+            # 다른 주소의 경로 칸(빗금 바로 뒤)이 아니면 따로 적은 주소다: 공백·쉼표·가운뎃점·닫는 괄호 뒤.
+            "example.org,www.asmedia.or.kr": site, "안성시청 www.anseong.go.kr/main 미디어센터 www.asmedia.or.kr": site,
+            "누리집(www.anseong.go.kr/main·www.asmedia.or.kr)": site,
+            "www.anseong.go.kr/ www.asmedia.or.kr": site, "www.anseong.go.kr/\nwww.asmedia.or.kr": site,
+            "www.asmedia.or.kr/app/edu/view/7·www.asmedia.or.kr/app/edu/view/8": (True, [("edu", "7"), ("edu", "8")]),
+            "시청(www.anseong.go.kr/main),미디어센터(www.asmedia.or.kr/app/edu/view/7)": (True, [("edu", "7")]),
+            "www.asmedia.or.kr/notice/asmedia.or.kr/app/edu/view/9": site,
+            # 강좌 주소는 호스트 바로 뒤 경로이고 종류는 한 칸 전체다. 붙여 쓴 두 주소도 각각 읽는다.
+            "www.asmedia.or.kr/notice/app/edu/view/9": site,
+            "WWW.ASMEDIA.OR.KR/app/media-art/view/658,asmedia.or.kr/app/edu/view/7?x=1":
+                (True, [("edu", "7"), ("media-art", "658")]),
+            # 스킴 있는 주소는 통째로 한 주소다. 그 호스트만 보고, 경로 속 이름·한글 경로 뒤 조각은 세지 않는다.
+            "https://example.org/archive/asmedia.or.kr/app/edu/view/1": no,
+            "https://example.org/a/(asmedia.or.kr/app/edu/view/4)": no,
+            "https://example.org/안내/www.asmedia.or.kr/app/edu/view/1": no,
+            "https://예시.asmedia.or.kr/app/edu/view/5 https://예시asmedia.or.kr/app/edu/view/6": no,
+            "https://www.asmedia.or.kr@evil.example/app/edu/view/1": no,  # 호스트는 사용자 정보(…@) 뒤다.
+            "https://user@www.asmedia.or.kr/app/edu/view/3": (True, [("edu", "3")]),
+            "https://www.asmedia.or.kr에서 신청": site, "(HTTPS://WWW.ASMEDIA.OR.KR)": site,
+            # 뒤에 도메인 칸이 이어지면(한글 칸 포함) 다른 호스트다. 번호 칸은 숫자뿐이어야 하고 조사는 붙어도 된다.
+            "https://www.asmedia.or.kr.예시.kr/app/edu/view/7 www.asmedia.or.kr예시.com/app/edu/view/7": no,
+            "www.asmedia.or.krx 안내 asmedia.or.kr-old": no,
+            "https://www.asmedia.or.kr/app/edu/view/7abc?lang=ko www.asmedia.or.kr/app/edu/view/77abc": site,
+            "https://www.asmedia.or.kr/app/edu/view/7.html www.asmedia.or.kr/app/edu/view/7.html": site,
+            "https://www.asmedia.or.kr/app/edu/view/7+1.html www.asmedia.or.kr/app/edu/view/7@2x.png": site,
+            "www.asmedia.or.kr/app/edu/view/7-1 www.asmedia.or.kr/app/edu/view/7_": site,
+            "www.asmedia.or.kr/app/edu/view/7: 온라인 신청 (www.asmedia.or.kr/app/edu/view/8)":
+                (True, [("edu", "7"), ("edu", "8")]),
+            "https://www.asmedia.or.kr/app/edu/view/7에서 신청": (True, [("edu", "7")]),
+            "www.asmedia.or.kr/app/edu/view/7. 신청": (True, [("edu", "7")]),
+            "https://www.asmedia.or.kr:443/app/experience/view/2": (True, [("experience", "2")]),
+            "센터(www.asmedia.or.kr) 신청:https://www.asmedia.or.kr/app/experience/view/8": (True, [("experience", "8")]),
+            "[URL](https://www.asmedia.or.kr/app/experience/view/8)": (True, [("experience", "8")]),
+            "https://example.org/go/https://www.asmedia.or.kr/app/edu/view/1": (True, [("edu", "1")]),  # 스킴이 다시 나오면 새 주소
+            "https://www.asmedia.or.kr/app/edu/view/1,https://www.asmedia.or.kr/app/edu/view/2":
+                (True, [("edu", "1"), ("edu", "2")]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(attachments._asmedia_refs({"evidence": [{"text": text}], "n": 1}), expected)
 
     def test_linked_posts_are_checked_keyed_like_the_parser_reads_them_and_capped(self):
         base = "https://www.anseong.go.kr/portal/saeol/gosiView.do?mId=0501040000&notAncmtMgtNo="
@@ -767,6 +948,30 @@ class CollectTest(unittest.TestCase):
                 welfare_archive=archive, fetch=web, sleep=lambda _: None)
         rows = read_manifest(self.out)
         self.assertEqual([row["status"] for row in rows], ["failed", "skipped_robots", "saved"])
+
+    def test_media_center_poster_is_fetched_even_after_another_source_skipped_it(self):
+        # 복지 서식이 같은 센터 주소를 먼저 가리켜 건너뛰어도(허용 밖) 고른 강좌의 포스터 줄은 따로 받는다.
+        welfare = "https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId=WLF00000915"
+        archive = self.root.parent.parent / "welfare"
+        archive.mkdir()
+        (archive / "detail-WLF00000915.xml").write_bytes(detail_xml("WLF00000915", (
+            "<basfrmList><wlfareInfoDtlCd>040</wlfareInfoDtlCd><wlfareInfoReldNm>a.png</wlfareInfoReldNm>"
+            f"<wlfareInfoReldCn>{POSTER}</wlfareInfoReldCn></basfrmList>")))
+        raw = json.loads(document((welfare, "v1"), (CITY_URL, "v2")))
+        raw["data"]["notices"][1].update(title="가족 더빙", application_method={"value": "www.asmedia.or.kr"},
+                                         occurrences={"knowledge": "known", "value": ["2026-12-12"]})
+        web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG,
+                       attachments.ASMEDIA_CATALOG_URL: catalog(course("가족 더빙")), POSTER: PNG})
+        result = collect(self.out, lambda: json.dumps(raw).encode(), event_archive=self.archive,
+                         welfare_archive=archive, fetch=web, sleep=lambda _: None)
+        rows = read_manifest(self.out)
+        self.assertEqual([(row["origin"], row["status"]) for row in rows if row.get("source_url") == POSTER],
+                         [("public", "skipped_host"), ("asmedia", "saved")])
+        # 실행 결과의 요청 주소 수는 전처럼 건너뛴 후보까지 포함한 고유 주소 수다.
+        self.assertEqual(result["requested_attachment_urls"], len({row["source_url"] for row in rows if row.get("source_url")}))
+        # 포스터를 받지 못했으면 보고서는 그 줄을 센터 호스트로 센다(복지 줄이 가리킨 같은 주소는 종전대로 기타 호스트).
+        failed = [{**row, "status": "failed"} if row["origin"] == "asmedia" else row for row in rows]
+        self.assertIn("image:failed:http:없음:www.asmedia.or.kr", attachments.summarize(failed)["unresolved_by_class"])
 
     def test_page_saved_before_its_index_entry_is_used_on_resume(self):
         web = FakeWeb({"https://www.anseong.go.kr/robots.txt": ROBOTS, CITY_URL: city_notice(), CITY_FILE: JPEG})
@@ -1173,7 +1378,7 @@ class CompleteTest(unittest.TestCase):
                      "notice_title": "합성 공지", "document_version_id": "v", "page_status": "fetched"}
 
     def test_folder_started_by_rules_this_version_does_not_know_is_left_alone(self):
-        self.out.write(None, "snapshot.json", b'{"entry_rules": 3}')
+        self.out.write(None, "snapshot.json", b'{"entry_rules": 4}')
         large = {**self.base, "attachment_index": 0, "status": "too_large", "fetch_method": "http", "kind": "attachment",
                  "source_url": "https://www.anseong.go.kr/cmm/fms/FileDown.do?atchFileId=c&fileSn=d"}
         web = FakeWeb({large["source_url"]: PNG})

@@ -52,8 +52,24 @@ API_URL = "https://noctide.dev/api/v1/citizen/notices"
 PAGE_HOSTS = frozenset({"www.anseong.go.kr", "reservation.anseong.go.kr"})
 # 복지로 상세 화면은 스크립트로 그려지므로 보관한 복지 API 상세의 서식·자료 주소를 첨부로 받는다(2026-12-05 지시).
 WELFARE_HOST = "www.bokjiro.go.kr"
+# 안성미디어센터 강좌에 대응한 공지(19건)에는 강좌 번호도 첨부 링크도 없다. 누리집 내부 강좌 목록 API(공식 공개 API 아님)에서 공지 제목·
+# 일정과 맞는 강좌 하나를 골라 본문 포스터만 받는다(2026-12-10 지시). 선발 순위·재료비가 포스터에만 있었다.
+ASMEDIA_HOST = "www.asmedia.or.kr"
+ASMEDIA_CATALOG_URL = f"https://{ASMEDIA_HOST}/api/catalogs?type=edu"
+ASMEDIA_KIND = "asmedia-edu"
 # 체육시설 예약 누리집은 원문을 받는 같은 시 공식 누리집이라 본문 이미지·첨부도 받는다(2026-12-05 재추출에서 확인).
 FILE_HOSTS = frozenset({"www.anseong.go.kr", "eminwon.anseong.go.kr", "reservation.anseong.go.kr", WELFARE_HOST})
+# 미디어센터는 고른 강좌의 포스터 줄(origin=asmedia)에만 연다. 다른 원문의 링크·옛 폴더의 수집 범위는 넓히지 않는다.
+ROBOTS_HOSTS = PAGE_HOSTS | FILE_HOSTS | {ASMEDIA_HOST}
+
+
+def _file_hosts(origin: str | None) -> frozenset[str]:
+    return frozenset({ASMEDIA_HOST}) if origin == "asmedia" else FILE_HOSTS
+
+
+def _robot_hosts(entry_rules: int) -> frozenset[str]:
+    """미디어센터 robots는 그 묶음을 고르는 규칙(3) 이상의 폴더에서만 본다. 옛 폴더의 줄은 판정이 바뀌지 않는다."""
+    return ROBOTS_HOSTS if entry_rules >= 3 else PAGE_HOSTS | FILE_HOSTS
 INTERVAL = 0.8  # 요청 사이 최소 간격(초). robots.txt의 Crawl-delay가 더 길면 그 값을 쓴다. 요청은 하나씩 보낸다.
 BROWSER_INTERVAL = 1.5  # 브라우저 요청 사이 최소 간격(초). 브라우저도 한 번에 하나만 요청한다.
 RETRIES = 2
@@ -88,12 +104,14 @@ def page_kind(url: str) -> str:
     """원문 주소의 게시판·페이지 종류. 안성시 누리집 밖은 호스트 이름을 쓴다.
 
     게시판 종류와 같은 이름의 외부 호스트(`https://event-api/…`)는 그 종류로 보지 않는다. 행사 보관본 연결 등 공식
-    종류는 스킴·포트까지 공식 주소(https·기본 포트)일 때만 정한다.
+    종류는 스킴·포트까지 공식 주소(https·기본 포트)일 때만 정한다. 미디어센터 강좌 목록은 수집기가 만든 그 주소일 때만이다.
     """
+    if url == ASMEDIA_CATALOG_URL:
+        return ASMEDIA_KIND
     parts = urlsplit(url)
     if parts.hostname != "www.anseong.go.kr" or parts.scheme != "https" or parts.netloc != parts.hostname:
         host = parts.hostname or "unknown"
-        return "기타 호스트" if host in _KINDS.values() or host == "other" else host
+        return "기타 호스트" if host in _KINDS.values() or host in ("other", ASMEDIA_KIND) else host
     return _KINDS.get(parts.path, "other")
 
 
@@ -527,6 +545,137 @@ def _welfare_detail(raw: bytes, url: str) -> list[dict]:
              "label": entry["fields"]["wlfareInfoReldNm"]} for entry in entries]
 
 
+_ASMEDIA_POSTER = re.compile(rf"https://{re.escape(ASMEDIA_HOST)}/api/files/[1-9][0-9]{{0,17}}/download\?mimeType=img")
+# 스킴이 있는 주소는 공백·따옴표·꺾쇠·역슬래시 전까지 통째로 하나다(한글 경로·괄호 포함, 다음 스킴 앞에서 끊는다).
+# 따옴표·꺾쇠·괄호는 여기서도 아래에서도 ASCII 부호만 경계로 본다(둥근 따옴표·전각 괄호는 글자로 읽는다).
+_EXPLICIT_URL = re.compile(r"https?://(?:(?!https?://)[^\s\"'<>\\])+")
+# 센터 호스트(뒤에 호스트 글자나 도메인 칸이 이어지지 않음, 한글 칸 포함)와 포트, 바로 이어진 강좌 주소
+# `/app/<종류 한 칸>/view/<번호>`. 번호 칸은 숫자뿐이어야 한다: 번호 뒤로 ASCII 기호를 건너 영숫자가 이어지면 파일
+# 이름 같은 다른 칸이다(`7abc`·`7.html`·`7+1.html`). 뒤에 붙은 문장 부호·조사(`7.`·`7에서`)는 상관없다.
+_CENTER = re.compile(r"(?:www\.)?asmedia\.or\.kr(?![a-z0-9-]|[\w-]*\.\w)(?::[0-9]*)?"
+                     r"(?:/app/([^/?#\s\"'<>\\]+)/view/([0-9]+)(?![.~!$&*+;=:@-]*[a-z0-9_%]))?")
+# 같은 낱말에서 센터 호스트 앞이 이것이면 다른 주소의 이어진 부분이다: 붙은 호스트 글자, 앞 도메인 칸(한글 칸 포함),
+# 전자우편, 다른 호스트(·포트)의 경로 칸(빗금 바로 뒤, 여는 괄호는 건너뜀). 경로는 주소에 쓰는 글자만 이어 읽으므로
+# 쉼표·가운뎃점·닫는 괄호·따옴표 뒤는 새 주소다(`(www.anseong.go.kr/a)/(www.asmedia.or.kr)`).
+# 다른 호스트는 마지막 칸이 영문 두 글자 이상이거나 한글 최상위 도메인인 이름(`안성시.kr`·`안성.한국`)과 IPv4 주소다.
+# IPv4 주소는 다른 글자·칸이 붙지 않은 숫자 네 칸이다. 번호 매긴 글·날짜·판 번호(`1.홈페이지`·`12.25`·`v1.2.3.4`)는 아니다.
+_OTHER_ADDRESS = re.compile(r"[a-z0-9][a-z0-9.-]*$|\w\.$|@$"
+                            r"|(?:[\w-]+\.(?:[a-z]{2,}|한국|닷컴|닷넷|삼성)|(?<![\w.])(?:[0-9]+\.){3}[0-9]+)"
+                            r"(?::[0-9]+)?(?:/[\w.~%!$&*+;=:@/?#-]*)?/[(\[{]*$")
+_COURSE_PREFIX = re.compile(r"^\s*[(\[][^)\]]*[)\]]\s*")  # 강좌 이름 앞의 `(원데이)` 같은 괄호
+_DATE = re.compile(r"(20[0-9]{2})\s*[-./년]\s*([0-9]{1,2})\s*[-./월]\s*([0-9]{1,2})")
+
+
+def _texts(value: object):
+    """공지 JSON 안의 모든 글(키 제외)."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from _texts(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def _asmedia_refs(notice: dict) -> tuple[bool, list[tuple[str, str]]]:
+    """공지 글이 미디어센터 누리집을 적었는지와 적힌 강좌 주소(종류, 번호).
+
+    - 스킴이 있는 주소(`https://…`)는 그 주소의 호스트(사용자 정보 `…@` 뒤)가 센터일 때만 센다. 다른 누리집 주소의 경로에
+      든 이름(`https://example.org/안내/www.asmedia.or.kr/…`·`https://example.org/a/(asmedia.or.kr/…)`)은 아니다.
+    - 그 밖의 글에서는 같은 낱말(공백 전까지)에서 센터 호스트 앞이 다른 주소의 이어진 부분일 때만 세지 않는다. 호스트 글자가
+      바로 붙었거나(`notasmedia.or.kr`·`x.asmedia.or.kr`·`교육.asmedia.or.kr`), 전자우편이거나(`info@asmedia.or.kr`),
+      다른 호스트의 경로 칸으로 적힌(빗금 바로 뒤, `example.org/a/(asmedia.or.kr`) 경우다. `-www.asmedia.or.kr`·`URL(www.asmedia.or.kr)`와 쉼표·
+      가운뎃점·닫는 괄호·따옴표 뒤(`시청(www.anseong.go.kr/main),센터(www.asmedia.or.kr)`)는 센다.
+    - 호스트 뒤 조사·문장 부호·포트(`:443`)는 상관없고, `asmedia.or.kr.evil`·`asmedia.or.kr.예시.kr`처럼 호스트 글자나
+      도메인 칸이 이어지면 다른 호스트다.
+    - 다른 호스트는 마지막 칸이 영문 두 글자 이상이거나 한글 최상위 도메인(한국·닷컴·닷넷·삼성)인 이름과 IPv4 주소(다른
+      글자·칸이 붙지 않은 숫자 네 칸)다. 따옴표·꺾쇠·괄호는 ASCII 부호만 본다(둥근 따옴표·전각 괄호는 글자로 읽음).
+    - 강좌 주소는 호스트 바로 뒤 `/app/<종류>/view/<번호>`이고 번호 칸이 숫자뿐일 때만 읽는다. 번호 뒤에 붙은 문장 부호·
+      조사는 상관없지만(`7.`·`7에서`), ASCII 기호를 건너 영숫자가 이어지면 다른 칸이다(`7abc`·`7.html`·`7+1.html`).
+    """
+    mentioned, links = False, set()
+
+    def center(match: re.Match) -> None:
+        nonlocal mentioned
+        mentioned = True
+        if match.group(1):
+            links.add((match.group(1), match.group(2)))
+
+    for text in _texts(notice):
+        text = text.lower()
+        for url in _EXPLICIT_URL.findall(text):
+            rest = url.split("://", 1)[1]
+            authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+            if match := _CENTER.match(authority.rsplit("@", 1)[-1] + rest[len(authority):]):
+                center(match)
+        bare = _EXPLICIT_URL.sub(" ", text)
+        for match in _CENTER.finditer(bare):
+            if not _OTHER_ADDRESS.search(re.split(r"\s", bare[:match.start()])[-1]):
+                center(match)
+    return mentioned, sorted(links)
+
+
+def _title_key(title: object) -> str:
+    """제목 대조 키: 앞 괄호를 떼고 한글·영문·숫자만 남긴 소문자."""
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", _COURSE_PREFIX.sub("", title if isinstance(title, str) else "")).lower()
+
+
+def notice_dates(value: object) -> list[str]:
+    """글 속 날짜(`2026. 12. 12.`·`2026-12-12` 등)를 YYYY-MM-DD로. 없는 날짜는 버린다."""
+    found = set()
+    for year, month, day in _DATE.findall(json.dumps(value, ensure_ascii=False)):
+        try:
+            found.add(datetime(int(year), int(month), int(day)).strftime("%Y-%m-%d"))
+        except ValueError:
+            continue
+    return sorted(found)
+
+
+class _ImageSources(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.sources: list[object] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            self.sources.append(dict(attrs).get("src"))
+
+
+def _asmedia_course(raw: bytes, title: str | None, dates: list[str], links: list[list[str]]) -> list[dict]:
+    """미디어센터 강좌 목록에서 공지와 맞는 강좌의 본문 포스터.
+
+    제목 키가 같은 강좌가 목록 전체에 하나뿐이고, 교육 강좌이며, 회차 일시가 공지 일정과 겹쳐야 한다. 공지가 센터의 강좌
+    주소(`/app/<종류>/view/<번호>`)를 적었으면 그 종류·번호도 같아야 한다. 목록·본문 형식이 바뀌었거나 강좌를 하나로 정할
+    수 없으면 ValueError(`parse_failed`)로 남겨 첨부 0건과 구별한다.
+    """
+    courses = json.loads(raw)
+    if not isinstance(courses, list):
+        raise ValueError("미디어센터 강좌 목록 형식이 아닙니다.")
+    key = _title_key(title)
+    same = [course for course in courses if isinstance(course, dict) and key and _title_key(course.get("name")) == key]
+    if len(same) != 1:
+        raise ValueError(f"미디어센터 강좌 목록에서 제목이 같은 강좌를 하나로 정할 수 없습니다({len(same)}개).")
+    course = same[0]
+    if course.get("type") != "edu":
+        raise ValueError("미디어센터 강좌 목록에서 고른 행이 교육 강좌가 아닙니다.")
+    if any(link != ["edu", str(course.get("id"))] for link in links):
+        raise ValueError("공지에 적힌 미디어센터 강좌 주소와 제목으로 고른 강좌가 다릅니다.")
+    extend = course.get("extend")
+    extend = json.loads(extend) if isinstance(extend, str) else extend
+    if (not isinstance(extend, dict) or not isinstance(extend.get("contents"), str)
+            or not isinstance(extend.get("syllabuses"), list)):
+        raise ValueError("미디어센터 강좌 상세 형식이 아닙니다(본문·회차).")
+    sessions = [session.get("일시") for session in extend["syllabuses"] if isinstance(session, dict)]
+    if not set(dates) & set(notice_dates(sessions)):  # 회차 설명 속 날짜는 보지 않는다.
+        raise ValueError("미디어센터 강좌의 회차 일시가 공지 일정과 맞지 않습니다.")
+    parser = _ImageSources()
+    parser.feed(extend["contents"])
+    parser.close()
+    if not all(isinstance(src, str) and _ASMEDIA_POSTER.fullmatch(src) for src in parser.sources):
+        raise ValueError("미디어센터 강좌 본문 그림 주소 형식이 바뀌었습니다.")
+    return [{"kind": "image", "source_url": src, "label": None} for src in dict.fromkeys(parser.sources)]
+
+
 def _same(a: object, b: object) -> bool:
     return isinstance(a, str) and isinstance(b, str) and " ".join(a.split()) == " ".join(b.split())
 
@@ -557,8 +706,8 @@ def _event_api(raw: bytes, title: str | None, all_rows: list[dict]) -> tuple[lis
     return [{"kind": "attachment", "source_url": url, "label": None}], note
 
 
-def page_media(url: str, raw: bytes, *, title: str | None = None,
-               event_rows: list[dict] = ()) -> tuple[str, list[dict], str | None]:
+def page_media(url: str, raw: bytes, *, title: str | None = None, event_rows: list[dict] = (),
+               dates: list[str] = (), links: list[list[str]] = ()) -> tuple[str, list[dict], str | None]:
     """(사용한 파서, 첨부 후보, 찾은 경로 메모).
 
     기존 파서가 있는 원문은 그 파서만 쓰고, 거부하면(다른 게시물·없는 게시물·형식 변경) 예외를 그대로 낸다. 번호·게시판을
@@ -572,6 +721,8 @@ def page_media(url: str, raw: bytes, *, title: str | None = None,
         return kind, _event_detail(raw, url), None
     if kind == WELFARE_HOST:
         return "welfare-api", _welfare_detail(raw, url), None
+    if kind == ASMEDIA_KIND:
+        return kind, _asmedia_course(raw, title, list(dates), [list(link) for link in links]), None
     text, _ = decode_input(raw, "원문 페이지")
     strict = _strict_parser(kind, {key: values[0] for key, values in parse_qs(urlsplit(url).query).items()})
     if strict is None:
@@ -640,7 +791,7 @@ def transfer_seconds(limit: int) -> float:
 
 
 def fetch_url(url: str, received: dict, limit: int) -> bytes:
-    parts = urlsplit(checked_url(url, PAGE_HOSTS | FILE_HOSTS | {urlsplit(API_URL).hostname}))
+    parts = urlsplit(checked_url(url, ROBOTS_HOSTS | {urlsplit(API_URL).hostname}))
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     return _fetch("GET", path, None, limit, host=parts.hostname, source=parts.hostname, received=received,
                   max_bytes=LARGE_MAX_BYTES, connection_class=PinnedHTTPSConnection,
@@ -973,7 +1124,8 @@ def _store(out: OutputDir, raw: bytes, result: dict) -> dict:
     return result
 
 
-def _download(fetch, url: str, out: OutputDir, sleep, limit: int = MAX_BYTES, interval: float = INTERVAL) -> dict:
+def _download(fetch, url: str, out: OutputDir, sleep, limit: int = MAX_BYTES, interval: float = INTERVAL,
+              hosts: frozenset[str] = FILE_HOSTS) -> dict:
     received: dict = {}
     result = _result("http", limit)
     try:
@@ -992,7 +1144,7 @@ def _download(fetch, url: str, out: OutputDir, sleep, limit: int = MAX_BYTES, in
     finally:
         result["server_filename"] = disposition_name(received.get("content-disposition"))
         result["content_type"] = received.get("content-type")
-    result["final_url"] = checked_url(url, FILE_HOSTS)  # 리디렉션을 따르지 않으므로 요청 주소가 최종 주소다.
+    result["final_url"] = checked_url(url, hosts)  # 리디렉션을 따르지 않으므로 요청 주소가 최종 주소다.
     return _store(out, raw, result)
 
 
@@ -1048,7 +1200,9 @@ def _outcome_fields(label: str | None, outcome: dict) -> dict:
 _TEXT_URL = re.compile(r"https?://(?:(?![\"'<>()\[\]])[\x21-\x7e])+", re.ASCII | re.I)
 _LINKED_KINDS = frozenset(_KINDS.values()) - {"event-api"}  # 첨부를 읽을 줄 아는 안성시 게시판
 _LINKED_LIMIT = 8  # 공지 하나가 끌어오는 게시글 수. 2026-12-05 공개본 698건의 최대는 5개였다.
-_ENTRY_RULES = 2  # 묶음을 고르는 규칙의 번호. 1: 원문·--extra-url, 2: 공지 글이 가리킨 게시글(linked) 추가.
+# 묶음을 고르는 규칙의 번호. 1: 원문·--extra-url, 2: 공지 글이 가리킨 게시글(linked) 추가,
+# 3: 미디어센터를 적은 공지의 강좌 포스터(asmedia) 추가.
+_ENTRY_RULES = 3
 
 
 # 파서가 게시글을 가리는 인자. 여기 없는 종류(범용 추출)는 인자 전체로 가린다.
@@ -1084,22 +1238,13 @@ def _linked_urls(notice: dict, own: set[tuple]) -> list[str]:
     """
     found: dict[tuple, str] = {}
 
-    def walk(value) -> None:
-        if isinstance(value, dict):
-            for item in value.values():
-                walk(item)
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-        elif isinstance(value, str):
-            for url in _TEXT_URL.findall(value):
-                while "&amp;" in url:  # 인용 글에는 `&amp;amp;`처럼 두 번 인코딩된 주소도 있다.
-                    url = url.replace("&amp;", "&")
-                post = _post(url.rstrip(".,"))  # 조각(#…)은 `checked_url`이 검사한 뒤에 뗀다.
-                if post and post[1] in _LINKED_KINDS and post[2] not in own:
-                    found.setdefault(post[2], post[0])
-
-    walk(notice)
+    for value in _texts(notice):
+        for url in _TEXT_URL.findall(value):
+            while "&amp;" in url:  # 인용 글에는 `&amp;amp;`처럼 두 번 인코딩된 주소도 있다.
+                url = url.replace("&amp;", "&")
+            post = _post(url.rstrip(".,"))  # 조각(#…)은 `checked_url`이 검사한 뒤에 뗀다.
+            if post and post[1] in _LINKED_KINDS and post[2] not in own:
+                found.setdefault(post[2], post[0])
     return list(found.values())
 
 
@@ -1114,7 +1259,8 @@ def _entry_rules(snapshot: object) -> int:
     return rules
 
 
-def _sources(document: dict, extra_urls: list[str], *, linked: bool) -> tuple[list[dict], int]:
+def _sources(document: dict, extra_urls: list[str], *, linked: bool,
+             asmedia: bool = False) -> tuple[list[dict], int]:
     """받을 묶음과, 공지당 상한(`_LINKED_LIMIT`)을 넘어 고르지 않은 가리킨 게시글 수."""
     data = document["data"]
     by_version = {source["document_version_id"]: source for source in data["sources"]}
@@ -1125,6 +1271,14 @@ def _sources(document: dict, extra_urls: list[str], *, linked: bool) -> tuple[li
             entries.append({"origin": "public", "event_id": notice["event_id"], "notice_title": notice["title"],
                             "document_version_id": version, "document_id": source["document_id"],
                             "source_title": source.get("title"), "official_url": source["official_url"]})
+        mentioned, links = _asmedia_refs(notice) if asmedia else (False, [])
+        if mentioned:  # 신청 방법 등에 적힌 누리집
+            occurrences = notice.get("occurrences")
+            entries.append({"origin": "asmedia", "event_id": notice["event_id"], "notice_title": notice["title"],
+                            "document_version_id": None, "document_id": None, "source_title": None,
+                            "official_url": ASMEDIA_CATALOG_URL, "notice_dates": notice_dates(
+                                occurrences.get("value") if isinstance(occurrences, dict) else None),
+                            "asmedia_links": links})
         if not linked:
             continue
         # 받을 수 없는 원문(외부 호스트·포트·http)은 같은 글의 공식 주소를 막지 않는다.
@@ -1222,7 +1376,8 @@ def _page_stem(url: str) -> str:
 
 def _keep_page(out: OutputDir, page: dict, raw: bytes) -> dict:
     """원문 바이트를 pages/<주소 SHA-256>에 고정한다. 주소마다 한 번만 쓰고, 이어 받는 실행도 이 바이트를 쓴다."""
-    extension = "json" if raw[:1] == b"{" else "xml" if raw[:5] == b"<?xml" else "html"
+    array = page["board"] == ASMEDIA_KIND and raw[:1] == b"["  # 미디어센터 강좌 목록(최상위 배열)
+    extension = "json" if raw[:1] == b"{" or array else "xml" if raw[:5] == b"<?xml" else "html"
     page["sha256"] = hashlib.sha256(raw).hexdigest()
     page["file"] = f"pages/{_page_stem(page['official_url'])}.{extension}"
     out.write("pages", page["file"].removeprefix("pages/"), raw)
@@ -1258,6 +1413,8 @@ def _fixed_page(out: OutputDir, record: dict) -> dict:
 def _page(url: str, out: OutputDir, rules: dict, fetch, sleep, archives: dict, log) -> dict:
     page = {"official_url": url, "board": _board(url), "status": None, "reason": None, "file": None, "sha256": None,
             "fetched_at": None}
+    if page["board"] == ASMEDIA_KIND and ASMEDIA_HOST not in rules:
+        page["board"] = ASMEDIA_HOST  # 센터 robots를 읽지 않은 규칙 1·2 폴더는 강좌 목록을 종전처럼 외부 원문으로 본다.
     try:
         host = urlsplit(url).hostname
     except ValueError:
@@ -1271,7 +1428,7 @@ def _page(url: str, out: OutputDir, rules: dict, fetch, sleep, archives: dict, l
         if len(raw) > MAX_BYTES:
             return {**page, "status": "page_failed", "reason": "보관 원본이 허용 크기를 초과했습니다."}
         return _keep_page(out, {**page, "status": "archived", "archive": str(path)}, raw)
-    if host not in PAGE_HOSTS:
+    if host not in PAGE_HOSTS and kind != ASMEDIA_KIND:
         return {**page, "status": "page_skipped_host"}
     if robots_verdict(rules, url) == "disallowed":
         return {**page, "status": "page_skipped_robots"}
@@ -1288,29 +1445,31 @@ def _parse_entry(entry: dict, page: dict, event_rows: list[dict]) -> dict:
     result = {"parser": None, "parser_error": None, "items": [], "error": None}
     if "raw" in page:
         try:
+            asmedia = entry["origin"] == "asmedia"  # 강좌는 공지 제목·일정으로 고른다.
             result["parser"], result["items"], result["parser_error"] = page_media(
-                entry["official_url"], page["raw"], title=entry["source_title"], event_rows=event_rows)
+                entry["official_url"], page["raw"], title=entry["notice_title" if asmedia else "source_title"],
+                event_rows=event_rows, dates=entry.get("notice_dates", ()), links=entry.get("asmedia_links", ()))
         except Exception as error:  # 한 원문의 해석·신원 확인 실패가 나머지 수집을 멈추지 않게 사유만 남긴다.
             result["error"] = f"{type(error).__name__}: {error}"
     return result
 
 
 def _fetch_items(items: list[dict], downloads: dict[str, dict], rules: dict, fetch, out: OutputDir, sleep,
-                 log) -> None:
+                 log, hosts: frozenset[str] = FILE_HOSTS) -> None:
     """본문 이미지도 같은 규칙으로 받는다. robots가 막은 주소는 `complete` 단계로 넘긴다."""
     for item in items:
         url = item["source_url"]
         if url is None or url in downloads:
             continue
         try:
-            if urlsplit(url).hostname not in FILE_HOSTS:
+            if urlsplit(url).hostname not in hosts:
                 downloads[url] = {"status": "skipped_host"}
                 continue
-            checked_url(url, FILE_HOSTS)
+            checked_url(url, hosts)
             if robots_verdict(rules, url) == "disallowed":
                 downloads[url] = {"status": "skipped_robots"}
                 continue
-            downloads[url] = _download(fetch, url, out, sleep, MAX_BYTES, host_interval(rules, url, INTERVAL))
+            downloads[url] = _download(fetch, url, out, sleep, MAX_BYTES, host_interval(rules, url, INTERVAL), hosts)
         except RejectedURL as error:
             downloads[url] = {"status": "rejected_url", "reason": str(error)}
         except Exception as error:  # 항목 하나의 오류(주소 해석·저장 등)가 나머지 수집을 멈추지 않게 한다.
@@ -1374,7 +1533,7 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         if out.exists(None, "manifest.jsonl") or out.exists(None, "pages.jsonl"):
             raise ValueError("옛 형식(다시 받아 병합하던) 폴더입니다. 새 폴더를 쓰세요.")
         document_raw = fetch_document()
-        rules = {host: _robots(fetch, host, out, sleep) for host in sorted(PAGE_HOSTS | FILE_HOSTS)}
+        rules = {host: _robots(fetch, host, out, sleep) for host in sorted(_robot_hosts(_ENTRY_RULES))}
         out.write(None, "notices.json", document_raw)
         entry_rules = _ENTRY_RULES
         out.write(None, "snapshot.json", json.dumps({**settings, "entry_rules": entry_rules, "created_at": started},
@@ -1390,10 +1549,10 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         if document_raw is None:
             raise ValueError("고정한 notices.json이 없습니다. 새 폴더를 쓰세요.")
         entry_rules = _entry_rules(fixed)
-        rules = {host: _saved_robots(out, host) for host in sorted(PAGE_HOSTS | FILE_HOSTS)}
+        rules = {host: _saved_robots(out, host) for host in sorted(_robot_hosts(entry_rules))}
     document = json.loads(document_raw)
     # 묶음은 폴더를 시작한 규칙으로 고른다. 규칙이 늘어도 끝난 폴더가 다시 열리거나 줄이 늘지 않는다.
-    entries, over_limit = _sources(document, settings["extra_urls"], linked=entry_rules >= 2)
+    entries, over_limit = _sources(document, settings["extra_urls"], linked=entry_rules >= 2, asmedia=entry_rules >= 3)
     if over_limit:
         log(f"공지당 상한({_LINKED_LIMIT}개)을 넘은 가리킨 게시글 {over_limit}개는 받지 않습니다.")
     rows = read_manifest(out)
@@ -1406,6 +1565,7 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
         page_records.setdefault(record["official_url"], record)
     pages: dict[str, dict] = {}
     downloads: dict[str, dict] = {}  # 같은 실행에서 실제로 받은 응답만 주소별로 공유한다.
+    poster_downloads: dict[str, dict] = {}  # 허용 호스트가 다른 미디어센터 포스터 줄끼리만 공유한다.
     for entry in pending:
         if _group(entry) in done:
             continue
@@ -1417,8 +1577,9 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
                 page_records[url] = {key: value for key, value in pages[url].items() if key != "raw"}
                 _write_jsonl(out, "pages.jsonl", list(page_records.values()))
         result = _parse_entry(entry, pages[url], event_rows)
-        _fetch_items(result["items"], downloads, rules, fetch, out, sleep, log)
-        rows.extend(_entry_rows(entry, pages[url], result, downloads, rules))
+        cache = poster_downloads if entry["origin"] == "asmedia" else downloads
+        _fetch_items(result["items"], cache, rules, fetch, out, sleep, log, _file_hosts(entry["origin"]))
+        rows.extend(_entry_rows(entry, pages[url], result, cache, rules))
         write_manifest(out, rows)  # 이 묶음의 줄을 한 번에 확정한다.
         done.add(_group(entry))
     if not out.exists(None, "manifest.jsonl"):
@@ -1427,7 +1588,8 @@ def collect(out: OutputDir, fetch_document, *, event_archive: Path, welfare_arch
     return {"started_at": started, "finished_at": _now(), "notices": len(document["data"]["notices"]),
             "entries": len(entries), "linked_over_limit": over_limit, "processed_groups": len(pending),
             "pages": len(page_records), "rows": len(rows),
-            "requested_attachment_urls": len(downloads), "status": dict(Counter(row["status"] for row in rows)),
+            "requested_attachment_urls": len(downloads.keys() | poster_downloads.keys()),
+            "status": dict(Counter(row["status"] for row in rows)),
             "settings": {"interval_seconds": INTERVAL, "retries": RETRIES, "max_bytes": MAX_BYTES,
                          "page_hosts": sorted(PAGE_HOSTS), "file_hosts": sorted(FILE_HOSTS), **settings}}
 
@@ -1446,12 +1608,18 @@ def _plan(row: dict) -> tuple[str, int] | None:
     """받지 못한 항목을 받을 방법과 크기 한도. 받을 방법이 없으면 None. 저장한 줄은 다시 받지 않는다.
 
     방법은 매번 지금의 robots 판정으로 정한다. robots가 막은 주소는 브라우저, 그 밖은 원래 방법을 쓴다.
+    미디어센터 포스터는 HTTP로만 다시 받는다(브라우저 준비가 센터 이름 해석에 기대지 않게).
     """
+    plan = _method(row)
+    return None if plan and row.get("origin") == "asmedia" and plan[0] != "http" else plan
+
+
+def _method(row: dict) -> tuple[str, int] | None:
     url = row.get("source_url")
     if row.get("attachment_index") is None or not url or row["status"] in SAVED:
         return None
     try:
-        if urlsplit(url).hostname not in FILE_HOSTS:
+        if urlsplit(url).hostname not in _file_hosts(row.get("origin")):
             return None
     except ValueError:
         return None
@@ -1481,9 +1649,9 @@ def complete(out: OutputDir, *, browser_factory, fetch=fetch_url, sleep=time.sle
     snapshot = out.read(None, "snapshot.json", 1024 * 1024)
     if snapshot is None:
         raise ValueError("collect로 만든 스냅숏 폴더가 아닙니다(옛 형식이거나 아직 수집 전). 새 폴더를 쓰세요.")
-    _entry_rules(json.loads(snapshot))
+    entry_rules = _entry_rules(json.loads(snapshot))
     rows = read_manifest(out)
-    rules = {host: _saved_robots(out, host) for host in sorted(PAGE_HOSTS | FILE_HOSTS)}
+    rules = {host: _saved_robots(out, host) for host in sorted(_robot_hosts(entry_rules))}
     done: dict[tuple, dict] = {}
     # 개인정보 차단 화면을 받은 요청 주소(조각 `#…` 제외)와 그 결과(차단을 본 단계 포함).
     # 검사에 걸리는 주소(None)는 키로 두지 않는다. 그러면 주소 없는 줄·외부 줄이 None으로 이어져 덮인다.
@@ -1528,9 +1696,10 @@ def complete(out: OutputDir, *, browser_factory, fetch=fetch_url, sleep=time.sle
                     if method != "http" and browser is None:
                         browser = browser_factory(out.path)  # 띄우지 못하면 줄을 바꾸지 않고 멈춘다.
                     try:
-                        expected = checked_url(url, FILE_HOSTS)
+                        expected = checked_url(url, _file_hosts(row.get("origin")))
                         if method == "http":
-                            done[key] = _download(fetch, url, out, sleep, limit, host_interval(rules, url, INTERVAL))
+                            done[key] = _download(fetch, url, out, sleep, limit, host_interval(rules, url, INTERVAL),
+                                                  _file_hosts(row.get("origin")))
                         else:
                             done[key] = _browser_fetch(lambda size: browser.download(url, size), method, out, sleep,
                                                        limit, expected, host_interval(rules, url, BROWSER_INTERVAL))
@@ -1858,9 +2027,17 @@ def _label(value: str | None) -> str | None:
     return value if value is None or value in _KNOWN_LABELS else "기타 호스트"
 
 
-def _host(url: str | None) -> str | None:
+def _board_label(row: dict) -> str | None:
+    """미디어센터 강좌 목록은 수집기가 만든 그 주소의 줄만 그 종류로 센다. 옛 줄(같은 이름의 외부 호스트)은 종전대로다."""
+    center = row.get("official_url") == ASMEDIA_CATALOG_URL and row.get("board") == ASMEDIA_KIND
+    return ASMEDIA_KIND if center else _label(row["board"])
+
+
+def _host(url: str | None, center: bool = False) -> str | None:
+    """center는 미디어센터 포스터 줄(origin=asmedia)이다. 다른 줄이 가리킨 센터 파일은 종전대로 기타 호스트다."""
     try:
-        return _label(urlsplit(url).hostname) if url else None
+        host = urlsplit(url).hostname if url else None
+        return host if center and host == ASMEDIA_HOST else _label(host)
     except ValueError:
         return "기타 호스트"
 
@@ -1930,7 +2107,7 @@ def summarize(rows: list[dict], expected: list[str] = ()) -> dict:
         "items_by_kind_status": dict(Counter(f"{row.get('kind')}:{row['status']}" for row in items.values())),
         "saved_items_by_stage": dict(Counter(stage(row) for row in items.values() if row["status"] in SAVED)),
         "unresolved_by_class": dict(Counter(
-            f"{row.get('kind')}:{row['status']}:{stage(row)}:{_reason_class(row.get('reason'))}:{_host(row.get('source_url'))}"
+            f"{row.get('kind')}:{row['status']}:{stage(row)}:{_reason_class(row.get('reason'))}:{_host(row.get('source_url'), row.get('origin') == 'asmedia')}"
             for row in items.values() if row["status"] not in SAVED)),
         "items_by_robots": dict(Counter(str(row.get("robots")) for row in items.values())),
         "saved_files": len(saved),
@@ -1938,11 +2115,11 @@ def summarize(rows: list[dict], expected: list[str] = ()) -> dict:
         "saved_bytes": sum(row["bytes"] for row in saved.values()),
         "formats": dict(sorted(formats.items(), key=lambda item: -item[1]["files"])),
         "extension_formats": dict(Counter(str(row.get("format_by_extension")) for row in items.values())),
-        "pages_by_board": dict(Counter(str(_label(row["board"])) for row in by_page.values())),
+        "pages_by_board": dict(Counter(str(_board_label(row)) for row in by_page.values())),
         "parsers": dict(Counter(str(row.get("parser")) for row in by_page.values())),
         "mismatches": dict(Counter(f"{row.get('kind')}:{row.get('format_by_extension')}->{row.get('format_by_header')}:"
-                                   f"{_host(row.get('source_url'))}" for row in mismatched(items))),
-        "page_failures": dict(Counter(f"{row['status']}:{_label(row['board'])}" for row in page_failures(rows))),
+                                   f"{_host(row.get('source_url'), row.get('origin') == 'asmedia')}" for row in mismatched(items))),
+        "page_failures": dict(Counter(f"{row['status']}:{_board_label(row)}" for row in page_failures(rows))),
         # 개인정보 의심 줄은 고정 분류 건수만 낸다(호스트·크기 없음).
         "personal_data_suspected_rows": len(personal),
         "personal_data_suspected_files": len({row["sha256"] for row in personal_files if row["status"] in SAVED}),
