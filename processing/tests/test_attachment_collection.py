@@ -434,10 +434,16 @@ class PageMediaTest(unittest.TestCase):
                 f"<div style='display: none'><img src='{image.format('inner')}'></div></div>"
                 f"<div class='tap_wrapper' hidden><img src='{image.format('hidden')}'></div>"
                 f"<div class='tap_wrapper' aria-hidden='true'><img src='{image.format('aria')}'></div>"
+                f"<div id='tap_wrapper' style='display: none'><img src='{image.format('id')}'></div>"
                 f"<span class='tap_wrapper' style='display: none'><img src='{image.format('span')}'></span>").encode()
         _, items, _ = page_media(page, html)
         self.assertEqual([(item["source_url"], item["label"]) for item in items],
                          [(f"https://www.anseong.go.kr{image.format('detail')}", "상세페이지")])
+        # 공연 상세가 아닌 페이지의 같은 표기는 예외로 보지 않는다.
+        for other in ("https://www.anseong.go.kr/arthall/concert/list.do?mId=0202010100",
+                      "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"):
+            with self.subTest(page=other):
+                self.assertEqual(page_media(other, html)[1], [])
 
     def test_a_new_link_closes_a_self_closed_link_like_a_browser(self):
         page = "https://reservation.anseong.go.kr/index.do?menu_id=0008&seq=110"

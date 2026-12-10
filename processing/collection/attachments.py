@@ -385,6 +385,7 @@ class _LinkParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.page_url = page_url
         self.context = "/edu" if urlsplit(page_url).path.startswith("/edu/") else ""
+        self.concert = urlsplit(page_url)[1:3] == ("www.anseong.go.kr", "/arthall/concert/view.do")
         self.items: list[dict] = []
         self.seen: set[tuple[str, str]] = set()
         self.anchor: tuple[str | None, list[str], dict] | None = None
@@ -423,8 +424,8 @@ class _LinkParser(HTMLParser):
             self._close_anchor()  # 브라우저는 열린 링크 안의 새 `<a>`에서 앞 링크를 닫는다(`<a …/>`도 여는 태그다).
         names = {*(values.get("class") or "").lower().split(), (values.get("id") or "").lower()}
         # 아트홀 공연 상세의 탭 본문(`div.tap_wrapper`)은 `display: none;`으로 오지만 페이지 스크립트가 첫 탭을 바로 열고
-        # 나머지는 탭을 누르면 연다(아트홀 수집기도 탭 본문으로 읽는다). 그래서 이 칸의 style 숨김만 보지 않는다.
-        tab_panel = tag == "div" and "tap_wrapper" in names
+        # 나머지는 탭을 누르면 연다(아트홀 수집기도 탭 본문으로 읽는다). 그래서 공연 상세의 이 칸만 style 숨김을 보지 않는다.
+        tab_panel = self.concert and tag == "div" and "tap_wrapper" in (values.get("class") or "").lower().split()
         hidden = ("hidden" in values or (values.get("aria-hidden") or "").lower() == "true"
                   or (not tab_panel and _hidden_style(values.get("style") or "")))
         if tag in _CHROME_TAGS or tag in _HIDDEN_TAGS or ((names & _CHROME_NAMES or hidden) and tag not in _VOID_TAGS):
