@@ -68,7 +68,8 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
    - 자체 서명 원본 인증서(`certs/origin.*`, noctide.dev와 `*.noctide.dev`)를 만든다.
    - `authorize-key.sh`로 배포 키를 강제 명령으로 등록한다. 같은 공개키가 다른 옵션으로 이미 있으면 덮어쓰지 않고 중단한다.
    - `shared/Caddyfile.noctide`와 시스템 서비스 plist 두 개(`shared/launchd/`)를 만든다.
-   - `bin/`에 `receive.sh`·`run-backend.sh`를, `shared/`에 배포 중 화면 `maintenance.html`을 둔다.
+   - `bin/`에 `receive.sh`·`run-backend.sh`를, `shared/`에 배포 중 화면 `maintenance.html`을 둔다. `run-backend.sh`는 `shared/env`를 읽되 setup용 `MYSQL_PASSWORD`·`MYSQL_ROOT_PASSWORD`는 지우고 백엔드를 띄운다(백엔드는 `DB_*`만 쓴다).
+   - 배포(`receive.sh`)는 `bin/`을 바꾸지 않는다. 두 스크립트를 고쳤으면 `install -m 700 deploy/noctide/receive.sh deploy/noctide/run-backend.sh ~/myai-deploy/bin/`로 다시 두고, `run-backend.sh`는 다음 백엔드 재시작(배포)부터 적용된다.
 2. 같은 계정에서 `sudo deploy/noctide/install-daemons.sh`를 실행한다. 배포 폴더를 바꿨으면 그 경로를 인자로 준다.
    - plist의 `UserName`이 sudo를 실행한 계정인지 확인한 뒤 `/Library/LaunchDaemons`에 설치하고 띄운다.
    - 예전 로그인용 백엔드 서비스(`gui/<uid>/dev.noctide.myai-backend`)가 있으면 내린다.

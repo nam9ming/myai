@@ -233,6 +233,44 @@ test("Caddy는 시민 공개 조회만 루프백 백엔드로 넘기고 백엔�
   assert.match(readFileSync(`${dir}/run-backend.sh`, "utf8"), /--server\.address=127\.0\.0\.1 --server\.port=8080/);
 });
 
+test("공개 백엔드에는 DB 접속값만 넘기고 MySQL 초기화 비밀번호는 넘기지 않는다", () => {
+  const work = mkdtempSync(join(tmpdir(), "noctide-"));
+  const seen = join(work, "env-names");
+  const java = join(work, "java");
+  // 값은 적지 않고 내보낸 변수 이름만 적는다.
+  writeFileSync(java, `#!/bin/bash\ncompgen -e > "${seen}"\n`);
+  chmodSync(java, 0o700);
+  mkdirSync(join(work, "shared"));
+  writeFileSync(join(work, "shared", "env"), [
+    "DB_URL='jdbc:mysql://127.0.0.1:3307/myai'", "DB_USERNAME='myai'", "DB_PASSWORD='app'",
+    "MYSQL_PASSWORD='app'", "MYSQL_ROOT_PASSWORD='root'", `JAVA='${java}'`, ""].join("\n"));
+  // 개발자 셸의 비밀값이 섞이지 않게 환경을 고정한다.
+  const result = spawnSync("bash", [`${dir}/run-backend.sh`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", DEPLOY_ROOT: work } });
+  assert.equal(result.status, 0, readFileSync(join(work, "logs", "backend.log"), "utf8"));
+  const names = readFileSync(seen, "utf8").split("\n");
+  for (const name of ["DB_URL", "DB_USERNAME", "DB_PASSWORD"]) assert.ok(names.includes(name), name);
+  for (const name of ["MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD"]) assert.ok(!names.includes(name), name);
+});
+
+test("Caddy는 오류 안내를 포함한 모든 응답에 보안 헤더를 붙인다", () => {
+  const caddy = readFileSync(`${dir}/Caddyfile.noctide`, "utf8");
+  // 사이트 블록 바로 아래(route·handle_errors 밖)에 두어야 정적 파일·API·오류 안내에 모두 붙는다.
+  const block = caddy.match(/\n\theader \{\n((?:\t\t[^\n]*\n)+)\t\}\n/);
+  assert.ok(block, "사이트 수준 header 블록이 있어야 한다");
+  assert.ok(caddy.indexOf(block[0]) < caddy.indexOf("route {"));
+  const headers = Object.fromEntries(block[1].trim().split("\n").map((line) => {
+    const [, name, value] = line.trim().match(/^(\S+) "([^"]*)"( defer)?$/) || [];
+    return [name, value];
+  }));
+  assert.deepEqual(headers, {
+    "Strict-Transport-Security": "max-age=31536000",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), payment=(), usb=(), geolocation=(self)",
+  });
+});
+
 test("주소가 바뀌지 않는 진입 파일과 앱 자산은 받을 때마다 원본에 다시 확인하게 낸다", () => {
   const caddy = readFileSync(`${dir}/Caddyfile.noctide`, "utf8");
   // 앱 자산(/assets/*: 분류 그림·글꼴)은 내용이 바뀌어도 주소가 같다. 이 머리가 없으면 Cloudflare가 옛 파일을 계속 내어 준다.
