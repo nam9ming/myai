@@ -380,3 +380,20 @@ test("배포 작업은 develop 푸시에서 check 뒤에만 돌고 주소·키�
   // 다른 배포의 잠금(종료 3)이면 최신 커밋을 다시 보고 재시도한다.
   assert.match(job, /\[ "\$status" -ne 3 \] && exit "\$status"/);
 });
+
+test("배포 작업은 tailnet 자격이 있을 때만 러너를 tag:ci로 붙이고 호스트 키는 DEPLOY_HOST 이름으로 대조한다", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  // OIDC 토큰 권한은 배포 작업에만 준다.
+  assert.equal(ci.match(/id-token: write/g).length, 1);
+  const job = ci.slice(ci.indexOf("\n  deploy:"));
+  assert.match(job, /permissions:\n\s+contents: read\n\s+id-token: write/);
+  // 액션은 커밋 SHA로 고정하고, 자격이나 tailnet 주소가 없으면 연결 단계를 건너뛰어 공인 주소로 보낸다.
+  const step = job.slice(job.indexOf("- name: Tailscale 연결"), job.indexOf("- name: 맥미니로 보내기"));
+  assert.match(step, /if: env\.SKIP_DEPLOY != '1' && env\.TS_OAUTH_CLIENT_ID != '' && env\.DEPLOY_TS_HOST != ''\n/);
+  assert.match(job, /\n    env:\n[^-]*?\n      DEPLOY_TS_HOST: \$\{\{ secrets\.DEPLOY_TS_HOST \}\}\n/);
+  assert.match(step, /uses: tailscale\/github-action@[0-9a-f]{40} /);
+  assert.match(step, /tags: tag:ci\n/);
+  assert.match(step, /args: --accept-dns=false/);
+  assert.match(job, /if \[ -n "\$TS_OAUTH_CLIENT_ID" \] && \[ -n "\$DEPLOY_TS_HOST" \]; then host="\$DEPLOY_TS_HOST"; fi/);
+  assert.match(job, /-o HostKeyAlias="\$DEPLOY_HOST" "\$DEPLOY_USER@\$host"/);
+});
