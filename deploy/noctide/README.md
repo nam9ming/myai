@@ -57,7 +57,7 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 - **장기 비밀값 없음:** GitHub OIDC 토큰으로 인증한다. Tailscale 관리 콘솔의 연합 신원 자격은 발급자 `https://token.actions.githubusercontent.com`, subject `<sub_claim_prefix>:environment:noctide`, 권한 `auth_keys`(쓰기), 태그 `tag:ci`로 만든다. `<sub_claim_prefix>`는 `gh api repos/<소유자>/myai/actions/oidc/customization/sub`가 돌려주는 값이고 `repo:<소유자>@<소유자 ID>/myai@<저장소 ID>` 꼴이다. 그래서 `noctide` 환경을 쓰는 작업만 붙을 수 있다.
 - **접근 범위:** tailnet 정책에서 `tag:ci`는 맥미니의 `tcp:22`에만 닿게 한다. 들어와도 배포 키의 강제 명령(`receive.sh`)만 실행할 수 있다. `noctide` 환경에 배포 브랜치 제한이 없으면 쓰기 권한이 있는 사람은 다른 브랜치의 워크플로로도 붙을 수 있다.
 - **호스트 키:** tailnet 주소로 접속해도 `HostKeyAlias`로 `DEPLOY_KNOWN_HOSTS`의 `DEPLOY_HOST` 줄과 대조한다. 그래서 `DEPLOY_HOST`와 `DEPLOY_KNOWN_HOSTS`는 그대로 둔다.
-- **전환 전:** `TS_OAUTH_CLIENT_ID`가 없으면 연결 단계를 건너뛴다. `DEPLOY_TS_HOST`까지 있어야 tailnet 주소로 보내고, 둘 중 하나라도 없으면 예전처럼 공인 주소로 보낸다.
+- **전환 전:** `TS_OAUTH_CLIENT_ID`와 `DEPLOY_TS_HOST`가 둘 다 있어야 러너를 tailnet에 붙이고 tailnet 주소로 보낸다. 하나라도 없으면 연결 단계를 건너뛰고 예전처럼 공인 주소로 보낸다.
 
 ## 웹 전용 배포(프런트 api 브랜치)
 
