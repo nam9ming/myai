@@ -28,7 +28,7 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
    - JAR을 받는다.
    - 저장소 변수 `WEB_DEPLOY_OWNER`가 `develop`이고 `frontend/pubspec.yaml`이 develop에 있을 때만 Flutter 3.50.0(고정 커밋)으로 웹을 `api` 모드로 빌드한다. 그 밖에는 웹을 보내지 않으며 맥미니는 직전 릴리스의 웹을 그대로 쓴다.
    - `REVISION`, `backend.jar`, `web/`을 tar.gz로 묶는다.
-3. `deploy`는 `noctide` 환경의 비밀값으로 맥미니에 SSH 접속한다. 묶음을 표준 입력으로 보내고 커밋 SHA를 인자로 준다.
+3. `deploy`는 `noctide` 환경의 비밀값으로 맥미니에 SSH 접속한다(아래 [tailnet으로 보내기](#tailnet으로-보내기)). 묶음을 표준 입력으로 보내고 커밋 SHA를 인자로 준다.
 4. 맥미니의 배포 키는 `restrict,command=".../bin/receive.sh"`로 묶여 있어 이 스크립트만 실행한다. `receive.sh`가 하는 일은 다음과 같다.
    - 묶음의 크기, 경로, 파일 종류, REVISION을 검사한다.
    - `releases/<SHA>-<시각>-<프로세스 번호>`에 펼친다. 같은 커밋을 다시 올려도 직전 릴리스를 덮어쓰지 않는다. 빠진 `backend.jar`나 `web/`은 직전 릴리스에서 가져온다.
@@ -46,6 +46,18 @@ develop에 들어간 커밋을 CI 검사 뒤 맥미니에 자동으로 올린다
 | `DEPLOY_USER` | 맥미니 배포 계정 |
 | `DEPLOY_SSH_KEY` | 배포 전용 ed25519 개인키 전체 |
 | `DEPLOY_KNOWN_HOSTS` | `<공인 주소> ssh-ed25519 <맥미니 호스트 공개키>` 한 줄 |
+| `TS_OAUTH_CLIENT_ID` | Tailscale 연합 신원(workload identity federation) 자격의 client ID. 없으면 공인 주소로 보낸다 |
+| `TS_AUDIENCE` | 같은 자격의 audience |
+| `DEPLOY_TS_HOST` | 맥미니의 tailnet 주소(`100.x.y.z`) |
+
+### tailnet으로 보내기
+
+맥미니는 SSH(22)를 tailnet과 내부망에서만 받는다. GitHub 러너는 주소가 매번 바뀌므로, 배포 단계 직전에 `tailscale/github-action`으로 러너를 `tag:ci` 임시 노드로 tailnet에 붙이고 `DEPLOY_TS_HOST`로 보낸다. 작업이 끝나면 노드는 사라진다.
+
+- **장기 비밀값 없음:** GitHub OIDC 토큰으로 인증한다. Tailscale 관리 콘솔의 연합 신원 자격은 발급자 `https://token.actions.githubusercontent.com`, subject `<sub_claim_prefix>:environment:noctide`, 권한 `auth_keys`(쓰기), 태그 `tag:ci`로 만든다. `<sub_claim_prefix>`는 `gh api repos/<소유자>/myai/actions/oidc/customization/sub`가 돌려주는 값이고 `repo:<소유자>@<소유자 ID>/myai@<저장소 ID>` 꼴이다. 그래서 `noctide` 환경을 쓰는 작업만 붙을 수 있다.
+- **접근 범위:** tailnet 정책에서 `tag:ci`는 맥미니의 `tcp:22`에만 닿게 한다. 들어와도 배포 키의 강제 명령(`receive.sh`)만 실행할 수 있다. `noctide` 환경에 배포 브랜치 제한이 없으면 쓰기 권한이 있는 사람은 다른 브랜치의 워크플로로도 붙을 수 있다.
+- **호스트 키:** tailnet 주소로 접속해도 `HostKeyAlias`로 `DEPLOY_KNOWN_HOSTS`의 `DEPLOY_HOST` 줄과 대조한다. 그래서 `DEPLOY_HOST`와 `DEPLOY_KNOWN_HOSTS`는 그대로 둔다.
+- **전환 전:** `TS_OAUTH_CLIENT_ID`가 없으면 연결 단계를 건너뛴다. `DEPLOY_TS_HOST`까지 있어야 tailnet 주소로 보내고, 둘 중 하나라도 없으면 예전처럼 공인 주소로 보낸다.
 
 ## 웹 전용 배포(프런트 api 브랜치)
 

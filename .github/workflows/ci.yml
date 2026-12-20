@@ -144,11 +144,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: noctide
+    permissions:
+      contents: read
+      id-token: write   # Tailscale 연결 단계가 GitHub OIDC 토큰을 받는 데 쓴다.
     concurrency:
       group: deploy-noctide
       cancel-in-progress: false
     env:
       FRONTEND_DATA_MODE: api
+      # 값이 있으면 러너를 tailnet에 붙여 맥미니의 tailnet 주소로 보낸다. 없으면 공인 주소로 보낸다.
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
       # 웹(current/web)을 보내는 곳은 한 곳뿐이다. 저장소 변수 WEB_DEPLOY_OWNER가 develop일 때만 여기서 웹을 만든다.
       # 그 밖(기본값 frontend-api)에는 frontend/yeogi-it-flutter-api 브랜치가 웹 전용 키로 웹을 보내고 develop은 JAR만 보낸다.
       WEB_DEPLOY_OWNER: ${{ vars.WEB_DEPLOY_OWNER }}
@@ -199,10 +204,22 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > bundle/REVISION
           tar -czf bundle.tgz -C bundle .
 
+      # 맥미니 SSH는 tailnet과 내부망에서만 받는다. 보내는 동안만 이 러너를 tag:ci 임시 노드로 tailnet에 붙인다.
+      - name: Tailscale 연결
+        if: env.SKIP_DEPLOY != '1' && env.TS_OAUTH_CLIENT_ID != ''
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+          # tailnet 주소로만 접속하므로 tailnet DNS 설정은 받지 않는다. 러너의 이름 조회는 그대로 둔다.
+          args: --accept-dns=false
+
       - name: 맥미니로 보내기
         if: env.SKIP_DEPLOY != '1'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_TS_HOST: ${{ secrets.DEPLOY_TS_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
@@ -215,6 +232,9 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # tailnet 주소로 보내도 같은 맥미니다. 호스트 키는 DEPLOY_KNOWN_HOSTS에 적힌 DEPLOY_HOST 이름으로 대조한다.
+          host="$DEPLOY_HOST"
+          if [ -n "$TS_OAUTH_CLIENT_ID" ] && [ -n "$DEPLOY_TS_HOST" ]; then host="$DEPLOY_TS_HOST"; fi
           # 웹 배포(다른 워크플로)가 진행 중이면 수신 측이 잠금으로 거부(종료 3)한다. 최신 커밋인지 다시 보고 기다렸다 재시도한다.
           for attempt in 1 2 3 4 5 6; do
             tip=$(git ls-remote origin refs/heads/develop | cut -f1)
@@ -224,7 +244,7 @@ jobs:
             fi
             status=0
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-              -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA" < bundle.tgz || status=$?
+              -o ConnectTimeout=20 -o HostKeyAlias="$DEPLOY_HOST" "$DEPLOY_USER@$host" "$GITHUB_SHA" < bundle.tgz || status=$?
             [ "$status" -ne 3 ] && exit "$status"
             echo "다른 배포가 진행 중이라 30초 뒤 다시 시도합니다($attempt/6)."
             sleep 30
