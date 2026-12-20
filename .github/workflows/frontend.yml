@@ -64,8 +64,9 @@ jobs:
       group: deploy-noctide-web
       cancel-in-progress: false
     env:
-      # 값이 있으면 러너를 tailnet에 붙여 맥미니의 tailnet 주소로 보낸다. 없으면 공인 주소로 보낸다.
+      # 둘 다 있으면 러너를 tailnet에 붙여 맥미니의 tailnet 주소로 보낸다. 하나라도 없으면 공인 주소로 보낸다.
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      DEPLOY_TS_HOST: ${{ secrets.DEPLOY_TS_HOST }}
     steps:
       - uses: actions/checkout@v7
 
@@ -103,7 +104,7 @@ jobs:
 
       # 맥미니 SSH는 tailnet과 내부망에서만 받는다. 보내는 동안만 이 러너를 tag:ci 임시 노드로 tailnet에 붙인다.
       - name: Tailscale 연결
-        if: env.SKIP_DEPLOY != '1' && env.TS_OAUTH_CLIENT_ID != ''
+        if: env.SKIP_DEPLOY != '1' && env.TS_OAUTH_CLIENT_ID != '' && env.DEPLOY_TS_HOST != ''
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -116,7 +117,6 @@ jobs:
         if: env.SKIP_DEPLOY != '1'
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_TS_HOST: ${{ secrets.DEPLOY_TS_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_WEB_SSH_KEY: ${{ secrets.DEPLOY_WEB_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
